@@ -2,7 +2,9 @@
 
 My own coding agent.
 
-Following this article: https://ghuntley.com/agent/
+Written in Rust.
+
+The starting point is this article: https://ghuntley.com/agent/. We won't follow ghuntley's workshop line by line. It's outdated, so we'll need to research current best practices for building (simple) agent harnesses.
 
 ## Next up
 
