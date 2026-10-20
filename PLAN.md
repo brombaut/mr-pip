@@ -9,11 +9,13 @@ what to do, and our program just carries out the tool calls it asks for.
 
 ## Language / deps
 
-- Go, matching the workshop, so we can compare against its code when stuck.
-- `github.com/anthropics/anthropic-sdk-go` handles the Claude API.
-- `github.com/invopop/jsonschema` turns Go structs into tool input schemas.
+- Rust. The workshop is in Go, so its code is a reference for the shape, not something to copy.
+- `reqwest` calls the Claude Messages API directly (there's no need for an SDK).
+- `serde` / `serde_json` handle the request and response JSON.
+- `schemars` turns Rust structs into tool input schemas.
+- `tokio` as the async runtime (needed by `reqwest`).
 - `ANTHROPIC_API_KEY` comes from the environment.
-- Single binary, single `main` package. Split into a few files only when one gets too big.
+- Single binary, single crate. Split into a few modules only when one file gets too big.
 
 ## The pieces
 
@@ -22,12 +24,12 @@ what to do, and our program just carries out the tool calls it asks for.
 │ Agent                                        │
 │   client         -> Anthropic API            │
 │   getUserMessage -> reads a line from stdin  │
-│   tools          -> []ToolDefinition         │
-│   conversation   -> []Message (the memory)   │
+│   tools          -> Vec<ToolDefinition>      │
+│   conversation   -> Vec<Message> (memory)    │
 └──────────────────────────────────────────────┘
 ```
 
-That's the whole state. The `conversation` slice is the agent's only memory:
+That's the whole state. The `conversation` list is the agent's only memory:
 every user message, model reply, and tool result gets appended to it and resent
 on every API call.
 
@@ -63,12 +65,12 @@ Key details:
 
 Each tool is a struct with these fields:
 
-```go
-type ToolDefinition struct {
-    Name        string
-    Description string                          // the model reads this, so write it well
-    InputSchema anthropic.ToolInputSchemaParam  // generated from an Input struct
-    Function    func(input json.RawMessage) (string, error)
+```rust
+struct ToolDefinition {
+    name: &'static str,
+    description: &'static str,         // the model reads this, so write it well
+    input_schema: serde_json::Value,   // generated from an Input struct via schemars
+    function: fn(serde_json::Value) -> Result<String, String>,
 }
 ```
 
@@ -105,18 +107,24 @@ riddle.txt", "run git status", "create fizzbuzz.js").
 
 All of these are reasonable later additions on top of the same loop.
 
+## UI inspiration for later
+
+Cohere's [Lessons from scaling teams of frontier coding agents](https://cohere.com/blog/lessons-from-scaling-teams-of-frontier-coding-agents)
+has a really cool GIF of a UI that would be a nice direction for hey-ben further
+down the line, especially once there's a first mate running a team of workers.
+
 ## Suggested layout
 
 ```
-main.go      // flags, client, stdin reader, wire up tools, run agent
-agent.go     // Agent struct, Run loop, runInference
-tools.go     // ToolDefinition + GenerateSchema helper
-tool_*.go    // one file per tool
+src/main.rs      // flags, client, stdin reader, wire up tools, run agent
+src/agent.rs     // Agent struct, run loop, run_inference
+src/tools.rs     // ToolDefinition + schema helper
+src/tools/*.rs   // one file per tool
 ```
 
 ## Build order checklist
 
-- [ ] `go mod init`, add the SDK, and get a plain chat loop working
+- [ ] `cargo new`, add the deps, and get a plain chat loop working
 - [ ] Add the ToolDefinition plumbing and `read_file`
 - [ ] Add `list_files`
 - [ ] Add `bash`
