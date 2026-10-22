@@ -7,6 +7,14 @@ The big idea: a coding agent is **an LLM in a loop with a few tools**. It's abou
 300 lines of code. There's no framework and nothing clever. The model decides
 what to do, and our program just carries out the tool calls it asks for.
 
+## Other harnesses worth a look
+
+This is a preference, not a rule. Both of these are bare-bones agent harnesses,
+so we can probably borrow ideas from them:
+
+- [pi](https://github.com/earendil-works/pi): an agent toolkit with a unified LLM API, an agent loop, a TUI and a coding agent CLI.
+- [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent): a coding agent in about 100 lines of code that still scores over 74% on SWE-bench Verified.
+
 ## Language / deps
 
 - Rust. The workshop is in Go, so its code is a reference for the shape, not something to copy.
@@ -112,6 +120,12 @@ All of these are reasonable later additions on top of the same loop.
 Cohere's [Lessons from scaling teams of frontier coding agents](https://cohere.com/blog/lessons-from-scaling-teams-of-frontier-coding-agents)
 has a really cool GIF of a UI that would be a nice direction for hey-ben further
 down the line, especially once there's a first mate running a team of workers.
+
+## Persistent memory (later)
+
+Some way for the agent to remember things across sessions. It's only a rough
+idea for now and it belongs much further down the line, so it's not part of the
+first build.
 
 ## Suggested layout
 
