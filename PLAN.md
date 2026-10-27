@@ -7,13 +7,32 @@ The big idea: a coding agent is **an LLM in a loop with a few tools**. It's abou
 300 lines of code. There's no framework and nothing clever. The model decides
 what to do, and our program just carries out the tool calls it asks for.
 
-## Other harnesses worth a look
+## Reference projects and long-term direction
 
-This is a preference, not a rule. Both of these are bare-bones agent harnesses,
-so we can probably borrow ideas from them:
+Use these projects as sources of ideas, not blueprints to combine wholesale. Study
+what each does well, then choose what fits hey-ben. Check licenses before reusing
+code.
 
-- [pi](https://github.com/earendil-works/pi): an agent toolkit with a unified LLM API, an agent loop, a TUI and a coding agent CLI.
-- [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent): a coding agent in about 100 lines of code that still scores over 74% on SWE-bench Verified.
+- [Firstmate](https://github.com/kunchenguid/firstmate) is the reference for the
+  long-term product shape: a lead agent coordinating workers. Learn from its
+  delegation, worker visibility, and task division. Treat this as a destination,
+  not the first implementation; workers introduce lifecycle, context, cancellation,
+  failure-handling, and workspace-isolation concerns.
+- [pi](https://github.com/earendil-works/pi) is a reference for harness and
+  interaction ideas: a unified LLM API, an agent loop, a TUI, and a coding-agent
+  CLI. Its breadth can encourage scope creep, so don't build a generalized
+  provider layer or polished TUI until the single-agent workflow shows they're
+  needed.
+- [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) is a reference for
+  a focused, minimal agent loop. Its benchmark results show that a small harness
+  can be effective, but code size alone isn't the lesson: task setup, environment,
+  tool behavior, and evaluation matter too.
+
+Build the smallest useful single-agent coding assistant first, while keeping its
+boundaries clear enough that it could later run as a worker. The agent owns a
+conversation and loop, receives a workspace and tool set, and can return a result
+to a future coordinator. Do not build worker routing, shared team state, or model
+routing until there's a concrete need for them.
 
 ## Language / deps
 
