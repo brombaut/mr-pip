@@ -212,6 +212,14 @@ async fn retains_the_agents_own_multi_turn_loop() {
     assert_eq!(body["input"][2], response()["output"][1]);
     assert_eq!(body["input"].as_array().unwrap().len(), 4);
     assert!(body.get("previous_response_id").is_none());
+    for request in requests {
+        let body: Value = request.body_json().unwrap();
+        assert!(
+            body.get("tools").is_none(),
+            "no tools before native round-trip support"
+        );
+        assert!(body.get("tool_choice").is_none());
+    }
 }
 
 #[tokio::test]

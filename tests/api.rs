@@ -116,6 +116,14 @@ async fn sends_headers_and_body_and_replays_all_content_without_metadata_loss() 
         .mount(&server)
         .await;
     client.create_message(&request).await.unwrap();
+    for request in server.received_requests().await.unwrap() {
+        let body: Value = request.body_json().unwrap();
+        assert!(
+            body.get("tools").is_none(),
+            "Anthropic tools are unsupported"
+        );
+        assert!(body.get("tool_choice").is_none());
+    }
 }
 
 #[tokio::test]

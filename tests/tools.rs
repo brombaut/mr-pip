@@ -69,7 +69,32 @@ fn schemas_names_and_descriptions_are_registered_independently() {
 }
 
 #[test]
-fn duplicate_and_invalid_registration_does_not_replace_handlers() {
+fn responses_declarations_use_native_shape_and_preserve_generated_schema() {
+    let executions = Arc::new(AtomicUsize::new(0));
+    let tools = registry(executions.clone());
+    let declarations = hey_ben::responses::function_tool_declarations(tools.definitions());
+    let definition = tools.definitions().next().unwrap();
+    assert_eq!(
+        declarations,
+        vec![json!({
+            "type": "function",
+            "name": "echo",
+            "description": "Repeat text",
+            "parameters": definition.input_schema,
+            "strict": false,
+        })]
+    );
+    assert!(declarations[0].get("function").is_none());
+    assert!(declarations[0].get("input_schema").is_none());
+    assert_eq!(executions.load(Ordering::SeqCst), 0);
+    assert!(
+        hey_ben::responses::function_tool_declarations(ToolRegistry::default().definitions())
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn duplicate_and_invalid_registration_does_not_replace_handlers() {
     let mut tools = registry(Arc::default());
     for (name, description) in [
         ("echo", "Another echo"),
@@ -91,6 +116,18 @@ fn duplicate_and_invalid_registration_does_not_replace_handlers() {
             .is_err()
     );
     assert_eq!(tools.definitions().count(), 1);
+    let result = tools
+        .dispatch(
+            &call("original", "echo", r#"{"text":"still works"}"#),
+            &context(),
+        )
+        .await;
+    assert_eq!(
+        result.outcome,
+        ToolOutcome::Success {
+            output: json!({"text":"still works","count":null})
+        }
+    );
 }
 
 #[tokio::test]

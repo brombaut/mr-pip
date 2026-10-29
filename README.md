@@ -126,6 +126,19 @@ The script never reads OpenCode credentials or echoes captured binary output,
 errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
 offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
+### Tool plumbing (not enabled in chat)
+
+`src/tools.rs` provides schemars schemas, typed input deserialization, duplicate-safe
+registration, and sequential async dispatch with call-ID-matched structured outcomes.
+Cancellation is cooperative: handlers must observe the signal and finish cleanup;
+callers must await finalization rather than drop the dispatch future. Workspace
+configuration and a cancellable confirmation interface are provided, not a sandbox
+or terminal permission UI. Input structs should deny unknown fields; handlers must
+validate semantic constraints. The native Responses declaration encoder is tested
+but not attached to requests. No real tools are registered or advertised on either
+transport. #10/#11 still need the native tool round-trip and live read-only test;
+#24 still needs agent history/cancellation and real shell-cleanup coverage.
+
 ### Safety at this milestone
 
 No shell commands, file reads, or file writes are available to the model.

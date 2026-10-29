@@ -58,6 +58,18 @@ is not required. Preserve the existing Anthropic text backend and its offline
 coverage. This development target does not change the CLI: Anthropic remains the
 default and OpenCode still requires `--opencode`.
 
+**Shared plumbing (#9):** `src/tools.rs` now generates input schemas from typed
+Rust inputs, rejects duplicate registrations, and dispatches JSON argument strings
+sequentially with matched structured outcomes and cooperative cancellation. Its
+context carries workspace configuration and a cancellable confirmation interface,
+not workspace enforcement or a terminal permission UI. Handlers must finish cleanup
+before returning; the future must not be dropped to cancel side-effecting work.
+`responses::function_tool_declarations` encodes native declarations but is deliberately
+not attached to requests. Offline fake-handler tests are not live tool verification.
+No real tools are registered. #10 still owns native calls/results, ID validation,
+complete-round history, terminal cancellation integration, and live tool verification
+with #11; #24 remains open for those tests and real shell cleanup in #15.
+
 **Planned, not implemented:** add tools incrementally on that target with
 workspace-confined file access, confirmation before shell execution or file
 changes, structured command results, and cancellation-safe tool/history handling.
@@ -294,8 +306,8 @@ Existing: `src/main.rs` wires flags, selected client, input, and shutdown;
 `src/agent.rs` owns history; `src/terminal.rs` handles input/display;
 `src/opencode.rs` discovers the route; `src/responses.rs` handles native replay.
 
-Planned: `src/tools.rs` for definitions, schema, dispatch, and shared context;
-`src/tools/*.rs` for individual tools. Split further only when needed.
+Existing shared plumbing: `src/tools.rs` for definitions, schema, dispatch, and
+context. Planned: `src/tools/*.rs` for individual tools. Split further only when needed.
 
 ## Build order checklist
 

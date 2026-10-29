@@ -4,6 +4,7 @@
 use crate::{
     agent::MessagesClient,
     api::{ApiError, ContentBlock, MessagesRequest, MessagesResponse, Role, TextBlock, Usage},
+    tools::ToolDefinition,
 };
 use reqwest::{Client, Url, header};
 use serde::Deserialize;
@@ -11,6 +12,27 @@ use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 const NATIVE_ITEM: &str = "__hey_ben_responses_item";
+
+/// Native Responses declarations, not Anthropic tool objects or Chat Completions
+/// wrappers. Deliberately NOT attached to requests until #10 supports the full
+/// call/output round-trip. Non-strict preserves ordinary optional serde fields;
+/// typed dispatch still validates arguments locally.
+pub fn function_tool_declarations<'a>(
+    tools: impl IntoIterator<Item = &'a ToolDefinition>,
+) -> Vec<Value> {
+    tools
+        .into_iter()
+        .map(|tool| {
+            json!({
+                "type": "function",
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.input_schema,
+                "strict": false,
+            })
+        })
+        .collect()
+}
 
 /// No Debug implementation: the HTTP client contains a sensitive credential.
 pub struct ResponsesClient {
