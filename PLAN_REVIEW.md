@@ -1,6 +1,10 @@
 # Plan review: architecture and implementation thoughts
 
-These are initial thoughts on the direction and architecture in [PLAN.md](PLAN.md), for discussion and refinement.
+These are historical initial thoughts on the direction and architecture in
+[PLAN.md](PLAN.md). The user has since approved the safety and structured-result
+recommendations; PLAN.md records the adopted decisions for #21/#22 and is the
+source of truth. The suggestions below are retained as review context, not a
+competing implementation plan or a statement of existing tool behavior.
 
 ## Overall direction
 

@@ -46,14 +46,22 @@ hey-ben discovers the selected model, endpoint, and credential using
 **directly** through its own agent loop—not an OpenCode agent or session.
 No separate Anthropic key is needed, and discovered credentials are neither
 printed nor saved. The Responses client identifies requests with
-`User-Agent: opencode/hey-ben` and `originator: opencode` for gateway compatibility.
+`User-Agent: opencode/hey-ben` and `originator: opencode` as compatibility
+identifiers. The former names hey-ben under an OpenCode prefix; the latter declares
+an OpenCode origin even though hey-ben executes the inference request. Whether
+these headers are required, and whether third-party use is authorized by the
+actual provider/plan, remains unverified (follow-up [#21](https://github.com/brombaut/hey-ben/issues/21)).
+This is not a claim of provider terms compliance.
 
 This initial adapter requires the selected model's settings to include `baseURL`
 and `apiKey`, and its package to be `@opencode/ai/providers/openai/responses` or
 `@opencode/ai/providers/openai-compatible/responses`. OAuth-only routes and
 other OpenCode provider protocols are not supported. It replays native Responses
 output (including reasoning metadata) without duplicating displayed text, and
-rejects unsupported tool calls. Gateway inference can consume your provider quota.
+rejects unsupported tool calls. Native history stays bound to that client/route;
+it is not portable to Anthropic or other providers. Initial tool milestones target
+Anthropic only; Responses tools require a separate tested implementation.
+Gateway inference can consume your provider quota.
 
 ### Chat behavior
 
@@ -96,8 +104,11 @@ are not run by `cargo test` or CI.
 ### Safety at this milestone
 
 No shell commands, file reads, or file writes are available to the model.
-Permission prompts and workspace confinement belong to later tool milestones;
-a shell working directory alone must never be treated as a sandbox.
+The approved [tool policy](PLAN.md#planned-tools-and-safety-boundary) requires
+workspace-confined file tools, confirmation before shell execution or file changes,
+and separate stdout/stderr/termination status. These are requirements for the
+upcoming tool milestones, **not implemented protections today**. A shell working
+directory alone must never be treated as a sandbox.
 
 ## Project direction
 

@@ -1,6 +1,11 @@
 # hey-ben design (first draft)
 
-A high-level sketch of how the agent works. For the step-by-step build plan, see [PLAN.md](PLAN.md).
+A historical high-level sketch of the intended agent, not a description of all
+implemented behavior. [PLAN.md](PLAN.md) is the source of truth for current status
+and approved decisions: narrow OpenCode text inference is retained, and
+confirmation is required before shell execution or file changes in the upcoming
+tool milestones. The simplified loop below omits the required cancellation and
+complete-round history handling defined there.
 
 ## The players
 
