@@ -2,8 +2,63 @@ use std::process::Command;
 
 fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hey-ben"));
-    command.env_remove("ANTHROPIC_MODEL");
     command
+        .env_remove("ANTHROPIC_MODEL")
+        .env_remove("HEY_BEN_MAX_TOKENS");
+    command
+}
+
+#[test]
+fn invalid_output_budget_fails_before_credentials_or_discovery_in_both_modes() {
+    for flags in [vec![], vec!["--opencode"]] {
+        for value in [
+            "",
+            "0",
+            "-1",
+            "4294967296",
+            "8192 ",
+            "private-invalid-budget",
+        ] {
+            let output = command()
+                .args(&flags)
+                .env_remove("ANTHROPIC_API_KEY")
+                .env("PATH", "")
+                .env("HEY_BEN_MAX_TOKENS", value)
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("HEY_BEN_MAX_TOKENS"));
+            assert!(!error.contains("private-invalid-budget"));
+            assert!(!error.contains("ANTHROPIC_API_KEY"));
+            assert!(!error.contains("cannot run opencode"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_unicode_output_budget_is_rejected_without_printing_it() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let output = command()
+        .env("HEY_BEN_MAX_TOKENS", OsString::from_vec(vec![0xff]))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("HEY_BEN_MAX_TOKENS"));
+}
+
+#[test]
+fn valid_output_budget_reaches_anthropic_chat_without_an_api_call() {
+    let output = command()
+        .env("ANTHROPIC_API_KEY", "offline-test-key")
+        .env("HEY_BEN_MAX_TOKENS", "8192")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.stdout, b"You: \n");
 }
 
 #[test]

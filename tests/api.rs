@@ -119,6 +119,22 @@ async fn sends_headers_and_body_and_replays_all_content_without_metadata_loss() 
 }
 
 #[tokio::test]
+async fn sends_custom_output_budget_without_clamping() {
+    let server = MockServer::start().await;
+    let mut request = request();
+    request.max_tokens = 8192;
+    Mock::given(method("POST"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"max_tokens": 8192}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    client(&server).create_message(&request).await.unwrap();
+}
+
+#[tokio::test]
 async fn rejects_malformed_json() {
     let error =
         respond_with(ResponseTemplate::new(200).set_body_raw("{not json", "application/json"))

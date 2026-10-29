@@ -72,8 +72,16 @@ Gateway inference can consume your provider quota.
   provider stops processing or billing a request that already reached its server.
 - In default Anthropic mode, the model is `claude-sonnet-4-6`; set
   `ANTHROPIC_MODEL` to override it. `--opencode` uses the selected route's wire
-  model ID instead. Each request allows up to 4,096 output tokens;
-  truncated replies produce a warning.
+  model ID instead. Both backends default to 4,096 output tokens; set
+  `HEY_BEN_MAX_TOKENS=8192` for an optional per-request override. Values must be
+  positive decimal integers fitting `u32`; blank, zero, signed, non-digit, and
+  overflowing values fail before discovery/chat. The provider may impose a lower
+  model-specific limit. Anthropic receives `max_tokens`; Responses receives
+  `max_output_tokens` (which can include reasoning tokens). Truncated replies
+  produce a warning. Higher budgets do not extend either client's 120-second
+  request timeout and can increase latency/cost; large non-streaming outputs are
+  not validated. Tool/edit output limits and timeout policy remain follow-up work
+  before #16, not a reason to raise the default speculatively.
 - API failures return to the prompt without automatic retry. Only successful
   user/assistant pairs enter history; re-enter a failed message to retry it.
   Unsupported tool calls are rejected without leaving an unanswered call in history.

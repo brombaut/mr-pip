@@ -1,7 +1,7 @@
 use hey_ben::{
     agent::{Agent, MessagesClient},
     api::AnthropicClient,
-    config::{Config, DEFAULT_MAX_TOKENS},
+    config::{Config, max_tokens_from_env},
     opencode::OpenCodeConfig,
     responses::ResponsesClient,
     terminal::{run_chat, spawn_input},
@@ -32,22 +32,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err("usage: hey-ben [--opencode] (see --help)".into()),
     };
+    let max_tokens = max_tokens_from_env()?;
     if use_opencode {
         let config = OpenCodeConfig::discover().await?;
         let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
-        chat(client, config.model).await
+        chat(client, config.model, max_tokens).await
     } else {
         let config = Config::from_env()?;
         let client = AnthropicClient::new(&config.api_key)?;
-        chat(client, config.model).await
+        chat(client, config.model, max_tokens).await
     }
 }
 
 async fn chat<C: MessagesClient>(
     client: C,
     model: String,
+    max_tokens: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut agent = Agent::new(client, model, DEFAULT_MAX_TOKENS);
+    let mut agent = Agent::new(client, model, max_tokens);
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;

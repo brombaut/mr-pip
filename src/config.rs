@@ -3,6 +3,29 @@ use std::{env, fmt};
 pub const DEFAULT_MODEL: &str = "claude-sonnet-4-6";
 pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 
+/// Shared output budget for both inference backends; never includes the raw value in errors.
+pub fn max_tokens_from_env() -> Result<u32, ConfigError> {
+    match env::var("HEY_BEN_MAX_TOKENS") {
+        Ok(value) => parse_max_tokens(Some(&value)),
+        Err(env::VarError::NotPresent) => parse_max_tokens(None),
+        Err(env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidMaxTokens),
+    }
+}
+
+fn parse_max_tokens(value: Option<&str>) -> Result<u32, ConfigError> {
+    let Some(value) = value else {
+        return Ok(DEFAULT_MAX_TOKENS);
+    };
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ConfigError::InvalidMaxTokens);
+    }
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|tokens| *tokens > 0)
+        .ok_or(ConfigError::InvalidMaxTokens)
+}
+
 /// Credentials deliberately have no Debug implementation.
 pub struct Config {
     pub api_key: String,
@@ -44,6 +67,7 @@ impl Config {
 pub enum ConfigError {
     MissingApiKey,
     InvalidModel,
+    InvalidMaxTokens,
 }
 
 impl fmt::Display for ConfigError {
@@ -55,6 +79,9 @@ impl fmt::Display for ConfigError {
             Self::InvalidModel => {
                 f.write_str("ANTHROPIC_MODEL must be a non-empty model ID without whitespace")
             }
+            Self::InvalidMaxTokens => {
+                f.write_str("HEY_BEN_MAX_TOKENS must be an integer from 1 to 4294967295 (digits only); the provider may impose a lower limit")
+            }
         }
     }
 }
@@ -64,6 +91,32 @@ impl std::error::Error for ConfigError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_budget_defaults_and_validates_without_environment_mutation() {
+        assert_eq!(parse_max_tokens(None), Ok(DEFAULT_MAX_TOKENS));
+        for (value, expected) in [("1", 1), ("8192", 8192), ("4294967295", u32::MAX)] {
+            assert_eq!(parse_max_tokens(Some(value)), Ok(expected));
+        }
+        for value in [
+            "",
+            " ",
+            "0",
+            "-1",
+            "+1",
+            "1.5",
+            " 8192",
+            "8192\n",
+            "4294967296",
+            "secret",
+        ] {
+            assert_eq!(
+                parse_max_tokens(Some(value)),
+                Err(ConfigError::InvalidMaxTokens)
+            );
+        }
+        assert!(!ConfigError::InvalidMaxTokens.to_string().contains("secret"));
+    }
 
     #[test]
     fn missing_or_blank_key_is_rejected() {
