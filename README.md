@@ -96,10 +96,20 @@ cargo build --locked
 python3 scripts/smoke_chat.py --live
 ```
 
-The script runs the real `hey-ben --opencode` binary, uses a fresh synthetic
-marker, verifies exact two-turn recall, and fails on stderr output or a timeout.
-It never reads or prints your OpenCode credentials. Live tests are opt-in and
-are not run by `cargo test` or CI.
+The default mode runs the real `hey-ben --opencode` binary without an Anthropic
+key. To test direct Anthropic instead, with `ANTHROPIC_API_KEY` already exported:
+
+```sh
+python3 scripts/smoke_chat.py --live --mode anthropic
+```
+
+Both modes require `--live` to acknowledge quota use, use a fresh synthetic marker,
+verify the same exact two-turn recall and clean EOF exit, and fail on stderr output
+or a 180-second harness timeout. Anthropic mode fails before launching the binary
+if its key is missing or blank; it passes the key only through the environment.
+The script never reads OpenCode credentials or echoes captured binary output,
+errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
+offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
 ### Safety at this milestone
 

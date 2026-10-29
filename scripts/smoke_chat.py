@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in live test of the real binary and configured OpenCode inference route."""
+"""Opt-in two-turn live test of the real binary (OpenCode by default)."""
 import argparse
 import os
 from pathlib import Path
@@ -15,7 +15,18 @@ def main():
         help="Allow two real inference requests, consuming configured provider quota.",
     )
     parser.add_argument("--binary", type=Path, default=Path("target/debug/hey-ben"))
+    parser.add_argument(
+        "--mode", choices=("opencode", "anthropic"), default="opencode",
+        help="Inference route to test (default: opencode).",
+    )
     args = parser.parse_args()
+    env = dict(os.environ)
+    if args.mode == "anthropic":
+        if not env.get("ANTHROPIC_API_KEY", "").strip():
+            print("Anthropic smoke requires a non-empty ANTHROPIC_API_KEY.", file=sys.stderr)
+            return 1
+    else:
+        env.pop("ANTHROPIC_API_KEY", None)
     binary = args.binary.resolve()
     if not binary.is_file():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
@@ -25,24 +36,24 @@ def main():
         f"Remember the code {marker} for my next question. Reply exactly HEY_BEN_FIRST_OK.\n"
         "What code did I ask you to remember? Reply with only the code.\n"
     )
-    env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)
+    command = [str(binary)]
+    if args.mode == "opencode":
+        command.append("--opencode")
     try:
         result = subprocess.run(
-            [str(binary), "--opencode"], input=prompts, text=True,
+            command, input=prompts, text=True,
             capture_output=True, env=env, timeout=180,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        print(f"Live smoke test failed: {error}", file=sys.stderr)
+    except (OSError, subprocess.TimeoutExpired):
+        print("Live smoke test failed: could not run binary or exceeded 180 seconds.", file=sys.stderr)
         return 1
-    print(result.stdout, end="")
-    if result.stderr:
-        print(result.stderr, end="", file=sys.stderr)
+    # Do not echo captured output or exception details: provider errors or a
+    # misconfigured binary could contain credentials. Assertions still inspect it.
     replies = [line.partition("Assistant: ")[2] for line in result.stdout.splitlines() if "Assistant: " in line]
     if result.returncode != 0 or result.stderr or replies != ["HEY_BEN_FIRST_OK", marker]:
         print("FAIL: expected two successful replies and exact recall of the first turn.", file=sys.stderr)
         return 1
-    print("PASS: two live turns, conversation recall, and EOF exit; no Anthropic key used.")
+    print(f"PASS ({args.mode}): two live turns, exact conversation recall, and EOF exit.")
     return 0
 
 
