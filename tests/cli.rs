@@ -1,0 +1,136 @@
+use std::process::Command;
+
+fn command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hey-ben"));
+    command.env_remove("ANTHROPIC_MODEL");
+    command
+}
+
+#[test]
+fn missing_key_fails_with_actionable_message() {
+    let output = command().env_remove("ANTHROPIC_API_KEY").output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("set ANTHROPIC_API_KEY"));
+}
+
+#[test]
+fn blank_or_invalid_key_fails_without_printing_the_key() {
+    for key in [" \t", "secret\ninvalid-header"] {
+        let output = command().env("ANTHROPIC_API_KEY", key).output().unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostic.starts_with("error:"));
+        assert!(!diagnostic.contains(key));
+    }
+}
+
+#[test]
+fn eof_exits_without_making_an_api_call() {
+    let output = command()
+        .env("ANTHROPIC_API_KEY", "offline-test-key")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let message = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(message, "You: \n");
+    assert!(!message.contains("offline-test-key"));
+}
+
+#[test]
+fn blank_lines_are_skipped_without_an_api_call() {
+    use std::{io::Write, process::Stdio};
+    let mut child = command()
+        .env("ANTHROPIC_API_KEY", "offline-test-key")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"\n \t\r\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "You: You: You: \n");
+}
+
+#[test]
+fn blank_model_override_fails_before_chat_starts() {
+    let output = command()
+        .env("ANTHROPIC_API_KEY", "offline-test-key")
+        .env("ANTHROPIC_MODEL", " ")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ANTHROPIC_MODEL"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_exits_while_stdin_is_still_open() {
+    use std::{
+        io::Read,
+        process::{Child, Stdio},
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    // Reap the process even if a regression causes a timeout or an assertion fails.
+    struct Process(Child);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut process = Process(
+        command()
+            .env("ANTHROPIC_API_KEY", "offline-test-key")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut stdout = process.0.stdout.take().unwrap();
+    let (ready, observed) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut prompt = [0; 5];
+        ready
+            .send(stdout.read_exact(&mut prompt).map(|()| prompt))
+            .unwrap();
+        stdout
+    });
+    assert_eq!(
+        observed
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap(),
+        *b"You: "
+    );
+    let _stdout = reader.join().unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-s", "INT", &process.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = process.0.try_wait().unwrap() {
+            assert!(status.success(), "unexpected signal exit: {status}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Ctrl-C did not exit with stdin open"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}

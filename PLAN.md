@@ -157,7 +157,7 @@ src/tools/*.rs   // one file per tool
 
 ## Build order checklist
 
-- [ ] `cargo new`, add the deps, and get a plain chat loop working
+- [x] Create the Rust crate, add the deps, and implement a tested plain chat loop (issues #2–#7; live API smoke test still pending)
 - [ ] Add the ToolDefinition plumbing and `read_file`
 - [ ] Add `list_files`
 - [ ] Add `bash`

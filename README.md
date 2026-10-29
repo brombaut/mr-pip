@@ -4,6 +4,66 @@ My own coding agent.
 
 Written in Rust.
 
+## Development status
+
+Implemented locally: the typed Anthropic API foundation
+([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
+terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
+**Tools are not implemented yet.** Each non-blank input sends a live API request;
+conversation history stays in memory until you exit.
+
+### Build and verify
+
+1. On Linux or macOS, install the stable [Rust toolchain](https://rustup.rs/)
+   (edition 2024 support required). The current signal handler uses Unix APIs.
+2. Run the offline test suite (no API key required):
+   ```sh
+   cargo test --locked
+   ```
+3. Build the binary:
+   ```sh
+   cargo build --locked
+   ```
+4. Start chat from Bash, entering the key without storing it in shell history:
+   ```sh
+   read -rsp 'Anthropic API key: ' ANTHROPIC_API_KEY; echo
+   export ANTHROPIC_API_KEY
+   cargo run --locked
+   ```
+   Missing or blank `ANTHROPIC_API_KEY` produces a clear error and a nonzero exit.
+   `.env` files are ignored by Git but are **not** loaded by the application.
+
+### Chat behavior
+
+- Type a message at `You:` and press Enter; replies appear as `Claude:` text.
+  Blank lines are ignored. Input is one line per turn, without multiline editing.
+- Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
+  Unix terminal prompt) also exits. Cancelling locally does not guarantee the
+  provider stops processing or billing a request that already reached its server.
+- The default model is `claude-sonnet-4-6`. Set `ANTHROPIC_MODEL` to another
+  available model ID before running. Each request allows up to 4,096 output tokens;
+  truncated replies produce a warning.
+- API failures return to the prompt without automatic retry. Only successful
+  user/assistant pairs enter history; re-enter a failed message to retry it.
+  Unsupported tool calls are rejected without leaving an unanswered call in history.
+- Only text blocks are displayed. Terminal control characters in replies and
+  errors are replaced for safe display; original content, structured metadata,
+  and other blocks remain intact in history. History is not saved or compacted, so long conversations
+  consume increasing context and can eventually exceed the model's limit.
+
+The client uses the Messages API directly, sets timeouts, refuses redirects, and
+returns typed errors. Offline tests use local mocks and injected clients to cover
+HTTP handling, complete chat turns, failures, and cancellation without an API key.
+A live multi-turn API session has not yet been manually verified.
+
+### Safety at this milestone
+
+No shell commands, file reads, or file writes are available to the model.
+Permission prompts and workspace confinement belong to later tool milestones;
+a shell working directory alone must never be treated as a sandbox.
+
+## Project direction
+
 The starting point is this article: https://ghuntley.com/agent/ (✅ read). We won't follow ghuntley's workshop line by line. It's outdated, so we'll need to research current best practices for building (simple) agent harnesses.
 
 ## Next up
