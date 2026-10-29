@@ -4,7 +4,11 @@ These are historical initial thoughts on the direction and architecture in
 [PLAN.md](PLAN.md). The user has since approved the safety and structured-result
 recommendations; PLAN.md records the adopted decisions for #21/#22 and is the
 source of truth. The suggestions below are retained as review context, not a
-competing implementation plan or a statement of existing tool behavior.
+competing implementation plan or a statement of existing tool behavior. The later
+#21 decision requires OpenCode/Responses for the first tool milestone and
+actual-agent live verification, not Anthropic-only staging or a separate key gate.
+The Anthropic-specific examples below do not override that target; preserve the
+Anthropic text backend/default without requiring simultaneous Anthropic tools.
 
 ## Overall direction
 

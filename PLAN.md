@@ -48,14 +48,19 @@ No model defaults change. No model-facing tools or permission UI exist yet.
 A two-turn OpenCode-route live smoke test passed; direct Anthropic live validation
 is still outstanding. Offline tests are not evidence of live provider access.
 
-**Planned:** add tools incrementally with workspace-confined file access,
-confirmation before shell execution or file changes, structured command results,
-and cancellation-safe tool/history handling. **Tool backend scope is unresolved;
-confirm before #9/#10** (decision tracked in #21). Ben requires actual-agent testing
-through the retained OpenCode route; retaining that route is not approval to make
-initial tools Anthropic-only or to require a separate Anthropic key. Decide whether
-the first tool milestone must support OpenCode/Responses, both backends, or an
-explicitly agreed staged order before implementing protocol plumbing.
+**Approved development target (#21):** Ben explicitly decided, "Yes absolutely,
+we'll use opencode as our endpoint for now." **OpenCode/Responses is REQUIRED for
+the first tool-enabled milestone (#9/#10)**, including live verification of the
+actual hey-ben agent through the existing discovered inference endpoint. No
+separate Anthropic key or direct-Anthropic live test gates this milestone.
+Anthropic-only tool staging is not approved; simultaneous Anthropic tool support
+is not required. Preserve the existing Anthropic text backend and its offline
+coverage. This development target does not change the CLI: Anthropic remains the
+default and OpenCode still requires `--opencode`.
+
+**Planned, not implemented:** add tools incrementally on that target with
+workspace-confined file access, confirmation before shell execution or file
+changes, structured command results, and cancellation-safe tool/history handling.
 
 Keep both text-chat paths working. Today both reject unsupported tool use.
 Responses tools need tested declarations, calls, results, native replay, and
@@ -130,27 +135,37 @@ validate and stage the structured assistant reply
 while reply contains tool calls:
   dispatch calls sequentially through workspace/confirmation policy
   collect one matched result per call, including recoverable errors
-  append ONE result message; commit the now protocol-complete round
+  stage protocol-native matched results; commit the complete call/result round
   call the model again with that complete history
   validate and stage the next assistant reply
 commit final text reply; return to the prompt
 ```
 
-For Anthropic, the result message is a **user** message containing `tool_result`
-blocks matched by `tool_use_id`. Unknown names, invalid inputs, denied permission,
-and tool execution failures become results with `is_error: true`, not panics.
-Preserve structured assistant blocks and their order, not just displayed text.
-No Responses tool translation is implied by this Anthropic wire description.
+For the required OpenCode/Responses target, send Responses function-tool schema
+declarations; parse native `function_call` items and return one
+`function_call_output` per call, matched by `call_id`. Preserve native output
+items, reasoning metadata, and ordering through subsequent requests without
+flattening reasoning into text or duplicating displayed text. Test multiple calls,
+malformed arguments, unknown tools, denial, execution errors, and cancellation;
+encode recoverable error outcomes truthfully in the matched output, not an
+Anthropic-only `is_error` field. Never advertise tools before this round-trip works.
+
+If Anthropic tools are added later, their results are a **user** message containing
+`tool_result` blocks matched by `tool_use_id`, with `is_error: true` for recoverable
+failures. That is a separate wire contract, not portable native Responses history.
+Simultaneous implementation is not a prerequisite for the first tool milestone.
 
 ### Partial-turn history contract (#24; implementation still required)
 
 #24 is an implementation acceptance gate for #9 (async dispatch), #10 (tool
 rounds/history), and #15 (shell cancellation/cleanup), not closed by this plan.
-The contracts below apply to every tool backend selected in #21.
+The contracts below apply to the required OpenCode/Responses target and any later
+tool backend; a result round may contain multiple native result items rather than
+one Anthropic user message.
 
 A committed history or outgoing request must never contain an unanswered tool
 call. Stage the assistant call message until all its calls have outcomes, then
-commit that message and its complete result message together (including the
+commit those calls and all their native results together (including the
 initial user message if it has not yet been committed).
 
 - A failure/cancellation before a valid assistant tool-call reply leaves prior
@@ -287,10 +302,13 @@ Planned: `src/tools.rs` for definitions, schema, dispatch, and shared context;
 - [x] Create the Rust crate, deps, and tested plain chat loop (issues #2–#7).
 - [x] Add narrow OpenCode Responses text inference and verify two live turns;
   direct Anthropic live smoke test remains outstanding.
-- [ ] Confirm tool backend scope in #21 before #9/#10; do not assume Anthropic-only.
-- [ ] Add async tool plumbing, complete-round history/cancellation tests (#24),
-  workspace validation, and confirmation policy (#14) before dangerous tools.
-- [ ] Add workspace-confined `read_file` (#11) and its tested tool round-trip.
+- [x] Resolve #21 backend scope: OpenCode/Responses required for first tools;
+  preserve Anthropic text/default, no separate Anthropic key gate.
+- [ ] Add Responses schemas/native calls/results and async tool plumbing (#9/#10),
+  complete-round history/cancellation tests (#24), workspace validation, and
+  confirmation policy (#14) before dangerous tools.
+- [ ] Add workspace-confined `read_file` (#11) and its tested tool round-trip;
+  live-verify the actual agent via the existing OpenCode endpoint before advancing.
 - [ ] Add `list_files`
 - [ ] Add `bash`
 - [ ] Add `edit_file`

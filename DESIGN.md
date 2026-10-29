@@ -2,10 +2,13 @@
 
 A historical high-level sketch of the intended agent, not a description of all
 implemented behavior. [PLAN.md](PLAN.md) is the source of truth for current status
-and approved decisions: narrow OpenCode text inference is retained, and
-confirmation is required before shell execution or file changes in the upcoming
-tool milestones. The simplified loop below omits the required cancellation and
-complete-round history handling defined there.
+and approved decisions: OpenCode/Responses is required for the first tool milestone
+and actual-agent live verification, without a separate Anthropic key gate.
+Anthropic text chat and the Anthropic CLI default remain; simultaneous Anthropic
+tools are not required and Anthropic-only tool staging is not approved.
+Confirmation is required before shell execution or file changes. The simplified
+loop below omits native Responses calls/results/reasoning replay and the required
+cancellation and complete-round history handling defined there.
 
 ## The players
 

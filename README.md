@@ -59,10 +59,15 @@ and `apiKey`, and its package to be `@opencode/ai/providers/openai/responses` or
 other OpenCode provider protocols are not supported. It replays native Responses
 output (including reasoning metadata) without duplicating displayed text, and
 rejects unsupported tool calls. Native history stays bound to that client/route;
-it is not portable to Anthropic or other providers. **Tool backend scope is
-unresolved; confirm before #9/#10** (tracked in #21). OpenCode-route agent testing
-is required; an Anthropic-only initial tool milestone has not been approved.
-Responses tools require a tested protocol implementation.
+it is not portable to Anthropic or other providers. **Approved development target
+(#21): OpenCode/Responses is REQUIRED for the first tool-enabled milestone
+(#9/#10)**, with actual hey-ben agent live verification through this existing
+endpoint. Responses schemas, native calls/results, reasoning replay, and
+error/cancellation history still need implementation and tests. Anthropic-only
+tool staging is not approved; simultaneous Anthropic tools are not required.
+Preserve Anthropic text chat; no separate Anthropic key or direct-Anthropic live
+test gates this milestone. The CLI default remains Anthropic: use `--opencode`
+for the development target. This is an approved target, not implemented tools.
 Gateway inference can consume your provider quota.
 
 ### Chat behavior
