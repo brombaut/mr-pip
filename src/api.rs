@@ -126,6 +126,15 @@ pub struct Usage {
 }
 
 impl MessagesResponse {
+    /// Shared envelope invariant, checked by public clients and again before the
+    /// agent commits history from an arbitrary MessagesClient implementation.
+    pub(crate) fn validate_assistant_message(&self) -> Result<(), ApiError> {
+        if self.message_type != "message" || self.role != Role::Assistant {
+            return Err(ApiError::InvalidResponse("expected an assistant message"));
+        }
+        Ok(())
+    }
+
     pub fn into_message(self) -> Message {
         Message {
             role: self.role,
@@ -206,9 +215,7 @@ impl AnthropicClient {
         }
         let reply: MessagesResponse =
             serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
-        if reply.message_type != "message" || reply.role != Role::Assistant {
-            return Err(ApiError::InvalidResponse("expected an assistant message"));
-        }
+        reply.validate_assistant_message()?;
         Ok(reply)
     }
 }
@@ -227,6 +234,7 @@ struct ErrorDetail {
 
 #[derive(Debug)]
 pub enum ApiError {
+    InvalidInput(&'static str),
     Configuration(&'static str),
     Transport(reqwest::Error),
     Http {
@@ -242,6 +250,7 @@ pub enum ApiError {
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidInput(message) => write!(f, "invalid input: {message}"),
             Self::Configuration(message) => write!(f, "invalid API configuration: {message}"),
             Self::Transport(error) => write!(f, "model API request failed: {error}"),
             Self::Http {

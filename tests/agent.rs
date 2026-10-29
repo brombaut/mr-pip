@@ -322,10 +322,16 @@ async fn blank_inputs_are_rejected_before_calling_client_or_changing_history() {
         let before = agent.history().to_vec();
         let calls_before = client.requests.borrow().len();
         for blank in ["", " ", "\t\r\n", "\u{2003}\u{00a0}"] {
+            let error = agent.send_message(blank).await.unwrap_err();
             assert!(matches!(
-                agent.send_message(blank).await,
-                Err(ApiError::Configuration(_))
+                error,
+                ApiError::InvalidInput("message must not be blank")
             ));
+            assert_eq!(
+                error.to_string(),
+                "invalid input: message must not be blank"
+            );
+            assert!(std::error::Error::source(&error).is_none());
             assert_eq!(agent.history(), before);
             assert_eq!(client.requests.borrow().len(), calls_before);
         }

@@ -1,5 +1,5 @@
 use crate::api::{
-    AnthropicClient, ApiError, ContentBlock, Message, MessagesRequest, MessagesResponse, Role,
+    AnthropicClient, ApiError, ContentBlock, Message, MessagesRequest, MessagesResponse,
 };
 use std::future::Future;
 
@@ -50,14 +50,12 @@ impl<C: MessagesClient> Agent<C> {
     ) -> Result<MessagesResponse, ApiError> {
         let text = text.into();
         if text.trim().is_empty() {
-            return Err(ApiError::Configuration("message must not be blank"));
+            return Err(ApiError::InvalidInput("message must not be blank"));
         }
         let mut pending = self.request.clone();
         pending.messages.push(Message::user(text));
         let reply = self.client.create_message(&pending).await?;
-        if reply.role != Role::Assistant || reply.message_type != "message" {
-            return Err(ApiError::InvalidResponse("expected an assistant message"));
-        }
+        reply.validate_assistant_message()?;
         // No tools are advertised yet. Never persist an unanswered tool call:
         // it would leave the following request with an invalid tool protocol.
         if reply.stop_reason.as_deref() == Some("tool_use")
