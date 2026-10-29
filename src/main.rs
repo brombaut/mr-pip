@@ -1,7 +1,9 @@
 use hey_ben::{
-    agent::Agent,
+    agent::{Agent, MessagesClient},
     api::AnthropicClient,
     config::{Config, DEFAULT_MAX_TOKENS},
+    opencode::OpenCodeConfig,
+    responses::ResponsesClient,
     terminal::{run_chat, spawn_input},
 };
 use std::{io, process::ExitCode};
@@ -18,9 +20,34 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::from_env()?;
-    let client = AnthropicClient::new(&config.api_key)?;
-    let mut agent = Agent::new(client, config.model, DEFAULT_MAX_TOKENS);
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let use_opencode = match args.as_slice() {
+        [] => false,
+        [flag] if flag == "--opencode" => true,
+        [flag] if flag == "--help" || flag == "-h" => {
+            println!(
+                "Usage: hey-ben [--opencode]\n\nDefault: Anthropic Messages API using ANTHROPIC_API_KEY.\n--opencode: discover OpenCode's default Responses-compatible inference route."
+            );
+            return Ok(());
+        }
+        _ => return Err("usage: hey-ben [--opencode] (see --help)".into()),
+    };
+    if use_opencode {
+        let config = OpenCodeConfig::discover().await?;
+        let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
+        chat(client, config.model).await
+    } else {
+        let config = Config::from_env()?;
+        let client = AnthropicClient::new(&config.api_key)?;
+        chat(client, config.model).await
+    }
+}
+
+async fn chat<C: MessagesClient>(
+    client: C,
+    model: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut agent = Agent::new(client, model, DEFAULT_MAX_TOKENS);
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;

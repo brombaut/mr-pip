@@ -33,6 +33,28 @@ conversation history stays in memory until you exit.
    Missing or blank `ANTHROPIC_API_KEY` produces a clear error and a nonzero exit.
    `.env` files are ignored by Git but are **not** loaded by the application.
 
+### Use your OpenCode inference endpoint
+
+With OpenCode installed and a default Responses-compatible route configured:
+
+```sh
+cargo run --locked -- --opencode
+```
+
+hey-ben discovers the selected model, endpoint, and credential using
+`opencode api get /api/model/default`. It then calls that inference endpoint
+**directly** through its own agent loop—not an OpenCode agent or session.
+No separate Anthropic key is needed, and discovered credentials are neither
+printed nor saved. The Responses client identifies requests with
+`User-Agent: opencode/hey-ben` and `originator: opencode` for gateway compatibility.
+
+This initial adapter requires the selected model's settings to include `baseURL`
+and `apiKey`, and its package to be `@opencode/ai/providers/openai/responses` or
+`@opencode/ai/providers/openai-compatible/responses`. OAuth-only routes and
+other OpenCode provider protocols are not supported. It replays native Responses
+output (including reasoning metadata) without duplicating displayed text, and
+rejects unsupported tool calls. Gateway inference can consume your provider quota.
+
 ### Chat behavior
 
 - Type a message at `You:` and press Enter; replies appear as `Claude:` text.
@@ -40,8 +62,9 @@ conversation history stays in memory until you exit.
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
-- The default model is `claude-sonnet-4-6`. Set `ANTHROPIC_MODEL` to another
-  available model ID before running. Each request allows up to 4,096 output tokens;
+- In default Anthropic mode, the model is `claude-sonnet-4-6`; set
+  `ANTHROPIC_MODEL` to override it. `--opencode` uses the selected route's wire
+  model ID instead. Each request allows up to 4,096 output tokens;
   truncated replies produce a warning.
 - API failures return to the prompt without automatic retry. Only successful
   user/assistant pairs enter history; re-enter a failed message to retry it.
@@ -54,7 +77,21 @@ conversation history stays in memory until you exit.
 The client uses the Messages API directly, sets timeouts, refuses redirects, and
 returns typed errors. Offline tests use local mocks and injected clients to cover
 HTTP handling, complete chat turns, failures, and cancellation without an API key.
-A live multi-turn API session has not yet been manually verified.
+A live two-turn session has been verified through the configured OpenCode
+Responses gateway, including recall of prior input and clean EOF exit.
+Direct Anthropic access has not been live-tested.
+
+To repeat that test (Python 3 required; **two real requests consume provider quota**):
+
+```sh
+cargo build --locked
+python3 scripts/smoke_chat.py --live
+```
+
+The script runs the real `hey-ben --opencode` binary, uses a fresh synthetic
+marker, verifies exact two-turn recall, and fails on stderr output or a timeout.
+It never reads or prints your OpenCode credentials. Live tests are opt-in and
+are not run by `cargo test` or CI.
 
 ### Safety at this milestone
 

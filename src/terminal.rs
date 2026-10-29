@@ -455,7 +455,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(errors, b"error: invalid Anthropic response: test failure\n");
+        assert_eq!(errors, b"error: invalid model API response: test failure\n");
         assert_eq!(output, b"You: You: Claude: recovered\nYou: \n");
         assert_eq!(client.requests.borrow().len(), 2);
         assert_eq!(client.requests.borrow()[1].messages.len(), 1);

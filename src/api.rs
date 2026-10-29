@@ -243,14 +243,14 @@ impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Configuration(message) => write!(f, "invalid API configuration: {message}"),
-            Self::Transport(error) => write!(f, "Anthropic request failed: {error}"),
+            Self::Transport(error) => write!(f, "model API request failed: {error}"),
             Self::Http {
                 status,
                 request_id,
                 error_type,
                 message,
             } => {
-                write!(f, "Anthropic HTTP {status}")?;
+                write!(f, "model API HTTP {status}")?;
                 if let Some(kind) = error_type {
                     write!(f, " ({kind})")?;
                 }
@@ -259,8 +259,8 @@ impl fmt::Display for ApiError {
                 }
                 write!(f, ": {message}")
             }
-            Self::MalformedResponse(error) => write!(f, "malformed Anthropic response: {error}"),
-            Self::InvalidResponse(message) => write!(f, "invalid Anthropic response: {message}"),
+            Self::MalformedResponse(error) => write!(f, "malformed model API response: {error}"),
+            Self::InvalidResponse(message) => write!(f, "invalid model API response: {message}"),
         }
     }
 }
