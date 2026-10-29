@@ -50,13 +50,17 @@ is still outstanding. Offline tests are not evidence of live provider access.
 
 **Planned:** add tools incrementally with workspace-confined file access,
 confirmation before shell execution or file changes, structured command results,
-and cancellation-safe tool/history handling. The first tool milestones target
-Anthropic Messages only. Keep `--opencode` working for text chat and explicitly
-reject tool use there until a separate Responses tool-protocol slice implements
-and tests declarations, calls, results, native replay, and failure/cancellation.
+and cancellation-safe tool/history handling. **Tool backend scope is unresolved;
+confirm before #9/#10** (decision tracked in #21). Ben requires actual-agent testing
+through the retained OpenCode route; retaining that route is not approval to make
+initial tools Anthropic-only or to require a separate Anthropic key. Decide whether
+the first tool milestone must support OpenCode/Responses, both backends, or an
+explicitly agreed staged order before implementing protocol plumbing.
+
+Keep both text-chat paths working. Today both reject unsupported tool use.
+Responses tools need tested declarations, calls, results, native replay, and
+failure/cancellation handling, not an assumed translation from Anthropic history.
 Do not advertise tools on a transport that cannot complete their round-trip.
-This avoids doubling each initial tool milestone or silently translating unknown
-provider semantics.
 
 ### Narrow OpenCode boundary and identification
 
@@ -139,6 +143,10 @@ Preserve structured assistant blocks and their order, not just displayed text.
 No Responses tool translation is implied by this Anthropic wire description.
 
 ### Partial-turn history contract (#24; implementation still required)
+
+#24 is an implementation acceptance gate for #9 (async dispatch), #10 (tool
+rounds/history), and #15 (shell cancellation/cleanup), not closed by this plan.
+The contracts below apply to every tool backend selected in #21.
 
 A committed history or outgoing request must never contain an unanswered tool
 call. Stage the assistant call message until all its calls have outcomes, then
@@ -266,7 +274,8 @@ first build.
 ## Layout
 
 Existing: `src/main.rs` wires flags, selected client, input, and shutdown;
-`src/config.rs` holds Anthropic settings; `src/api.rs` handles typed Messages;
+`src/config.rs` holds Anthropic settings and the shared validated
+`HEY_BEN_MAX_TOKENS` output budget (4,096 by default); `src/api.rs` handles typed Messages;
 `src/agent.rs` owns history; `src/terminal.rs` handles input/display;
 `src/opencode.rs` discovers the route; `src/responses.rs` handles native replay.
 
@@ -278,6 +287,7 @@ Planned: `src/tools.rs` for definitions, schema, dispatch, and shared context;
 - [x] Create the Rust crate, deps, and tested plain chat loop (issues #2–#7).
 - [x] Add narrow OpenCode Responses text inference and verify two live turns;
   direct Anthropic live smoke test remains outstanding.
+- [ ] Confirm tool backend scope in #21 before #9/#10; do not assume Anthropic-only.
 - [ ] Add async tool plumbing, complete-round history/cancellation tests (#24),
   workspace validation, and confirmation policy (#14) before dangerous tools.
 - [ ] Add workspace-confined `read_file` (#11) and its tested tool round-trip.

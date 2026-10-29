@@ -59,8 +59,10 @@ and `apiKey`, and its package to be `@opencode/ai/providers/openai/responses` or
 other OpenCode provider protocols are not supported. It replays native Responses
 output (including reasoning metadata) without duplicating displayed text, and
 rejects unsupported tool calls. Native history stays bound to that client/route;
-it is not portable to Anthropic or other providers. Initial tool milestones target
-Anthropic only; Responses tools require a separate tested implementation.
+it is not portable to Anthropic or other providers. **Tool backend scope is
+unresolved; confirm before #9/#10** (tracked in #21). OpenCode-route agent testing
+is required; an Anthropic-only initial tool milestone has not been approved.
+Responses tools require a tested protocol implementation.
 Gateway inference can consume your provider quota.
 
 ### Chat behavior
