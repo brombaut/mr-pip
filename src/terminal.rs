@@ -84,7 +84,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
                 let mut visible_text = false;
                 for block in &response.content {
                     if let ContentBlock::Text(block) = block {
-                        writeln!(output, "Claude: {}", display_text(&block.text))?;
+                        writeln!(output, "Assistant: {}", display_text(&block.text))?;
                         visible_text |= !block.text.is_empty();
                     }
                 }
@@ -422,7 +422,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             output,
-            b"You: Claude: first\nClaude: second\nYou: Claude: third\nYou: \n"
+            b"You: Assistant: first\nAssistant: second\nYou: Assistant: third\nYou: \n"
         );
         assert!(errors.is_empty());
         assert_eq!(agent.history().len(), 4);
@@ -456,7 +456,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(errors, b"error: invalid model API response: test failure\n");
-        assert_eq!(output, b"You: You: Claude: recovered\nYou: \n");
+        assert_eq!(output, b"You: You: Assistant: recovered\nYou: \n");
         assert_eq!(client.requests.borrow().len(), 2);
         assert_eq!(client.requests.borrow()[1].messages.len(), 1);
         assert_eq!(agent.history().len(), 2);
@@ -550,7 +550,7 @@ mod tests {
         assert!(dropped.get());
         assert_eq!(agent.history().len(), 2);
         assert_eq!(client.requests.borrow().len(), 2);
-        assert_eq!(output, b"You: Claude: committed\nYou: \n");
+        assert_eq!(output, b"You: Assistant: committed\nYou: \n");
     }
 
     #[tokio::test]

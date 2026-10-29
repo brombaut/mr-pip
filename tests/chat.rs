@@ -69,7 +69,7 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
         .unwrap();
     assert_eq!(
         String::from_utf8(output).unwrap(),
-        "You: You: Claude: one\nYou: You: Claude: two\nYou: \n"
+        "You: You: Assistant: one\nYou: You: Assistant: two\nYou: \n"
     );
     let errors = String::from_utf8(errors).unwrap();
     assert!(errors.contains("429"));

@@ -235,9 +235,9 @@ riddle.txt", "run git status", "create fizzbuzz.js").
 
 ## Output / debugging
 
-- Existing terminal output uses `You:`, `Claude:`, errors, and truncation warnings;
-  it sanitizes control characters for display without changing stored content.
-  Provider-neutral reply labeling is a small follow-up tracked in #21.
+- Existing terminal output uses `You:`, provider-neutral `Assistant:`, errors, and
+  truncation warnings; it sanitizes control characters for display without
+  changing stored content.
 - Planned tool activity output: `tool: name(input)`, `result:`, `error:`;
   colour and a `--verbose` flag are not implemented. Verbose logs should expose
   calls and conversation length without leaking credentials or private metadata.

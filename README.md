@@ -65,7 +65,7 @@ Gateway inference can consume your provider quota.
 
 ### Chat behavior
 
-- Type a message at `You:` and press Enter; replies appear as `Claude:` text.
+- Type a message at `You:` and press Enter; replies appear as `Assistant:` text in both inference modes.
   Blank lines are ignored. Input is one line per turn, without multiline editing.
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the

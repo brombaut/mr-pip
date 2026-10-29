@@ -2,6 +2,7 @@ use hey_ben::{
     agent::Agent,
     api::{ApiError, ContentBlock, Message, MessagesRequest, Role, TextBlock},
     responses::ResponsesClient,
+    terminal::{run_chat, spawn_input},
 };
 use serde_json::{Map, Value, json};
 use std::net::TcpListener;
@@ -76,6 +77,39 @@ async fn respond_with(template: ResponseTemplate) -> ApiError {
         .create_message(&request())
         .await
         .unwrap_err()
+}
+
+#[tokio::test]
+async fn responses_terminal_uses_neutral_labels_without_exposing_native_metadata() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .and(body_json(initial_body()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut agent = Agent::new(client(&server), "gpt-test-model", 256);
+    let mut input = spawn_input(std::io::Cursor::new(b"Hello\n")).unwrap();
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    run_chat(
+        &mut agent,
+        &mut input,
+        &mut output,
+        &mut errors,
+        std::future::pending(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        output,
+        b"You: Assistant: Hi there.\nAssistant: Not that request.\nYou: \n"
+    );
+    assert!(errors.is_empty());
+    assert_eq!(agent.history().len(), 2);
+    assert!(agent.history()[1].content.iter().any(|block| {
+        matches!(block, ContentBlock::Other(object) if object["item"]["encrypted_content"] == "encrypted-signature-do-not-change")
+    }));
 }
 
 #[tokio::test]

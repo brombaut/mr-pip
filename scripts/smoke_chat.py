@@ -38,7 +38,7 @@ def main():
     print(result.stdout, end="")
     if result.stderr:
         print(result.stderr, end="", file=sys.stderr)
-    replies = [line.partition("Claude: ")[2] for line in result.stdout.splitlines() if "Claude: " in line]
+    replies = [line.partition("Assistant: ")[2] for line in result.stdout.splitlines() if "Assistant: " in line]
     if result.returncode != 0 or result.stderr or replies != ["HEY_BEN_FIRST_OK", marker]:
         print("FAIL: expected two successful replies and exact recall of the first turn.", file=sys.stderr)
         return 1
