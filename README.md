@@ -161,6 +161,32 @@ actual-agent live read-only verification. Fake-handler tests cover the loop and
 terminal finalization, not real permission UI, filesystem confinement, or shell
 process cleanup; those remain #11/#14/#15/#24 acceptance.
 
+### `read_file` boundary (library)
+
+`read_file::register_read_file(registry, workspace)` pins the selected directory
+at registration. On Linux (kernel 5.6+), `rustix` exposes `openat2` so each lookup
+is resolved beneath that directory with **all symlinks forbidden**, including
+symlinks in the workspace path or its ancestors. Unsupported/blocked `openat2`
+fails closed; there is no canonicalize-then-open fallback. Only nonempty relative
+paths without `.`/`..` segments are accepted. Errors contain no requested or
+resolved filenames. No confirmation is required for this read-only capability.
+
+Only regular UTF-8 files up to **65,536 bytes** are returned. Oversized, binary,
+missing, or unreadable files produce recoverable errors, never partial content.
+The actual read is bounded as well as the metadata check. Linux `O_PATH` pins the
+inode without activating devices or blocking on FIFOs; after verifying its type,
+the tool reopens that still-live descriptor through trusted `/proc/self/fd`.
+Blocking IO runs off the async executor and is awaited on cancellation (kernel IO
+on a stalled filesystem is not guaranteed to stop promptly).
+
+This is a path-lookup boundary, **not a filesystem snapshot or OS sandbox**.
+The pinned workspace remains the same directory if renamed/replaced; context
+path changes do not retarget it. Concurrent writes can change returned content;
+renaming an already-open file cannot revoke that descriptor. Hard links and
+mounted files already reachable inside the workspace are readable. The host's
+mount namespace, `/proc`, and process fd table are trusted. Choose a workspace
+that contains only files you authorize sending to the inference endpoint.
+
 ### Safety at this milestone
 
 No shell commands, file reads, or file writes are available to the model.
