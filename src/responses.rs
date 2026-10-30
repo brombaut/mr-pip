@@ -4,12 +4,15 @@
 use crate::{
     agent::MessagesClient,
     api::{ApiError, ContentBlock, MessagesRequest, MessagesResponse, Role, TextBlock, Usage},
-    tools::ToolDefinition,
+    tools::{ToolCall, ToolDefinition},
 };
 use reqwest::{Client, Url, header};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::time::Duration;
+use std::{
+    collections::{HashSet, VecDeque},
+    time::Duration,
+};
 
 const NATIVE_ITEM: &str = "__hey_ben_responses_item";
 
@@ -90,7 +93,7 @@ impl ResponsesClient {
         &self,
         request: &MessagesRequest,
     ) -> Result<MessagesResponse, ApiError> {
-        let body = request_body(request)?;
+        let body = request_body(request, &[])?;
         let response = self
             .http
             .post(self.responses_url.clone())
@@ -131,7 +134,7 @@ impl ResponsesClient {
         }
         let response: Response =
             serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
-        translate_response(response)
+        translate_response(response, false)
     }
 }
 
@@ -144,7 +147,7 @@ impl MessagesClient for ResponsesClient {
     }
 }
 
-fn request_body(request: &MessagesRequest) -> Result<Value, ApiError> {
+fn request_body(request: &MessagesRequest, tools: &[Value]) -> Result<Value, ApiError> {
     if request.model.trim().is_empty() || request.max_tokens == 0 || request.messages.is_empty() {
         return Err(ApiError::Configuration(
             "Responses requests need a model, positive token limit, and messages",
@@ -168,8 +171,7 @@ fn request_body(request: &MessagesRequest) -> Result<Value, ApiError> {
                     }));
                 }
                 ContentBlock::Other(object)
-                    if message.role == Role::Assistant
-                        && object.get("type").and_then(Value::as_str) == Some(NATIVE_ITEM) =>
+                    if object.get("type").and_then(Value::as_str) == Some(NATIVE_ITEM) =>
                 {
                     if object.len() != 2 {
                         return Err(ApiError::InvalidResponse(
@@ -179,7 +181,19 @@ fn request_body(request: &MessagesRequest) -> Result<Value, ApiError> {
                     let item = object.get("item").ok_or(ApiError::InvalidResponse(
                         "native Responses item wrapper has no item",
                     ))?;
-                    validate_item(item)?;
+                    if message.role == Role::User {
+                        if tools.is_empty()
+                            || item["type"] != "function_call_output"
+                            || item["output"].as_str().is_none()
+                            || item["call_id"]
+                                .as_str()
+                                .is_none_or(|id| id.trim().is_empty())
+                        {
+                            return Err(ApiError::InvalidResponse("invalid native tool output"));
+                        }
+                    } else {
+                        validate_item(item, !tools.is_empty())?;
+                    }
                     native.push(item.clone());
                 }
                 _ => {
@@ -195,6 +209,11 @@ fn request_body(request: &MessagesRequest) -> Result<Value, ApiError> {
                     "assistant has no native Responses items",
                 ));
             }
+            if !text.is_empty() {
+                return Err(ApiError::InvalidResponse(
+                    "native tool outputs cannot contain user text",
+                ));
+            }
             input.extend(native);
         } else {
             if text.is_empty() {
@@ -206,14 +225,19 @@ fn request_body(request: &MessagesRequest) -> Result<Value, ApiError> {
             }));
         }
     }
-    Ok(json!({
+    validate_rounds(&input)?;
+    let mut body = json!({
         "model": request.model,
         "max_output_tokens": request.max_tokens,
         "store": false,
         "stream": false,
         "include": ["reasoning.encrypted_content"],
         "input": input,
-    }))
+    });
+    if !tools.is_empty() {
+        body["tools"] = json!(tools);
+    }
+    Ok(body)
 }
 
 #[derive(Deserialize)]
@@ -234,7 +258,10 @@ struct IncompleteDetails {
     reason: String,
 }
 
-fn translate_response(response: Response) -> Result<MessagesResponse, ApiError> {
+fn translate_response(
+    response: Response,
+    tools_enabled: bool,
+) -> Result<MessagesResponse, ApiError> {
     if response.response_type != "response" || response.id.is_empty() || response.model.is_empty() {
         return Err(ApiError::InvalidResponse(
             "expected a Responses API response",
@@ -264,8 +291,17 @@ fn translate_response(response: Response) -> Result<MessagesResponse, ApiError> 
     };
     let mut content = Vec::new();
     let mut has_text = false;
+    let mut call_ids = HashSet::new();
     for item in response.output {
-        for text in validate_item(&item)? {
+        if item["type"] == "function_call" {
+            let call = function_call(&item)?;
+            if !tools_enabled || stop_reason != "end_turn" || !call_ids.insert(call.call_id) {
+                return Err(ApiError::InvalidResponse(
+                    "disabled, incomplete, or duplicate tool call",
+                ));
+            }
+        }
+        for text in validate_item(&item, tools_enabled)? {
             has_text |= !text.is_empty();
             content.push(ContentBlock::Text(TextBlock {
                 text,
@@ -277,7 +313,7 @@ fn translate_response(response: Response) -> Result<MessagesResponse, ApiError> 
             ("item".into(), item),
         ])));
     }
-    if !has_text {
+    if !has_text && call_ids.is_empty() {
         return Err(ApiError::InvalidResponse(
             "Responses result has no text output",
         ));
@@ -295,7 +331,7 @@ fn translate_response(response: Response) -> Result<MessagesResponse, ApiError> 
 
 // Validate known fields, while preserving the original JSON (including new
 // metadata fields) for replay. Unknown item/content kinds must not disappear.
-fn validate_item(item: &Value) -> Result<Vec<String>, ApiError> {
+fn validate_item(item: &Value, tools_enabled: bool) -> Result<Vec<String>, ApiError> {
     let kind = item
         .get("type")
         .and_then(Value::as_str)
@@ -345,6 +381,10 @@ fn validate_item(item: &Value) -> Result<Vec<String>, ApiError> {
             }
             Ok(text)
         }
+        "function_call" if tools_enabled => {
+            function_call(item)?;
+            Ok(Vec::new())
+        }
         "reasoning" => {
             let reasoning: Reasoning =
                 serde_json::from_value(item.clone()).map_err(ApiError::MalformedResponse)?;
@@ -371,6 +411,72 @@ fn validate_item(item: &Value) -> Result<Vec<String>, ApiError> {
             "tool calls and other Responses output items are not supported in text-only chat",
         )),
     }
+}
+
+fn function_call(item: &Value) -> Result<ToolCall, ApiError> {
+    let string = |key| {
+        item[key]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or(ApiError::InvalidResponse(
+                "function call needs nonblank string IDs and name",
+            ))
+    };
+    string("id")?;
+    let call_id = string("call_id")?.to_owned();
+    let name = string("name")?.to_owned();
+    let arguments = item["arguments"]
+        .as_str()
+        .ok_or(ApiError::InvalidResponse(
+            "function arguments must be a string",
+        ))?
+        .to_owned();
+    if item.get("status").is_some_and(|s| s != "completed") {
+        return Err(ApiError::InvalidResponse("function call is not completed"));
+    }
+    // Invalid JSON is a recoverable tool outcome, not a lost call ID.
+    Ok(ToolCall {
+        call_id,
+        name,
+        arguments,
+    })
+}
+
+// Reject invalid history BEFORE HTTP, including missing, reordered, duplicate,
+// unsolicited outputs and reused call IDs. No provider retries are performed.
+fn validate_rounds(input: &[Value]) -> Result<(), ApiError> {
+    let mut seen = HashSet::new();
+    let mut pending = VecDeque::new();
+    let mut results_started = false;
+    for item in input {
+        match item["type"].as_str() {
+            Some("function_call") => {
+                let call = function_call(item)?;
+                if results_started || !seen.insert(call.call_id.clone()) {
+                    return Err(ApiError::InvalidResponse(
+                        "duplicate or misplaced function call",
+                    ));
+                }
+                pending.push_back(call.call_id);
+            }
+            Some("function_call_output") => {
+                if pending.pop_front().as_deref() != item["call_id"].as_str() {
+                    return Err(ApiError::InvalidResponse(
+                        "unmatched or reordered function output",
+                    ));
+                }
+                results_started = !pending.is_empty();
+            }
+            _ if !pending.is_empty() && (item["role"] == "user" || results_started) => {
+                return Err(ApiError::InvalidResponse("unanswered function call"));
+            }
+            _ => {}
+        }
+    }
+    if !pending.is_empty() {
+        return Err(ApiError::InvalidResponse("unanswered function call"));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -423,4 +529,108 @@ struct ErrorDetail {
     error_type: Option<String>,
     code: Option<String>,
     message: String,
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+    use crate::api::Message;
+
+    fn call(id: &str) -> Value {
+        json!({"type":"function_call", "id":format!("fc_{id}"), "call_id":id,
+            "name":"fake", "arguments":"{malformed", "status":"completed", "future":true})
+    }
+    fn envelope(output: Value) -> Response {
+        serde_json::from_value(json!({"id":"r", "object":"response", "model":"m",
+            "status":"completed", "output":output,
+            "usage":{"input_tokens":1,"output_tokens":2}}))
+        .unwrap()
+    }
+    fn native(item: Value) -> ContentBlock {
+        ContentBlock::Other(Map::from_iter([
+            ("type".into(), json!(NATIVE_ITEM)),
+            ("item".into(), item),
+        ]))
+    }
+    fn output(id: &str) -> Value {
+        json!({"type":"function_call_output", "call_id":id,
+            "output":"{\"status\":\"error\",\"message\":\"invalid arguments\"}"})
+    }
+
+    #[test]
+    fn gated_native_multi_call_round_preserves_order_reasoning_and_errors() {
+        let items = json!([
+            {"type":"reasoning", "id":"rs", "summary":[], "encrypted_content":"opaque", "future":42},
+            call("a"), call("b")
+        ]);
+        assert!(translate_response(envelope(items.clone()), false).is_err());
+        let reply = translate_response(envelope(items.clone()), true).unwrap();
+        let mut request = MessagesRequest {
+            model: "m".into(),
+            max_tokens: 42,
+            messages: vec![Message::user("go"), reply.into_message()],
+        };
+        let declarations = vec![json!({"type":"function", "name":"fake"})];
+        assert!(
+            request_body(&request, &declarations).is_err(),
+            "unanswered calls"
+        );
+        request.messages.push(Message {
+            role: Role::User,
+            content: vec![native(output("a")), native(output("b"))],
+        });
+        let body = request_body(&request, &declarations).unwrap();
+        assert_eq!(
+            &body["input"].as_array().unwrap()[1..4],
+            items.as_array().unwrap()
+        );
+        assert_eq!(body["input"][4], output("a"));
+        assert_eq!(body["input"][5], output("b"));
+        assert_eq!(body["tools"], json!(declarations));
+        assert!(
+            request_body(&request, &[]).is_err(),
+            "text mode rejects tool history"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_calls_and_truncation_but_retains_malformed_arguments() {
+        for (key, value) in [
+            ("id", json!("")),
+            ("call_id", json!(" ")),
+            ("name", json!(null)),
+            ("arguments", json!({})),
+            ("status", json!("in_progress")),
+        ] {
+            let mut item = call("a");
+            item[key] = value;
+            assert!(translate_response(envelope(json!([item])), true).is_err());
+        }
+        assert!(translate_response(envelope(json!([call("a"), call("a")])), true).is_err());
+        let mut response = envelope(json!([call("a")]));
+        response.status = "incomplete".into();
+        response.incomplete_details = Some(IncompleteDetails {
+            reason: "max_output_tokens".into(),
+        });
+        assert!(
+            translate_response(response, true).is_err(),
+            "no dispatch of truncated calls"
+        );
+        assert!(translate_response(envelope(json!([call("a")])), true).is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_pairings_and_reused_ids() {
+        for items in [
+            vec![call("a")],
+            vec![output("a")],
+            vec![call("a"), output("b")],
+            vec![call("a"), call("b"), output("b"), output("a")],
+            vec![call("a"), output("a"), output("a")],
+            vec![call("a"), output("a"), call("a"), output("a")],
+            vec![call("a"), json!({"role":"user", "content":[]}), output("a")],
+        ] {
+            assert!(validate_rounds(&items).is_err(), "{items:?}");
+        }
+    }
 }
