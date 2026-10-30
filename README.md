@@ -93,8 +93,9 @@ Gateway inference can consume your provider quota.
   before #16, not a reason to raise the default speculatively.
 - API failures return to the prompt without automatic retry. Text-only turns enter
   history only after a valid reply. Registry-enabled library turns also retain
-  completed call/output rounds if later inference fails; new input never reruns
-  those tools. Unsupported or incomplete calls are rejected without execution.
+  completed call/output rounds if later inference fails; replay sends their results
+  without re-executing them. A model call with a new ID is a new action, not deduplicated
+  by its arguments. Unsupported or incomplete calls are rejected without execution.
   Ctrl-C signals cancellation and awaits active tool cleanup before exit; it does
   not undo side effects. Unstarted calls receive matched interrupted outcomes.
 - Only text blocks are displayed. Terminal control characters in replies and
