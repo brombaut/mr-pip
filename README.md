@@ -9,8 +9,9 @@ Written in Rust.
 Implemented locally: the typed Anthropic API foundation
 ([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
 terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
-**Tools are not implemented yet.** Each non-blank input sends a live API request;
-conversation history stays in memory until you exit.
+**Read-only `read_file` is available with `--opencode --tools`** on Linux
+(kernel 5.6+). Both default modes remain text-only. Each non-blank input sends live
+inference requests; conversation history stays in memory until you exit.
 
 ### Build and verify
 
@@ -64,13 +65,44 @@ it is not portable to Anthropic or other providers. **Approved development targe
 (#9/#10)**, with actual hey-ben agent live verification through this existing
 endpoint. The library now supports registry-enabled native Responses calls/results,
 reasoning replay, and complete-round cancellation/history, with offline tests.
-No built-in tools or CLI tool mode exist yet; #11 owns the read-only integration
-and actual-agent live tool verification. Anthropic-only tool staging is not
-approved; simultaneous Anthropic tools are not required.
-Preserve Anthropic text chat; no separate Anthropic key or direct-Anthropic live
-test gates this milestone. The CLI default remains Anthropic: use `--opencode`
-for the development target. CLI chat remains text-only until a real tool is wired.
+`--opencode --tools` explicitly registers the read-only `read_file` capability;
+without `--tools`, no tool definitions are sent. Anthropic remains text-only.
+No separate Anthropic key or direct-Anthropic live test gates this milestone.
+The CLI default remains Anthropic: use `--opencode` for the development target.
 Gateway inference can consume your provider quota.
+
+### Enable workspace-confined reads
+
+```sh
+cargo run --locked -- --opencode --tools --workspace /absolute/path/to/project
+```
+
+`--tools` requires `--opencode`. The workspace defaults to the **startup working
+directory** if `--workspace` is omitted. A relative `--workspace` is resolved from
+that directory; `..` and symlink components (including ancestor components) are
+rejected. The selected directory is validated and pinned before route discovery;
+invalid workspaces fail without inference. `--workspace` without `--tools` is an
+error. Tools are never enabled implicitly by selecting OpenCode.
+
+Choose a workspace whose contents you authorize the model and inference endpoint
+to read. No file-change or shell tools are registered. Reads need no confirmation;
+future shell/file changes still require #14's explicit confirmation policy.
+The directory is a file-tool path boundary, **not a shell sandbox**.
+
+To live-test the actual binary safely, using only a fresh synthetic fixture:
+
+```sh
+cargo build --locked
+python3 scripts/smoke_read_file.py --live
+```
+
+The harness passes `--opencode --tools --workspace` with a disposable directory,
+runs the binary from that directory, and removes it afterward. A random marker
+appears **only in the fixture, never in the prompt**; exact first-turn return
+therefore requires reading it and continuing inference with the native tool result.
+A second turn verifies recall. It fails on wrong/extra/missing replies, stderr,
+nonzero exit, or a 180-second timeout; captured provider diagnostics are never
+printed. Real requests consume provider quota. Live acceptance is pending (#10/#11).
 
 ### Chat behavior
 
@@ -132,7 +164,7 @@ The script never reads OpenCode credentials or echoes captured binary output,
 errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
 offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
-### Tool plumbing (not enabled in chat)
+### Tool plumbing
 
 `src/tools.rs` provides schemars schemas, typed input deserialization, duplicate-safe
 registration, and sequential async dispatch with call-ID-matched structured outcomes.
@@ -156,12 +188,14 @@ token; dropping the turn during tool execution is not safe cancellation. Handler
 must observe cancellation, finalize cleanup, and report partial/uncertain effects.
 The terminal follows this contract and reports interruption without claiming rollback.
 
-No real tools are registered or advertised by the binary. #10 stays open for #11's
-actual-agent live read-only verification. Fake-handler tests cover the loop and
-terminal finalization, not real permission UI, filesystem confinement, or shell
-process cleanup; those remain #11/#14/#15/#24 acceptance.
+The binary registers only `read_file`, and only with `--opencode --tools`.
+Actual-binary mock tests exercise real file reads, recoverable path/missing errors,
+exact call-ID pairing, and native reasoning replay in subsequent requests with both
+explicit and default workspaces. #10 stays open pending actual-agent live acceptance.
+Fake permission handlers do not establish real terminal approval or shell process
+cleanup; those remain #14/#15/#24 acceptance.
 
-### `read_file` boundary (library)
+### `read_file` boundary
 
 `read_file::register_read_file(registry, workspace)` pins the selected directory
 at registration. On Linux (kernel 5.6+), `rustix` exposes `openat2` so each lookup
@@ -189,12 +223,13 @@ that contains only files you authorize sending to the inference endpoint.
 
 ### Safety at this milestone
 
-No shell commands, file reads, or file writes are available to the model.
-The approved [tool policy](PLAN.md#planned-tools-and-safety-boundary) requires
-workspace-confined file tools, confirmation before shell execution or file changes,
-and separate stdout/stderr/termination status. These are requirements for the
-upcoming tool milestones, **not implemented protections today**. A shell working
-directory alone must never be treated as a sandbox.
+Only workspace-confined `read_file` is available, with explicit tool opt-in.
+No shell commands or file writes are available to the model. The approved
+[tool policy](PLAN.md#planned-tools-and-safety-boundary) requires confirmation
+before EACH future shell execution or file change, plus separate
+stdout/stderr/termination status and tested cancellation/cleanup. Those future
+protections are **not implemented today**. A shell working directory alone must
+never be treated as a sandbox.
 
 ## Project direction
 

@@ -146,6 +146,22 @@ async fn rejects_missing_invalid_paths_nonfiles_binary_and_oversize_without_leak
 }
 
 #[tokio::test]
+async fn unreadable_file_returns_sanitized_error_when_permissions_are_enforced() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let path = f.0.join("outside-private");
+    fs::write(&path, "sensitive-marker").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root/CAP_DAC_OVERRIDE may bypass mode bits; do not pretend otherwise.
+    if fs::File::open(&path).is_err() {
+        assert_error(
+            dispatch(&f.registry(), "outside-private").await,
+            "cannot read",
+        );
+    }
+}
+
+#[tokio::test]
 async fn rejects_all_symlinks_and_workspace_symlink_components() {
     let f = Fixture::new();
     let outside = Fixture::new();

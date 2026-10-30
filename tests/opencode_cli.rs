@@ -113,6 +113,163 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("Assistant: Budget accepted."));
+    let request = server.received_requests().await.unwrap().pop().unwrap();
+    let body: serde_json::Value = request.body_json().unwrap();
+    assert!(
+        body.get("tools").is_none(),
+        "text mode must not advertise tools"
+    );
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
+    use serde_json::{Value, json};
+    use std::{
+        io::Write,
+        process::Stdio,
+        sync::{Arc, atomic::AtomicUsize},
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    for explicit in [true, false] {
+        let server = MockServer::start().await;
+        let reasoning = json!({"type":"reasoning", "id":"rs_read", "summary":[], "encrypted_content":"opaque-signature"});
+        let calls: Vec<Value> = [("good", "fixture.txt"), ("bad", "../outside-private"), ("missing", "absent")].into_iter().map(|(id, path)| json!({"type":"function_call", "id":format!("fc_{id}"), "call_id":id, "name":"read_file", "arguments":json!({"path":path}).to_string()})).collect();
+        let mut first = vec![reasoning.clone()];
+        first.extend(calls.clone());
+        let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"READ_OK"}]});
+        let count = Arc::new(AtomicUsize::new(0));
+        let index = count.clone();
+        Mock::given(method("POST")).respond_with(move |_: &wiremock::Request| {
+            let output = if index.fetch_add(1, Ordering::SeqCst) == 0 { first.clone() } else { vec![text.clone()] };
+            ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":output, "usage":{"input_tokens":1,"output_tokens":1}}))
+        }).expect(3).mount(&server).await;
+        let fake = FakeOpenCode::new(&format!(
+            "printf '%s' '{}'",
+            json!({"data":{"modelID":"auto", "package":"@opencode/ai/providers/openai/responses", "settings":{"baseURL":server.uri(), "apiKey":"test-key"}}})
+        ));
+        let workspace = fake.0.join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("fixture.txt"), "synthetic-🦀-marker").unwrap();
+        let output = tokio::task::spawn_blocking(move || {
+            let mut command = fake.command();
+            command.arg("--tools");
+            if explicit {
+                command.args([std::ffi::OsStr::new("--workspace"), workspace.as_os_str()]);
+            } else {
+                command.current_dir(&workspace);
+            }
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"Read fixture\nContinue\n")
+                .unwrap();
+            child.wait_with_output().unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(output.status.success());
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .matches("Assistant: READ_OK")
+                .count(),
+            2
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 3);
+        let requests = server.received_requests().await.unwrap();
+        let bodies: Vec<Value> = requests
+            .iter()
+            .map(|request| request.body_json().unwrap())
+            .collect();
+        for body in &bodies {
+            assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(body["tools"][0]["name"], "read_file");
+            assert_eq!(
+                body["tools"][0]["parameters"]["additionalProperties"],
+                false
+            );
+        }
+        for body in &bodies[1..] {
+            assert_eq!(body["input"][1], reasoning);
+            assert_eq!(&body["input"].as_array().unwrap()[2..5], &calls);
+            let outputs: Vec<_> = body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["type"] == "function_call_output")
+                .collect();
+            assert_eq!(
+                outputs
+                    .iter()
+                    .map(|v| v["call_id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["good", "bad", "missing"]
+            );
+            let outcomes: Vec<Value> = outputs
+                .iter()
+                .map(|v| serde_json::from_str(v["output"].as_str().unwrap()).unwrap())
+                .collect();
+            assert_eq!(
+                outcomes[0],
+                json!({"status":"success", "output":{"content":"synthetic-🦀-marker", "truncated":false}})
+            );
+            assert_eq!(outcomes[1]["status"], "error");
+            assert_eq!(outcomes[2]["status"], "error");
+            assert!(
+                outcomes[2]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not found")
+            );
+            assert!(!outcomes[1].to_string().contains("outside-private"));
+        }
+    }
+}
+
+#[test]
+fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths() {
+    for args in [
+        vec!["--tools"],
+        vec!["--workspace", "outside-private"],
+        vec!["--opencode", "--tools", "--workspace"],
+        vec!["--opencode", "--tools", "--workspace", ""],
+        vec!["--opencode", "--tools", "--tools"],
+        vec![
+            "--opencode",
+            "--tools",
+            "--workspace",
+            "/missing-outside-private",
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
+            .args(args)
+            .env("PATH", "")
+            .env_remove("ANTHROPIC_API_KEY")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!error.contains("outside-private"));
+        assert!(
+            !error.contains("cannot run opencode"),
+            "validation must precede discovery"
+        );
+        assert!(!error.contains("ANTHROPIC_API_KEY"));
+    }
 }
 
 #[test]
