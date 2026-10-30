@@ -187,8 +187,11 @@ async fn native_rounds_declarations_ids_order_reasoning_and_terminal_final_text(
     )
     .await
     .unwrap();
-    assert_eq!(out, b"You: Assistant: finished\nYou: \n");
-    assert!(err.is_empty());
+    assert_eq!(
+        out,
+        b"You: Assistant: finished\nAssistant: finished\nYou: \n"
+    );
+    assert_eq!(err, b"tool: [unrecognized tool] inputs=[redacted]\nresult: ok\ntool: [unrecognized tool] inputs=[redacted]\nresult: ok\ntool: [unrecognized tool] inputs=[redacted]\nresult: ok\n");
     assert_eq!(*log.lock().unwrap(), ["one", "two", "three"]);
     assert_eq!(agent.history().len(), 6);
     let requests = bodies(&server).await;
@@ -219,6 +222,141 @@ async fn native_rounds_declarations_ids_order_reasoning_and_terminal_final_text(
         9,
         "no duplicated display text"
     );
+}
+
+#[derive(Clone)]
+struct EventWriter(Arc<Mutex<Vec<u8>>>);
+impl std::io::Write for EventWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn intermediate_text_and_safe_tool_events_are_visible_before_execution_and_final_failure() {
+    #[derive(Deserialize, JsonSchema)]
+    struct ReadInput {
+        path: String,
+        secret: String,
+    }
+    for fail_final in [false, true] {
+        let server = MockServer::start().await;
+        let mut intermediate = text();
+        intermediate["content"][0]["text"] = json!("checking\u{1b}[2J");
+        script(
+            &server,
+            vec![
+                ok(vec![
+                    reasoning(),
+                    intermediate,
+                    call(
+                        "read",
+                        "read_file",
+                        &json!({"path":"src/demo.txt", "secret":"private-argument"}).to_string(),
+                    ),
+                    call("bad", "read_file", "{private-malformed"),
+                ]),
+                if fail_final {
+                    ResponseTemplate::new(500)
+                        .set_body_json(json!({"error":{"message":"final inference failed"}}))
+                } else {
+                    ok(vec![text()])
+                },
+            ],
+        )
+        .await;
+        let (stdout, stderr) = (EventWriter(Arc::default()), EventWriter(Arc::default()));
+        let (observed_out, observed_err) = (stdout.clone(), stderr.clone());
+        let mut registry = ToolRegistry::default();
+        registry.register("read_file", "Fake read", move |input: ReadInput, _| {
+            assert_eq!(input.path, "src/demo.txt");
+            assert_eq!(input.secret, "private-argument");
+            // These bytes must have been written synchronously BEFORE execution.
+            assert!(String::from_utf8_lossy(&observed_out.0.lock().unwrap()).contains("Assistant: checking�[2J\n"));
+            assert_eq!(&*observed_err.0.lock().unwrap(), b"tool: read_file path=\"src/demo.txt\"\n");
+            async { ToolOutcome::Success { output: json!({"content":"private-file-content", "secret":"private-output"}) } }
+        }).unwrap();
+        let mut agent = agent(&server, registry, context());
+        run_chat(
+            &mut agent,
+            &mut spawn_input(std::io::Cursor::new(b"go\n")).unwrap(),
+            &mut stdout.clone(),
+            &mut stderr.clone(),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        let out = String::from_utf8(stdout.0.lock().unwrap().clone()).unwrap();
+        let err = String::from_utf8(stderr.0.lock().unwrap().clone()).unwrap();
+        assert!(err.starts_with("tool: read_file path=\"src/demo.txt\"\nresult: ok (20 bytes)\ntool: read_file path=[invalid or unavailable]\nerror: tool failed (details withheld)\n"));
+        assert_eq!(out.matches("Assistant: checking").count(), 1);
+        assert_eq!(
+            out.matches("Assistant: finished").count(),
+            usize::from(!fail_final)
+        );
+        for display in [&out, &err] {
+            assert!(!display.contains("private-"));
+            assert!(!display.contains("opaque-private-signature"));
+            assert!(!display.contains('\u{1b}'));
+        }
+        assert_eq!(agent.history().len(), if fail_final { 3 } else { 4 });
+    }
+}
+
+struct FailAfter(usize);
+impl std::io::Write for FailAfter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.0 {
+            return Err(std::io::Error::other("event display failed"));
+        }
+        self.0 -= bytes.len();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn event_writer_failure_cancels_but_finalizes_unexecuted_calls_and_history() {
+    for fail_stdout in [true, false] {
+        let server = MockServer::start().await;
+        script(&server, vec![ok(vec![text(), fake_call("a", "never")])]).await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut agent = agent(&server, registry(log.clone()), context());
+        let mut input = spawn_input(std::io::Cursor::new(b"go\n")).unwrap();
+        let error = if fail_stdout {
+            run_chat(
+                &mut agent,
+                &mut input,
+                &mut FailAfter(5),
+                &mut Vec::new(),
+                std::future::pending(),
+            )
+            .await
+        } else {
+            run_chat(
+                &mut agent,
+                &mut input,
+                &mut Vec::new(),
+                &mut FailAfter(0),
+                std::future::pending(),
+            )
+            .await
+        }
+        .unwrap_err();
+        assert_eq!(error.to_string(), "event display failed");
+        assert!(log.lock().unwrap().is_empty());
+        assert_eq!(agent.history().len(), 3);
+        assert_eq!(
+            history_outcomes(&agent)[0],
+            json!({"status":"interrupted", "output":null, "reason":"cancelled; not executed", "side_effects_uncertain":false})
+        );
+    }
 }
 
 struct Deny;
@@ -553,11 +691,16 @@ async fn terminal_shutdown_awaits_execution_cleanup_or_invalidates_confirmation_
         assert_eq!(results[0]["output"], "observed partial output");
         assert_eq!(results[0]["side_effects_uncertain"], !confirmation);
         assert_eq!(results[1]["reason"], "cancelled; not executed");
-        assert!(
-            String::from_utf8(errors)
-                .unwrap()
-                .contains("does not undo side effects")
-        );
+        let errors = String::from_utf8(errors).unwrap();
+        assert!(errors.contains("does not undo side effects"));
+        assert!(errors.contains(&format!(
+            "result: interrupted (side_effects_uncertain={})",
+            !confirmation
+        )));
+        assert!(errors.contains("result: cancelled; not executed (side_effects_uncertain=false)"));
+        assert!(!errors.contains("observed partial output"));
+        assert_eq!(errors.matches("tool: ").count(), 2);
+        assert!(!errors.contains("result: ok"));
         agent.send_message("new after shutdown").await.unwrap();
         let requests = bodies(&server).await;
         assert_eq!(requests.len(), 2, "no post-cancel inference or retry");

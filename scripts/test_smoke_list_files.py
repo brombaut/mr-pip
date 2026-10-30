@@ -10,10 +10,13 @@ import smoke_list_files
 
 MARKER = "hey_ben_list_offline"
 VALID = f"You: Assistant: {MARKER}\nYou: Assistant: {MARKER}\nYou: \n"
+DIAGNOSTICS = ('tool: list_files path="."\nresult: ok (3 entries)\n'
+               'tool: read_file path="nested_offline/fixture_offline.txt"\n'
+               f'result: ok ({len(MARKER.encode("utf-8"))} bytes)\n')
 
 
 class SmokeListFilesTests(unittest.TestCase):
-    def run_smoke(self, *, stdout=VALID, stderr="", returncode=0, live=True,
+    def run_smoke(self, *, stdout=VALID, stderr=DIAGNOSTICS, returncode=0, live=True,
                   exists=True, error=None):
         completed = subprocess.CompletedProcess([], returncode, stdout, stderr)
         output = io.StringIO()
@@ -73,7 +76,11 @@ class SmokeListFilesTests(unittest.TestCase):
     def test_rejects_missing_wrong_extra_replies_stderr_and_nonzero_exit(self):
         for kwargs in [{"stdout": ""}, {"stdout": VALID.replace(MARKER, "wrong")},
                        {"stdout": VALID + "Assistant: extra\n"},
-                       {"stderr": "private-key"}, {"returncode": 1}]:
+                       {"stderr": "private-key"}, {"stderr": ""},
+                       {"stderr": DIAGNOSTICS + MARKER},
+                       {"stderr": DIAGNOSTICS.replace("3 entries", "4 entries")},
+                       {"stderr": DIAGNOSTICS.replace("read_file", "bash")},
+                       {"returncode": 1}]:
             status, run, _ = self.run_smoke(**kwargs)
             self.assertEqual(status, 1)
             run.assert_called_once()

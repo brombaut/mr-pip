@@ -84,10 +84,25 @@ rejected. The selected directory is validated and pinned before route discovery;
 invalid workspaces fail without inference. `--workspace` without `--tools` is an
 error. Tools are never enabled implicitly by selecting OpenCode.
 
-Choose a workspace whose contents you authorize the model and inference endpoint
-to read. No file-change or shell tools are registered. Reads need no confirmation;
-future shell/file changes still require #14's explicit confirmation policy.
-The directory is a file-tool path boundary, **not a shell sandbox**.
+**Selected workspace data is sent to the remote inference provider:** successful
+file reads and directory listings enter tool results and subsequent requests.
+Choose a workspace whose contents you authorize sending, including hidden files
+such as `.env`, credentials, or keys. Reads need no per-call confirmation.
+No file-change or shell tools are registered; future shell/file changes still
+require #14's explicit confirmation policy. The directory is a file-tool path
+boundary, **not a shell sandbox**.
+
+Tool activity is always visible on **stderr**: one `tool:` line per requested call,
+followed by a `result:` or `error:` line. `read_file`/`list_files` show only the
+requested path (JSON-quoted, terminal controls neutralized); success shows a byte
+or entry count, never file contents or listing entries. Other inputs and unknown
+tool names are redacted. Failures/rejections show status with details withheld;
+interruptions distinguish not-executed calls and report uncertain side effects,
+without printing partial output or free-form reasons. This is a path/result-only
+display, **not complete auditing, secret detection, or approval**: paths themselves
+may be sensitive, and ordinary assistant text may quote private data. Intermediate
+assistant text appears on stdout before tool dispatch; the final reply follows as
+usual. Raw tool inputs/results and native metadata are not dumped to the terminal.
 
 To live-test the actual binary safely, using only a fresh synthetic fixture:
 
@@ -100,8 +115,9 @@ The harness passes `--opencode --tools --workspace` with a disposable directory,
 runs the binary from that directory, and removes it afterward. A random marker
 appears **only in the fixture, never in the prompt**; exact first-turn return
 therefore requires reading it and continuing inference with the native tool result.
-A second turn verifies recall. It fails on wrong/extra/missing replies, stderr,
-nonzero exit, or a 180-second timeout; captured provider diagnostics are never
+A second turn verifies recall. It fails on wrong/extra/missing replies, unexpected
+stderr (only exact synthetic path/byte-count events are allowed), nonzero exit,
+or a 180-second timeout; captured provider diagnostics are never
 printed. Real requests consume provider quota. Verified on 2026-10-30 with the
 actual binary built from `40d9847`: file-only marker return through native tool
 continuation, second-turn recall, and clean EOF exit all passed. Native call-ID
@@ -134,10 +150,12 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   by its arguments. Unsupported or incomplete calls are rejected without execution.
   Ctrl-C signals cancellation and awaits active tool cleanup before exit; it does
   not undo side effects. Unstarted calls receive matched interrupted outcomes.
-- Only text blocks are displayed. Terminal control characters in replies and
-  errors are replaced for safe display; original content, structured metadata,
-  and other blocks remain intact in history. History is not saved or compacted, so long conversations
-  consume increasing context and can eventually exceed the model's limit.
+- All assistant text blocks are displayed, including intermediate tool-call replies.
+  Terminal control characters in replies and errors are replaced for safe display;
+  tool diagnostics use the path/result-only policy above. Original content,
+  structured metadata, and other blocks remain intact in history. History is not
+  saved or compacted, so long conversations consume increasing context and can
+  eventually exceed the model's limit.
 
 The client uses the Messages API directly, sets timeouts, refuses redirects, and
 returns typed errors. Offline tests use local mocks and injected clients to cover
@@ -191,6 +209,11 @@ cancel that token, and **await the turn**. The token replaces the context's temp
 token; dropping the turn during tool execution is not safe cancellation. Handlers
 must observe cancellation, finalize cleanup, and report partial/uncertain effects.
 The terminal follows this contract and reports interruption without claiming rollback.
+`send_message_with_events` adds a synchronous observer for intermediate text and
+per-call request/outcome events; the final response is still returned normally.
+These library events contain private data: consumers must filter before displaying
+or storing them. The terminal cancels on event-output failure and awaits tool/history
+finalization before returning the IO error.
 
 The binary registers only `read_file` and `list_files`, and only with `--opencode --tools`.
 Actual-binary mock tests exercise recursive listings followed by real file reads,
@@ -273,7 +296,8 @@ python3 scripts/smoke_list_files.py --live
 The random nested file path and file-only marker are both withheld from the prompt.
 The model must discover the path through listing before it can read the marker;
 a second turn checks recall. The harness uses only a disposable synthetic workspace,
-checks exact replies/stderr/exit/timeout, removes the workspace, and never prints
+checks exact replies and synthetic path/count-only stderr events, exit/timeout,
+removes the workspace, and never prints
 captured provider diagnostics. Offline mocks separately inspect native list/read
 call-ID pairing, reasoning replay, and subsequent-turn history. Verified on
 2026-10-30 with the actual binary at `eaa184d`, and repeated after the #33

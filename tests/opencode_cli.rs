@@ -176,10 +176,9 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
         .await
         .unwrap();
         assert!(output.status.success());
-        assert!(
-            output.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "tool: read_file path=\"fixture.txt\"\nresult: ok (21 bytes)\ntool: read_file path=\"../outside-private\"\nerror: tool failed (details withheld)\ntool: read_file path=\"absent\"\nerror: tool failed (details withheld)\n"
         );
         assert_eq!(
             String::from_utf8(output.stdout)
@@ -315,11 +314,20 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
         .await
         .unwrap();
         assert!(output.status.success());
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostics.starts_with("tool: list_files path=\".\"\nresult: ok (3 entries)\n"));
         assert!(
-            output.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+            diagnostics
+                .contains("tool: read_file path=\"nested/fixture.txt\"\nresult: ok (21 bytes)\n")
         );
+        assert_eq!(
+            diagnostics
+                .matches("error: tool failed (details withheld)")
+                .count(),
+            3
+        );
+        assert!(!diagnostics.contains("synthetic-list-marker"));
+        assert!(!diagnostics.contains("opaque-list-signature"));
         assert_eq!(
             String::from_utf8(output.stdout)
                 .unwrap()

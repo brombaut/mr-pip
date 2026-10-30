@@ -3,7 +3,7 @@ use crate::api::{
 };
 use crate::{
     responses::{self, ResponsesClient},
-    tools::{Cancellation, ToolContext, ToolRegistry},
+    tools::{Cancellation, ToolContext, ToolEvent, ToolRegistry},
 };
 use std::{collections::HashSet, future::Future};
 
@@ -35,6 +35,13 @@ impl MessagesClient for AnthropicClient {
     ) -> Result<MessagesResponse, ApiError> {
         AnthropicClient::create_message(self, request).await
     }
+}
+
+/// Intermediate text is emitted before dispatch; final text stays in the reply.
+/// Observers run synchronously and must not panic or expose raw tool data.
+pub enum AgentEvent<'a> {
+    AssistantText(&'a str),
+    Tool(ToolEvent<'a>),
 }
 
 pub struct Agent<C> {
@@ -97,6 +104,18 @@ impl<C: MessagesClient> Agent<C> {
         &mut self,
         text: impl Into<String>,
         cancellation: Cancellation,
+    ) -> Result<MessagesResponse, ApiError> {
+        self.send_message_with_events(text, cancellation, &mut |_| {})
+            .await
+    }
+
+    /// Like cancellation-aware send, with synchronous intermediate observations.
+    /// Observer failure must signal cancellation, then still await finalization.
+    pub async fn send_message_with_events(
+        &mut self,
+        text: impl Into<String>,
+        cancellation: Cancellation,
+        events: &mut impl FnMut(AgentEvent<'_>),
     ) -> Result<MessagesResponse, ApiError> {
         let text = text.into();
         if text.trim().is_empty() {
@@ -165,7 +184,16 @@ impl<C: MessagesClient> Agent<C> {
             }
             let mut context = template.clone();
             context.cancellation = cancellation.clone();
-            let results = registry.dispatch_all(&calls, &context).await;
+            for block in &reply.content {
+                if let ContentBlock::Text(block) = block {
+                    events(AgentEvent::AssistantText(&block.text));
+                }
+            }
+            let results = registry
+                .dispatch_all_with_events(&calls, &context, &mut |event| {
+                    events(AgentEvent::Tool(event));
+                })
+                .await;
             // No await between finalization and the complete-round commit.
             pending.messages.push(reply.into_message());
             pending.messages.push(responses::tool_outputs(results));

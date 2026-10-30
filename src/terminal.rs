@@ -1,6 +1,6 @@
-use crate::agent::{Agent, MessagesClient};
+use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
-use crate::tools::Cancellation;
+use crate::tools::{Cancellation, ToolEvent, ToolOutcome};
 use std::future::Future;
 use std::io::{self, BufRead, Write};
 use tokio::sync::mpsc::{self, Receiver};
@@ -72,24 +72,38 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
             continue;
         }
         let cancellation = Cancellation::default();
-        let response = {
-            let turn = agent.send_message_with_cancellation(line, cancellation.clone());
+        let mut display_error = None;
+        let (response, interrupted) = {
+            let mut events = |event: AgentEvent<'_>| {
+                if display_error.is_none()
+                    && let Err(error) = display_event(event, output, errors)
+                {
+                    display_error = Some(error);
+                    cancellation.cancel();
+                }
+            };
+            let turn = agent.send_message_with_events(line, cancellation.clone(), &mut events);
             tokio::pin!(turn);
             tokio::select! {
                 biased;
                 _ = &mut shutdown => {
                     cancellation.cancel();
                     // Await cleanup AND atomic history commit even if it takes time.
-                    let _ = turn.await;
-                    writeln!(errors, "interrupted: {}", ApiError::Cancelled)?;
-                    errors.flush()?;
-                    writeln!(output)?;
-                    output.flush()?;
-                    return Ok(());
+                    (turn.await, true)
                 }
-                response = &mut turn => response,
+                response = &mut turn => (response, false),
             }
         };
+        if let Some(error) = display_error {
+            return Err(error);
+        }
+        if interrupted {
+            writeln!(errors, "interrupted: {}", ApiError::Cancelled)?;
+            errors.flush()?;
+            writeln!(output)?;
+            output.flush()?;
+            return Ok(());
+        }
         match response {
             Ok(response) => {
                 let mut visible_text = false;
@@ -113,6 +127,98 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
                 writeln!(errors, "error: {}", display_text(&error.to_string()))?;
                 errors.flush()?;
             }
+        }
+    }
+}
+
+/// A display allowlist, not a transcript: unknown inputs, result values, error
+/// messages and interruption reasons can contain private content and stay hidden.
+fn display_event(
+    event: AgentEvent<'_>,
+    output: &mut impl Write,
+    errors: &mut impl Write,
+) -> io::Result<()> {
+    match event {
+        AgentEvent::AssistantText(text) => {
+            writeln!(output, "Assistant: {}", display_text(text))?;
+            output.flush()
+        }
+        AgentEvent::Tool(ToolEvent::Requested(call)) => {
+            let name = match call.name.as_str() {
+                "read_file" | "list_files" | "bash" | "edit_file" | "code_search" => {
+                    call.name.as_str()
+                }
+                _ => "[unrecognized tool]",
+            };
+            write!(errors, "tool: {name}")?;
+            if matches!(call.name.as_str(), "read_file" | "list_files") {
+                let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();
+                let path = input.as_ref().and_then(|input| input.get("path"));
+                match path {
+                    Some(serde_json::Value::String(path)) => {
+                        // JSON quoting keeps even newline/tab paths on one line.
+                        write!(
+                            errors,
+                            " path={}",
+                            serde_json::Value::String(display_text(path))
+                        )?;
+                    }
+                    None if call.name == "list_files"
+                        && input.as_ref().is_some_and(|v| v.is_object()) =>
+                    {
+                        write!(errors, " path=\".\"")?;
+                    }
+                    _ => write!(errors, " path=[invalid or unavailable]")?,
+                }
+            } else {
+                write!(errors, " inputs=[redacted]")?;
+            }
+            writeln!(errors)?;
+            errors.flush()
+        }
+        AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
+            match outcome {
+                ToolOutcome::Success { output } => {
+                    write!(errors, "result: ok")?;
+                    match call.name.as_str() {
+                        "read_file" => {
+                            if let Some(content) = output.get("content").and_then(|v| v.as_str()) {
+                                write!(errors, " ({} bytes)", content.len())?;
+                            }
+                        }
+                        "list_files" => {
+                            if let Some(entries) = output.get("entries").and_then(|v| v.as_array())
+                            {
+                                write!(errors, " ({} entries)", entries.len())?;
+                            }
+                        }
+                        _ => {}
+                    }
+                    writeln!(errors)?;
+                }
+                ToolOutcome::Error { .. } => {
+                    writeln!(errors, "error: tool failed (details withheld)")?
+                }
+                ToolOutcome::Rejected { .. } => {
+                    writeln!(errors, "result: rejected (details withheld)")?
+                }
+                ToolOutcome::Interrupted {
+                    reason,
+                    side_effects_uncertain,
+                    ..
+                } => {
+                    let status = if reason == "cancelled; not executed" {
+                        "cancelled; not executed"
+                    } else {
+                        "interrupted"
+                    };
+                    writeln!(
+                        errors,
+                        "result: {status} (side_effects_uncertain={side_effects_uncertain})"
+                    )?;
+                }
+            }
+            errors.flush()
         }
     }
 }
@@ -332,6 +438,106 @@ mod tests {
                 .all(|c| !c.is_control() || c == '\n' || c == '\t')
         );
         assert_eq!(display_text("résumé\n\t日本語"), "résumé\n\t日本語");
+    }
+
+    #[test]
+    fn tool_display_allowlists_paths_counts_and_status_never_private_values() {
+        use crate::tools::ToolCall;
+        use serde_json::json;
+        let controls: String = (0..=0x9f)
+            .filter_map(char::from_u32)
+            .filter(|c| c.is_control())
+            .collect();
+        let mut call = ToolCall {
+            call_id: "private-call-id".into(), name: "read_file".into(),
+            arguments: json!({"path":format!("src/{controls}file.rs"), "secret-key":"private-argument", "content":"private-input-content"}).to_string(),
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        display_event(
+            AgentEvent::Tool(ToolEvent::Requested(&call)),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        let success = ToolOutcome::Success {
+            output: json!({"content":"private-file-content", "token":"private-output"}),
+        };
+        display_event(
+            AgentEvent::Tool(ToolEvent::Finished(&call, &success)),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        for outcome in [
+            ToolOutcome::Error {
+                message: "private-error\u{1b}[2J".into(),
+            },
+            ToolOutcome::Rejected {
+                reason: "private-denial".into(),
+            },
+            ToolOutcome::Interrupted {
+                output: json!("private-partial"),
+                reason: "private-reason".into(),
+                side_effects_uncertain: true,
+            },
+        ] {
+            display_event(
+                AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)),
+                &mut out,
+                &mut err,
+            )
+            .unwrap();
+        }
+        for name in ["bash", "edit_file", "code_search", "private-tool\u{1b}"] {
+            call.name = name.into();
+            display_event(
+                AgentEvent::Tool(ToolEvent::Requested(&call)),
+                &mut out,
+                &mut err,
+            )
+            .unwrap();
+            display_event(
+                AgentEvent::Tool(ToolEvent::Finished(&call, &success)),
+                &mut out,
+                &mut err,
+            )
+            .unwrap();
+        }
+        call.name = "list_files".into();
+        call.arguments = "{}".into();
+        display_event(
+            AgentEvent::Tool(ToolEvent::Requested(&call)),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        display_event(
+            AgentEvent::Tool(ToolEvent::Finished(
+                &call,
+                &ToolOutcome::Success {
+                    output: json!({"entries":["private-listed-path"], "secret":"private-output"}),
+                },
+            )),
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        let err = String::from_utf8(err).unwrap();
+        assert!(out.is_empty());
+        assert!(!err.contains("private-"), "{err}");
+        assert!(!err.contains("secret"));
+        assert!(err.contains("tool: read_file path=\"src/"));
+        assert!(err.contains("result: ok (20 bytes)"));
+        assert!(err.contains("result: ok (1 entries)"));
+        assert!(err.contains("tool: list_files path=\".\""));
+        assert!(err.contains("error: tool failed (details withheld)"));
+        assert!(err.contains("result: interrupted (side_effects_uncertain=true)"));
+        assert!(err.chars().all(|c| !c.is_control() || c == '\n'));
+        assert_eq!(
+            err.lines().count(),
+            15,
+            "each event occupies exactly one line"
+        );
     }
 
     #[tokio::test]

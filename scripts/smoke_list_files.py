@@ -50,7 +50,10 @@ def main():
     # Never echo provider diagnostics, credentials, or exception details.
     replies = [line.partition("Assistant: ")[2] for line in result.stdout.splitlines()
                if "Assistant: " in line]
-    if result.returncode != 0 or result.stderr or replies != [marker, marker]:
+    diagnostics = ('tool: list_files path="."\nresult: ok (3 entries)\n'
+                   f'tool: read_file path="{directory_name}/{file_name}"\n'
+                   f'result: ok ({len(marker.encode("utf-8"))} bytes)\n')
+    if result.returncode != 0 or result.stderr != diagnostics or replies != [marker, marker]:
         print("FAIL: expected exact hidden-path file marker, list/read continuation, recall, and clean EOF.",
               file=sys.stderr)
         return 1

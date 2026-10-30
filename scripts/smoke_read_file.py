@@ -43,7 +43,9 @@ def main():
     # Never echo captured provider diagnostics, credentials, or exception details.
     replies = [line.partition("Assistant: ")[2] for line in result.stdout.splitlines()
                if "Assistant: " in line]
-    if result.returncode != 0 or result.stderr or replies != [marker, marker]:
+    diagnostics = ('tool: read_file path="fixture.txt"\n'
+                   f'result: ok ({len(marker.encode("utf-8"))} bytes)\n')
+    if result.returncode != 0 or result.stderr != diagnostics or replies != [marker, marker]:
         print("FAIL: expected exact file-only marker, native tool continuation, recall, and clean EOF.",
               file=sys.stderr)
         return 1

@@ -123,6 +123,13 @@ pub struct ToolResult {
     pub outcome: ToolOutcome,
 }
 
+/// Synchronous observation only; contains private inputs/results. Display callers
+/// must allowlist fields, never serialize these values wholesale.
+pub enum ToolEvent<'a> {
+    Requested(&'a ToolCall),
+    Finished(&'a ToolCall, &'a ToolOutcome),
+}
+
 type Handler = Box<dyn Fn(Value, ToolContext) -> ToolFuture<ToolOutcome> + Send + Sync>;
 
 #[derive(Default)]
@@ -310,12 +317,25 @@ impl ToolRegistry {
     /// cancellation. Keep completed outcomes, never retry. The loop (#10) must
     /// validate call IDs and atomically commit these results with native calls.
     pub async fn dispatch_all(&self, calls: &[ToolCall], context: &ToolContext) -> Vec<ToolResult> {
+        self.dispatch_all_with_events(calls, context, &mut |_| {})
+            .await
+    }
+
+    pub async fn dispatch_all_with_events(
+        &self,
+        calls: &[ToolCall],
+        context: &ToolContext,
+        events: &mut impl FnMut(ToolEvent<'_>),
+    ) -> Vec<ToolResult> {
         let mut results = Vec::with_capacity(calls.len());
         for call in calls {
             // Let terminal shutdown signal the token even when preceding handlers
             // complete immediately. This is not permission to drop dispatch.
             tokio::task::yield_now().await;
-            results.push(self.dispatch(call, context).await);
+            events(ToolEvent::Requested(call));
+            let result = self.dispatch(call, context).await;
+            events(ToolEvent::Finished(call, &result.outcome));
+            results.push(result);
         }
         results
     }
