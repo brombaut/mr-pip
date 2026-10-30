@@ -102,7 +102,11 @@ appears **only in the fixture, never in the prompt**; exact first-turn return
 therefore requires reading it and continuing inference with the native tool result.
 A second turn verifies recall. It fails on wrong/extra/missing replies, stderr,
 nonzero exit, or a 180-second timeout; captured provider diagnostics are never
-printed. Real requests consume provider quota. Live acceptance is pending (#10/#11).
+printed. Real requests consume provider quota. Verified on 2026-10-30 with the
+actual binary built from `40d9847`: file-only marker return through native tool
+continuation, second-turn recall, and clean EOF exit all passed. Native call-ID
+pairing and reasoning replay are additionally inspected in mocked wire requests;
+this smoke deliberately does not log live credentials, prompts, or native metadata.
 
 ### Chat behavior
 
@@ -191,8 +195,9 @@ The terminal follows this contract and reports interruption without claiming rol
 The binary registers only `read_file`, and only with `--opencode --tools`.
 Actual-binary mock tests exercise real file reads, recoverable path/missing errors,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both
-explicit and default workspaces. #10 stays open pending actual-agent live acceptance.
-Fake permission handlers do not establish real terminal approval or shell process
+explicit and default workspaces. Actual-agent OpenCode read-only live acceptance
+also passed with the disposable-fixture harness above. Fake permission handlers
+do not establish real terminal approval or shell process
 cleanup; those remain #14/#15/#24 acceptance.
 
 ### `read_file` boundary

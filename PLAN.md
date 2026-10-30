@@ -29,9 +29,11 @@ Responses inference adapter. `--opencode --tools` opts in to workspace-confined
 startup working directory; `--workspace PATH` selects another authorized directory.
 Linux openat2 (kernel 5.6+) pins/resolves paths without symlinks; no racy fallback.
 The library's explicit `Agent::with_tools` supports a nonempty Responses registry.
-A two-turn actual agent OpenCode live text smoke passed; live tool verification
-and direct Anthropic live validation remain outstanding. Offline tests do not
-prove live provider access.
+Actual-agent OpenCode text and read-only tool live smoke tests passed. The latter
+used `scripts/smoke_read_file.py --live` with code commit `40d9847` (2026-10-30):
+a file-only synthetic marker, native tool continuation, second-turn recall, and
+clean EOF exit in a disposable workspace. Direct Anthropic live validation remains
+outstanding; offline tests do not prove live access to that backend.
 
 **Required first tool target:** Ben approved OpenCode as the endpoint for now.
 OpenCode/Responses is REQUIRED for #9/#10 and actual-agent live verification with
@@ -46,15 +48,15 @@ with matched structured outcomes and cooperative cancellation. Context carries
 workspace configuration and a cancellable confirmation interface, not workspace
 enforcement or terminal permissions. Handlers must finish cleanup before return;
 callers must await finalization, not drop side-effecting work to cancel it.
-**#10 protocol/loop implemented, live gate pending:** native schemas are attached
+**#10 protocol/loop and read-only live gate complete:** native schemas are attached
 only by a registry-enabled Responses agent. Native calls/results, unique call IDs,
 reasoning replay, recoverable errors, atomic complete-round history, and cooperative
 terminal cancellation are tested with HTTP mocks and fake tools. Actual-binary
 mock tests also exercise the real read_file registry with explicit/default workspace,
 matched success/path/missing results and next-request native reasoning replay.
 Ctrl-C signals cancellation and awaits dispatch/finalization; library callers must
-do the same, not drop an active turn. #10 stays open for the actual read-only live
-test. #24 remains open for real permission UI (#14) and shell cleanup (#15), not
+do the same, not drop an active turn. The actual read-only live test passed.
+#24 remains open for real permission UI (#14) and shell cleanup (#15), not
 satisfied by fake confirmation/process-free tests.
 
 ## Narrow inference boundary (#21)
@@ -178,7 +180,7 @@ before enabling the relevant tool, not as a later hardening exercise.
 | Step | Tool/milestone | Acceptance |
 |------|----------------|------------|
 | Done offline | Text chat; #9 plumbing; #10 native loop | Both text backends; registry-enabled Responses rounds, native replay, errors, cancellation/history tests. |
-| Implemented; live pending | #11 `read_file`; #10 live gate | Confined UTF-8 regular files up to 65536 bytes; sanitized errors, adversarial tests, CLI opt-in/workspace wiring. Run `scripts/smoke_read_file.py --live` for actual-agent acceptance. |
+| Done; live verified | #11 `read_file`; #10 live gate | Confined UTF-8 regular files up to 65536 bytes; sanitized errors, adversarial tests, CLI opt-in/workspace wiring. Actual-agent `scripts/smoke_read_file.py --live` passed at `40d9847`. |
 | #12 | `list_files(path?)` | Default `.`; recursive workspace files/dirs, marking dirs with `/`. |
 | #14/#15 | Confirmation + `bash(command)` | Explicit approval, workspace cwd, `bash -c`, separate streams/status, tested cleanup. |
 | #16 | `edit_file(path, old_str, new_str)` | Confined and confirmed; exactly one match; empty `old_str` creates only a missing file. |
