@@ -162,6 +162,10 @@ Building on the firstmate idea: the first mate should decide which model each ta
 
 This is pretty advanced, so it waits until the project is already well along.
 
+### Later: agents talking to each other
+
+[Band Desktop](https://www.band.ai/use-cases/band-desktop) looks interesting as an agent orchestrator, or at least as a way to get separate agents to communicate with each other. It might be similar to the firstmate setup. Worth a closer look once the harness is more mature, to compare how it coordinates agents with how our first mate would.
+
 ## Helpful repos for later
 
 - [system-prompts-and-models-of-ai-tools](https://github.com/x1xhlol/system-prompts-and-models-of-ai-tools): a large collection of system prompts, internal tool definitions and model details from AI products such as Cursor, Windsurf, Devin, Claude Code, v0, Lovable, Manus and Perplexity. Useful as a reference for how real harnesses word their prompts and define their tools.
