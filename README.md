@@ -275,7 +275,11 @@ The model must discover the path through listing before it can read the marker;
 a second turn checks recall. The harness uses only a disposable synthetic workspace,
 checks exact replies/stderr/exit/timeout, removes the workspace, and never prints
 captured provider diagnostics. Offline mocks separately inspect native list/read
-call-ID pairing, reasoning replay, and subsequent-turn history.
+call-ID pairing, reasoning replay, and subsequent-turn history. Verified on
+2026-10-30 with the actual binary at `eaa184d`, and repeated after the #33
+artifact-directory fix at `86a6401`: hidden-path discovery, exact file-only marker
+return, second-turn recall, and clean EOF all passed. No repository/private files
+were used. This does not test shell descendants, mutation, or real permission UI.
 
 ### Safety at this milestone
 

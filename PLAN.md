@@ -25,8 +25,9 @@ This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
 Anthropic Messages remains the CLI default; `--opencode` selects the narrow
 Responses inference adapter. `--opencode --tools` opts in to workspace-confined
-`read_file` and recursive `list_files`; otherwise both CLI modes remain text-only. Workspace defaults to the
-startup working directory; `--workspace PATH` selects another authorized directory.
+`read_file` and recursive `list_files`; otherwise both CLI modes remain text-only.
+Workspace defaults to the startup working directory; `--workspace PATH` selects
+another authorized directory.
 Linux openat2 (kernel 5.6+) pins/resolves paths without symlinks; no racy fallback.
 The library's explicit `Agent::with_tools` supports a nonempty Responses registry.
 Actual-agent OpenCode text and read-only tool live smoke tests passed. The latter
@@ -34,6 +35,14 @@ used `scripts/smoke_read_file.py --live` with code commit `40d9847` (2026-10-30)
 a file-only synthetic marker, native tool continuation, second-turn recall, and
 clean EOF exit in a disposable workspace. Direct Anthropic live validation remains
 outstanding; offline tests do not prove live access to that backend.
+#12 list-then-read actual-agent live acceptance also passed via
+`scripts/smoke_list_files.py --live` at `eaa184d`, repeated after the #33 fix at
+`86a6401`: both random nested path and file marker withheld from prompts, exact
+marker returned and recalled, clean EOF, synthetic-only disposable workspace.
+#33's root-listing regression is fixed by listing artifact directories without
+recursing into .git/target/node_modules/.venv unless selected explicitly. #32
+remains open for visible, sanitized tool/intermediate-text events; no per-call
+terminal audit trail is claimed at this milestone.
 
 **Required first tool target:** Ben approved OpenCode as the endpoint for now.
 OpenCode/Responses is REQUIRED for #9/#10 and actual-agent live verification with
@@ -181,7 +190,7 @@ before enabling the relevant tool, not as a later hardening exercise.
 |------|----------------|------------|
 | Done offline | Text chat; #9 plumbing; #10 native loop | Both text backends; registry-enabled Responses rounds, native replay, errors, cancellation/history tests. |
 | Done; live verified | #11 `read_file`; #10 live gate | Confined UTF-8 regular files up to 65536 bytes; sanitized errors, adversarial tests, CLI opt-in/workspace wiring. Actual-agent `scripts/smoke_read_file.py --live` passed at `40d9847`. |
-| Implemented; live acceptance pending | #12 `list_files(path?)` | Default `.`; recursive sorted workspace-relative files/dirs, marking dirs with `/`. Shared pinned read_file path policy; skip symlinks/special files. List but do not descend into .git/target/node_modules/.venv unless selected explicitly. All-or-error bounds: 4096 scanned entries / 65536 serialized output bytes; no silent truncation. |
+| Done; live verified | #12 `list_files(path?)` | Default `.`; recursive sorted workspace-relative files/dirs, marking dirs with `/`. Shared pinned read_file path policy; skip symlinks/special files. List but do not descend into .git/target/node_modules/.venv unless selected explicitly. All-or-error bounds: 4096 scanned entries / 65536 serialized output bytes; no silent truncation. |
 | #14/#15 | Confirmation + `bash(command)` | Explicit approval, workspace cwd, `bash -c`, separate streams/status, tested cleanup. |
 | #16 | `edit_file(path, old_str, new_str)` | Confined and confirmed; exactly one match; empty `old_str` creates only a missing file. |
 | #18/#19/#20 | `code_search`, diagnostics, release checks | Workspace-confined `rg` with pattern/path/type/case options; useful tool/result/error display and final verification. |
