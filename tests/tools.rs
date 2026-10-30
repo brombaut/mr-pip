@@ -173,6 +173,189 @@ async fn malformed_and_unknown_calls_are_matched_recoverable_results() {
     assert_eq!(executions.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn validation_details_reach_the_matched_result_without_argument_contents() {
+    let executions = Arc::new(AtomicUsize::new(0));
+    let tools = registry(executions.clone());
+    let cases = [
+        (
+            "missing",
+            r#"{}"#,
+            "invalid tool input: category=missing_field; path=$; supply required field \"text\"",
+        ),
+        (
+            "type",
+            r#"{"text":"private-value","count":"private-token"}"#,
+            "invalid tool input: category=invalid_type; path=$[\"count\"]; expected [\"integer\",\"null\"]; use the type declared in the input schema",
+        ),
+        (
+            "unknown",
+            r#"{"text":"private-value","private-field":"private-token"}"#,
+            "invalid tool input: category=unknown_field; path=$[redacted field]; remove unrecognized fields; use only fields declared in the input schema",
+        ),
+        (
+            "range",
+            r#"{"text":"private-value","count":-987654321}"#,
+            "invalid tool input: category=invalid_value; path=$[\"count\"]; use a value allowed by the input schema; check ranges, enum choices, and tool constraints",
+        ),
+        (
+            "syntax",
+            r#"{"text":"private-value",}"#,
+            "invalid tool input: category=invalid_json; path=$; supply a valid JSON object (line 1, column 25)",
+        ),
+        (
+            "object",
+            r#"["private-value"]"#,
+            "invalid tool input: category=invalid_type; path=$; tool arguments must be a JSON object",
+        ),
+    ];
+    let calls: Vec<_> = cases
+        .iter()
+        .map(|(id, args, _)| call(id, "echo", args))
+        .collect();
+    let results = tools.dispatch_all(&calls, &context()).await;
+    for ((id, arguments, message), result) in cases.iter().zip(results) {
+        assert_eq!(result.call_id, *id);
+        assert_eq!(
+            result.outcome,
+            ToolOutcome::Error {
+                message: (*message).into()
+            },
+            "{id}"
+        );
+        let encoded = serde_json::to_string(&result.outcome).unwrap();
+        for secret in [
+            "private-value",
+            "private-token",
+            "private-field",
+            "987654321",
+        ] {
+            assert!(!encoded.contains(secret), "{id}: {encoded}");
+        }
+        assert!(!encoded.contains(arguments));
+    }
+    assert_eq!(executions.load(Ordering::SeqCst), 0);
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[allow(dead_code)] // Test-only input exercising nested and value-bearing Serde errors.
+struct NestedInput {
+    items: Option<Vec<EchoInput>>,
+    labels: Option<std::collections::BTreeMap<String, u32>>,
+    mode: Option<TestMode>,
+    #[serde(default, deserialize_with = "reject_custom")]
+    custom: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+enum TestMode {
+    Allowed,
+}
+
+fn reject_custom<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    Err(serde::de::Error::custom(format!("custom secret: {value}")))
+}
+
+#[tokio::test]
+async fn nested_paths_map_keys_enum_values_and_custom_errors_are_sanitized() {
+    let mut tools = ToolRegistry::default();
+    tools
+        .register::<NestedInput, _, _>("nested", "Nested validation", |_, _| async {
+            unreachable!("invalid inputs never execute")
+        })
+        .unwrap();
+    for (id, arguments, category, path, action) in [
+        (
+            "nested-missing",
+            r#"{"items":[{}]}"#,
+            "missing_field",
+            "$[\"items\"][0]",
+            "supply required field \"text\"",
+        ),
+        (
+            "nested-type",
+            r#"{"items":[{"text":"private-value","count":"private-token"}]}"#,
+            "invalid_type",
+            "$[\"items\"][0][\"count\"]",
+            "expected [\"integer\",\"null\"]",
+        ),
+        (
+            "map",
+            r#"{"labels":{"private-key":"private-token"}}"#,
+            "invalid_type",
+            "$[\"labels\"][redacted field]",
+            "expected \"integer\"",
+        ),
+        (
+            "enum",
+            r#"{"mode":"private-variant"}"#,
+            "invalid_value",
+            "$[\"mode\"]",
+            "enum choices",
+        ),
+        (
+            "custom",
+            r#"{"custom":"private-custom"}"#,
+            "invalid_value",
+            "$[\"custom\"]",
+            "tool constraints",
+        ),
+    ] {
+        let result = tools
+            .dispatch(&call(id, "nested", arguments), &context())
+            .await;
+        assert_eq!(result.call_id, id);
+        let ToolOutcome::Error { ref message } = result.outcome else {
+            panic!("expected error")
+        };
+        assert!(
+            message.contains(&format!("category={category}; path={path};")),
+            "{id}: {message}"
+        );
+        assert!(message.contains(action), "{id}: {message}");
+        let encoded = serde_json::to_string(&result.outcome).unwrap();
+        assert!(!encoded.contains("private-"), "{id}: {encoded}");
+        assert!(!encoded.contains("custom secret"), "{id}: {encoded}");
+    }
+}
+
+#[tokio::test]
+async fn unknown_tool_names_and_available_names_reach_the_matched_result() {
+    let mut tools = registry(Arc::default());
+    tools
+        .register::<EchoInput, _, _>("another", "Another tool", |_, _| async {
+            unreachable!("unknown tool must not execute")
+        })
+        .unwrap();
+    for (tools, available) in [
+        (tools, r#"["echo","another"]"#),
+        (ToolRegistry::default(), "[]"),
+    ] {
+        let result = tools
+            .dispatch(
+                &call(
+                    "unknown-id",
+                    "missing\n\"tool",
+                    r#"{"secret":"private-token"}"#,
+                ),
+                &context(),
+            )
+            .await;
+        assert_eq!(result.call_id, "unknown-id");
+        assert_eq!(
+            result.outcome,
+            ToolOutcome::Error {
+                message: format!(
+                    r#"unknown tool "missing\n\"tool"; available tools: {available}; choose a listed tool name"#
+                ),
+            }
+        );
+    }
+}
+
 struct FixedApproval(Approval);
 impl Confirmation for FixedApproval {
     fn confirm(&self, action: String) -> ToolFuture<Approval> {

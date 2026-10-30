@@ -130,6 +130,87 @@ pub struct ToolRegistry {
     tools: Vec<(ToolDefinition, Handler)>,
 }
 
+// Never display Serde's free-form error or path: both can contain argument
+// values (enum variants, map keys, custom Deserialize errors, etc.). Only schema
+// field names and array indices may enter the model-facing validation location.
+fn validation_error(
+    error: serde_path_to_error::Error<serde_json::Error>,
+    root: &Value,
+) -> ToolOutcome {
+    fn resolve<'a>(schema: &'a Value, root: &'a Value) -> &'a Value {
+        schema
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix('#'))
+            .and_then(|pointer| root.pointer(pointer))
+            .unwrap_or(schema)
+    }
+
+    let mut schema = resolve(root, root);
+    let mut path = "$".to_owned();
+    for segment in error.path() {
+        match segment {
+            serde_path_to_error::Segment::Map { key } => {
+                let Some(property) = schema.get("properties").and_then(|p| p.get(key)) else {
+                    path.push_str("[redacted field]");
+                    // A map value may have a schema even though its key is private.
+                    // Do not report the enclosing object's type as the expected value.
+                    schema = resolve(&schema["additionalProperties"], root);
+                    continue;
+                };
+                path.push_str(&format!("[{}]", Value::String(key.clone())));
+                schema = resolve(property, root);
+            }
+            serde_path_to_error::Segment::Seq { index } => {
+                path.push_str(&format!("[{index}]"));
+                schema = resolve(&schema["items"], root);
+            }
+            _ => {
+                path.push_str("[redacted segment]");
+                break;
+            }
+        }
+    }
+
+    let detail = error.inner().to_string();
+    let (category, action) = if let Some(field) = detail
+        .strip_prefix("missing field `")
+        .and_then(|s| s.strip_suffix('`'))
+        .filter(|field| {
+            schema
+                .get("properties")
+                .and_then(|p| p.get(field))
+                .is_some()
+        }) {
+        (
+            "missing_field",
+            format!("supply required field {}", Value::from(field)),
+        )
+    } else if detail.starts_with("unknown field `") {
+        (
+            "unknown_field",
+            "remove unrecognized fields; use only fields declared in the input schema".into(),
+        )
+    } else if detail.starts_with("invalid type:") {
+        // Type keywords are schema metadata, never the offending value.
+        let expected = schema.get("type").map(Value::to_string);
+        (
+            "invalid_type",
+            expected.map_or_else(
+                || "use the type declared in the input schema".into(),
+                |expected| {
+                    format!("expected {expected}; use the type declared in the input schema")
+                },
+            ),
+        )
+    } else {
+        ("invalid_value", "use a value allowed by the input schema; check ranges, enum choices, and tool constraints".into())
+    };
+    ToolOutcome::Error {
+        message: format!("invalid tool input: category={category}; path={path}; {action}"),
+    }
+}
+
 impl ToolRegistry {
     /// Input structs should use serde(deny_unknown_fields). Deserialize performs
     /// runtime validation; additional semantic constraints belong in the handler.
@@ -165,6 +246,7 @@ impl ToolRegistry {
         if input_schema.get("type").and_then(Value::as_str) != Some("object") {
             return Err("tool input must have an object schema");
         }
+        let validation_schema = input_schema.clone();
         self.tools.push((
             ToolDefinition {
                 name: name.into(),
@@ -172,14 +254,12 @@ impl ToolRegistry {
                 input_schema,
             },
             Box::new(
-                move |input, context| match serde_json::from_value::<I>(input) {
+                move |input, context| match serde_path_to_error::deserialize::<_, I>(input) {
                     Ok(input) => Box::pin(handler(input, context)),
-                    // Do not echo arguments (which may contain sensitive data).
-                    Err(_) => Box::pin(async {
-                        ToolOutcome::Error {
-                            message: "invalid tool input".into(),
-                        }
-                    }),
+                    Err(error) => {
+                        let outcome = validation_error(error, &validation_schema);
+                        Box::pin(async { outcome })
+                    }
                 },
             ),
         ));
@@ -198,13 +278,26 @@ impl ToolRegistry {
         {
             match serde_json::from_str::<Value>(&call.arguments) {
                 Ok(input) if input.is_object() => handler(input, context.clone()).await,
-                _ => ToolOutcome::Error {
-                    message: "tool arguments must be a JSON object".into(),
+                Ok(_) => ToolOutcome::Error {
+                    message: "invalid tool input: category=invalid_type; path=$; tool arguments must be a JSON object".into(),
+                },
+                Err(error) => ToolOutcome::Error {
+                    message: format!(
+                        "invalid tool input: category=invalid_json; path=$; supply a valid JSON object (line {}, column {})",
+                        error.line(), error.column(),
+                    ),
                 },
             }
         } else {
+            let available: Vec<_> = self.definitions().map(|tool| tool.name.as_str()).collect();
             ToolOutcome::Error {
-                message: "unknown tool".into(),
+                // JSON quoting keeps model-generated names unambiguous, including
+                // control characters. This is model-facing, not terminal output.
+                message: format!(
+                    "unknown tool {}; available tools: {}; choose a listed tool name",
+                    Value::String(call.name.clone()),
+                    serde_json::to_string(&available).expect("tool names are strings"),
+                ),
             }
         };
         ToolResult {
