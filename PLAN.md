@@ -181,7 +181,7 @@ before enabling the relevant tool, not as a later hardening exercise.
 |------|----------------|------------|
 | Done offline | Text chat; #9 plumbing; #10 native loop | Both text backends; registry-enabled Responses rounds, native replay, errors, cancellation/history tests. |
 | Done; live verified | #11 `read_file`; #10 live gate | Confined UTF-8 regular files up to 65536 bytes; sanitized errors, adversarial tests, CLI opt-in/workspace wiring. Actual-agent `scripts/smoke_read_file.py --live` passed at `40d9847`. |
-| Implemented; live acceptance pending | #12 `list_files(path?)` | Default `.`; recursive sorted workspace-relative files/dirs, marking dirs with `/`. Shared pinned read_file path policy; skip symlinks/special files. All-or-error bounds: 4096 scanned entries / 65536 serialized output bytes; no silent truncation. |
+| Implemented; live acceptance pending | #12 `list_files(path?)` | Default `.`; recursive sorted workspace-relative files/dirs, marking dirs with `/`. Shared pinned read_file path policy; skip symlinks/special files. List but do not descend into .git/target/node_modules/.venv unless selected explicitly. All-or-error bounds: 4096 scanned entries / 65536 serialized output bytes; no silent truncation. |
 | #14/#15 | Confirmation + `bash(command)` | Explicit approval, workspace cwd, `bash -c`, separate streams/status, tested cleanup. |
 | #16 | `edit_file(path, old_str, new_str)` | Confined and confirmed; exactly one match; empty `old_str` creates only a missing file. |
 | #18/#19/#20 | `code_search`, diagnostics, release checks | Workspace-confined `rg` with pattern/path/type/case options; useful tool/result/error display and final verification. |

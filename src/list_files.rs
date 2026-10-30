@@ -1,10 +1,13 @@
 //! Recursive, read-only listing using the same pinned path boundary as read_file.
+#[cfg(target_os = "linux")]
+use crate::workspace::{confined_open, valid_relative};
 use crate::{
     tools::{Cancellation, ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{confined_open, pin, valid_relative},
+    workspace::pin,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
 use serde_json::json;
 use std::{fs::File, path::Path};
 
@@ -130,7 +133,10 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
                     "list_files exceeds output limit of 65536 bytes; no entries returned; select a smaller subdirectory",
                 );
             }
-            if metadata.is_dir() {
+            // Keep artifact/VCS directories discoverable, but do not let them
+            // exhaust a normal root listing. An explicitly selected directory
+            // is processed above, so callers can inspect it under the same limits.
+            if metadata.is_dir() && !matches!(name, ".git" | "target" | "node_modules" | ".venv") {
                 pending.push(child);
             }
             entries.push(displayed);
@@ -157,7 +163,7 @@ pub fn register_list_files(
 ) -> Result<(), &'static str> {
     let root = pin(workspace)?;
     registry.register::<Input, _, _>("list_files",
-        "Recursively list workspace-relative regular files and directories (trailing '/'), sorted lexicographically, without confirmation. Optional path defaults to '.' (workspace root); otherwise no absolute paths or '.'/'..' segments. Never follow symlinks; skip symlinks and special files. At most 4096 scanned entries and 65536 output bytes; overflow returns an error with no partial entries, so select a smaller subdirectory. No truncation.",
+        "Recursively list workspace-relative regular files and directories (trailing '/'), sorted lexicographically, without confirmation. Optional path defaults to '.' (workspace root); otherwise no absolute paths or '.'/'..' segments. Never follow symlinks; skip symlinks and special files. List .git/, target/, node_modules/ and .venv/ but skip their descendants unless explicitly selected as path. At most 4096 scanned entries and 65536 output bytes; overflow returns an error with no partial entries, so select a smaller subdirectory. No truncation.",
         move |input, context: ToolContext| {
             let root = root.clone();
             async move {

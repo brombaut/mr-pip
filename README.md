@@ -240,13 +240,19 @@ must be an accessible directory, never a symlink.
 Success returns `{"entries":[...],"truncated":false}`. Entries are relative to the
 **workspace root**, even for a subdirectory selection. The selected directory itself
 is omitted; descendants include empty directories with trailing `/`, hidden files,
-and regular files, sorted lexicographically. Symlinks (including internal, dangling,
-and cyclic links) and special files are skipped, never followed. Names must be UTF-8;
+and regular files, sorted lexicographically. To keep root listings useful in built
+projects, `.git/`, `target/`, `node_modules/`, and `.venv/` are listed but their
+descendants are omitted at any depth. Explicitly select one as `path` to inspect it
+under the same limits. Other hidden directories remain recursive. This fixed
+exclusion rule is not gitignore support and does not grant extra authority.
+Symlinks (including internal, dangling, and cyclic links) and special files are
+skipped, never followed. Names must be UTF-8;
 unreadable directories, invalid names, or concurrent lookup failures return sanitized
 recoverable errors with **no partial entries** or external/resolved names.
 
 Work is bounded to **4,096 scanned entries** across all visited directories,
-including skipped symlinks/special files, and **65,536 serialized output bytes**
+including skipped symlinks/special files (but not unvisited artifact descendants),
+and **65,536 serialized output bytes**
 (including JSON escaping). Exceeding either limit returns an error with no entries;
 select a smaller subdirectory. There is **no silent truncation or arbitrary
 filesystem-order prefix**. Iterative traversal avoids stack recursion. Blocking IO

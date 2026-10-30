@@ -283,6 +283,43 @@ async fn entry_limits_include_skipped_links_and_return_no_arbitrary_prefix() {
 }
 
 #[tokio::test]
+async fn artifact_directories_remain_discoverable_without_exhausting_root_listing() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.0.join("src/.config")).unwrap();
+    fs::write(f.0.join("src/.config/source"), "synthetic").unwrap();
+    for name in [".git", "target", "node_modules", ".venv"] {
+        fs::create_dir(f.0.join(name)).unwrap();
+        fs::write(f.0.join(name).join("artifact"), "synthetic").unwrap();
+    }
+    for i in 0..MAX_LIST_ENTRIES {
+        fs::write(f.0.join(format!("target/{i:04}")), "").unwrap();
+    }
+    fs::create_dir_all(f.0.join("src/target")).unwrap();
+    fs::write(f.0.join("src/target/artifact"), "synthetic").unwrap();
+    let registry = f.registry();
+    let expected = success(&[
+        ".git/",
+        ".venv/",
+        "node_modules/",
+        "src/",
+        "src/.config/",
+        "src/.config/source",
+        "src/target/",
+        "target/",
+    ]);
+    assert_eq!(dispatch(&registry, json!({})).await, expected);
+    assert_eq!(dispatch(&registry, json!({"path":"."})).await, expected);
+    assert_error(dispatch(&registry, json!({"path":"target"})).await, "4096");
+    for name in [".git", "node_modules", ".venv", "src/target"] {
+        let expected = format!("{name}/artifact");
+        assert_eq!(
+            dispatch(&registry, json!({"path":name})).await,
+            success(&[&expected])
+        );
+    }
+}
+
+#[tokio::test]
 async fn exact_entry_limit_and_json_escaped_output_byte_limit() {
     let f = Fixture::new();
     for i in 0..MAX_LIST_ENTRIES {
