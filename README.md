@@ -150,7 +150,13 @@ directory alone must never be treated as a sandbox.
 
 ## Project direction
 
-The starting point is this article: https://ghuntley.com/agent/ (✅ read). We won't follow ghuntley's workshop line by line. It's outdated, so we'll need to research current best practices for building (simple) agent harnesses.
+The starting point is [Geoffrey Huntley's workshop](https://ghuntley.com/agent/).
+The design constraint is **an LLM in a loop with a few tools; about 300 lines;
+no framework, nothing clever**. This is not a hard LOC cap: use the smallest
+implementation that meets the approved behavior, safety requirements, and tests.
+[PLAN.md](PLAN.md) records the #29 option (b) decision alongside the unchanged
+OpenCode-first tool target and workspace/confirmation/cancellation/history gates.
+Add complexity only for a concrete need in the current milestone.
 
 ## Next up
 

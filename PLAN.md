@@ -1,328 +1,194 @@
 # hey-ben architecture plan
 
-Based on Geoffrey Huntley's workshop: https://ghuntley.com/agent/
-(code: https://github.com/ghuntley/how-to-build-a-coding-agent)
+Based on Geoffrey Huntley's [workshop](https://ghuntley.com/agent/)
+([code](https://github.com/ghuntley/how-to-build-a-coding-agent)).
 
-The big idea: a coding agent is **an LLM in a loop with a few tools**. The workshop
-shows a small implementation, not a line-count target. The model requests actions;
-the program validates and carries them out within its tool policy.
+## Guiding principle (#29)
 
-## Reference projects and long-term direction
+A coding agent is **an LLM in a loop with a few tools**. About 300 lines;
+**no framework, nothing clever**. Restore that original principle as a design
+constraint (option **b**), not a hard LOC cap: use the **smallest implementation
+that satisfies the approved behavior, safety requirements, and tests** below.
+Do not remove tested safety invariants to meet a line count.
 
-Use these projects as sources of ideas, not blueprints to combine wholesale. Study
-what each does well, then choose what fits hey-ben. Check licenses before reusing
-code.
+Add abstractions, configuration, dependencies, or operational machinery only for
+a concrete need in the current milestone. Prefer a direct loop and small modules;
+no generalized provider framework, speculative worker architecture, or production
+operations platform. This decision does not remove runtime features or the tested
+`HEY_BEN_MAX_TOKENS` override. Future changes need a direct need and tests.
 
-- [Firstmate](https://github.com/kunchenguid/firstmate) is the reference for the
-  long-term product shape: a lead agent coordinating workers. Learn from its
-  delegation, worker visibility, and task division. Treat this as a destination,
-  not the first implementation; workers introduce lifecycle, context, cancellation,
-  failure-handling, and workspace-isolation concerns.
-- [pi](https://github.com/earendil-works/pi) is a reference for harness and
-  interaction ideas: a unified LLM API, an agent loop, a TUI, and a coding-agent
-  CLI. Its breadth can encourage scope creep, so don't build a generalized
-  provider layer or polished TUI until the single-agent workflow shows they're
-  needed.
-- [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) is a reference for
-  a focused, minimal agent loop. Its benchmark results show that a small harness
-  can be effective, but code size alone isn't the lesson: task setup, environment,
-  tool behavior, and evaluation matter too.
+## Approved direction and current status (#21, #22)
 
-Build the smallest useful single-agent coding assistant first, while keeping its
-boundaries clear enough that it could later run as a worker. The agent owns a
-conversation and loop, receives a workspace and tool set, and can return a result
-to a future coordinator. Do not build worker routing, shared team state, or model
-routing until there's a concrete need for them.
+This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
+[DESIGN.md](DESIGN.md) are historical context, not competing implementation plans.
 
-## Approved decisions and current status (#21, #22)
+**Existing:** tested, non-streaming terminal text chat with in-memory history.
+Anthropic Messages remains the CLI default; `--opencode` selects the narrow
+Responses inference adapter. Both paths reject tool use today. A two-turn actual
+agent OpenCode live smoke test passed; direct Anthropic live validation remains
+outstanding. Offline tests do not prove live provider access.
 
-This plan is the source of truth for the approved direction. PLAN_REVIEW.md is
-historical review input; its safety and structured-result recommendations below
-are adopted, not deferred. These decisions do not mean the tools exist today.
+**Required first tool target:** Ben approved OpenCode as the endpoint for now.
+OpenCode/Responses is REQUIRED for #9/#10 and actual-agent live verification with
+#11 through the existing endpoint. No separate Anthropic key or direct-Anthropic
+live test gates this milestone. Anthropic-only staging is not approved;
+simultaneous Anthropic tools are not required. Preserve Anthropic text chat,
+offline coverage, and the existing CLI/model defaults.
 
-**Existing:** tested, non-streaming, text-only terminal chat with in-memory
-history. Direct Anthropic Messages is the default. The explicitly scoped
-`--opencode` inference adapter is retained as an exception to the original
-Anthropic-only plan, not permission to build a general provider framework.
-No model defaults change. No model-facing tools or permission UI exist yet.
-A two-turn OpenCode-route live smoke test passed; direct Anthropic live validation
-is still outstanding. Offline tests are not evidence of live provider access.
+**Shared plumbing (#9, complete):** `src/tools.rs` generates schemas from typed
+Rust inputs, rejects duplicate registration, and dispatches calls sequentially
+with matched structured outcomes and cooperative cancellation. Context carries
+workspace configuration and a cancellable confirmation interface, not workspace
+enforcement or terminal permissions. Handlers must finish cleanup before return;
+callers must await finalization, not drop side-effecting work to cancel it.
+`responses::function_tool_declarations` is tested but not attached to requests.
+No real tools are registered. #10 owns native calls/results, ID validation,
+complete-round history, and terminal cancellation integration; #24 remains open
+for integration tests and #15 shell cleanup.
 
-**Approved development target (#21):** Ben explicitly decided, "Yes absolutely,
-we'll use opencode as our endpoint for now." **OpenCode/Responses is REQUIRED for
-the first tool-enabled milestone (#9/#10)**, including live verification of the
-actual hey-ben agent through the existing discovered inference endpoint. No
-separate Anthropic key or direct-Anthropic live test gates this milestone.
-Anthropic-only tool staging is not approved; simultaneous Anthropic tool support
-is not required. Preserve the existing Anthropic text backend and its offline
-coverage. This development target does not change the CLI: Anthropic remains the
-default and OpenCode still requires `--opencode`.
+## Narrow inference boundary (#21)
 
-**Shared plumbing (#9):** `src/tools.rs` now generates input schemas from typed
-Rust inputs, rejects duplicate registrations, and dispatches JSON argument strings
-sequentially with matched structured outcomes and cooperative cancellation. Its
-context carries workspace configuration and a cancellable confirmation interface,
-not workspace enforcement or a terminal permission UI. Handlers must finish cleanup
-before returning; the future must not be dropped to cancel side-effecting work.
-`responses::function_tool_declarations` encodes native declarations but is deliberately
-not attached to requests. Offline fake-handler tests are not live tool verification.
-No real tools are registered. #10 still owns native calls/results, ID validation,
-complete-round history, terminal cancellation integration, and live tool verification
-with #11; #24 remains open for those tests and real shell cleanup in #15.
-
-**Planned, not implemented:** add tools incrementally on that target with
-workspace-confined file access, confirmation before shell execution or file
-changes, structured command results, and cancellation-safe tool/history handling.
-
-Keep both text-chat paths working. Today both reject unsupported tool use.
-Responses tools need tested declarations, calls, results, native replay, and
-failure/cancellation handling, not an assumed translation from Anthropic history.
-Do not advertise tools on a transport that cannot complete their round-trip.
-
-### Narrow OpenCode boundary and identification
-
-`src/opencode.rs` discovers the selected route using
-`opencode api get /api/model/default`; hey-ben then calls its inference endpoint
-directly. It does not use OpenCode agents, sessions, tools, or permission policy.
+`src/opencode.rs` discovers the route with `opencode api get /api/model/default`;
+hey-ben calls inference directly, not OpenCode agents, sessions, tools, or policy.
 Only `@opencode/ai/providers/openai/responses` and
 `@opencode/ai/providers/openai-compatible/responses` routes with `baseURL` and
-`apiKey` are currently accepted. OAuth-only routes and other protocols remain
-unsupported. Discovered credentials must not be printed or persisted.
+`apiKey` are supported. OAuth-only routes and other protocols are unsupported.
+Never print or persist discovered credentials.
 
-The shared Rust request shape is Anthropic-oriented, **not portable native
-history**. `ResponsesClient` preserves native output/reasoning metadata in
-`ContentBlock::Other` wrappers tagged `__hey_ben_responses_item`, and suppresses
-its duplicate display text during replay. Those wrappers are private to that
-adapter and invalid as Anthropic content. A conversation stays bound to its
-client/route; no provider switching or cross-provider history replay is supported.
-Any future conversion needs a separate explicit design and tests, not reuse of
-these wrappers as if they were a common wire format.
+History stays bound to its client/route. Responses native output/reasoning is
+preserved in adapter-private `ContentBlock::Other` wrappers tagged
+`__hey_ben_responses_item`, with duplicate display text suppressed on replay.
+These are invalid Anthropic content, not a portable history format. No provider
+switching or cross-provider replay; any future conversion needs explicit design
+and tests. Do not advertise tools on a transport without a complete round-trip.
 
-The existing Responses client sends `User-Agent: opencode/hey-ben` (which names
-hey-ben under an OpenCode prefix) and `originator: opencode` (which declares an
-OpenCode origin). These are compatibility identifiers, not proof that the request
-was executed by OpenCode. Source and mock tests confirm the values are sent;
-the existing live smoke test does not establish whether either header is required
-or whether a provider/plan authorizes third-party use. **Follow-up in #21:** verify
-the actual gateway's identification requirements and applicable provider/plan
-policy from authoritative evidence, then test any identification change. Do not
-claim terms compliance, silently remove potentially required headers, or block
-the approved inference support on an unverified assumption.
+Requests currently send `User-Agent: opencode/hey-ben` (hey-ben under an OpenCode
+prefix) and `originator: opencode` (an OpenCode origin despite direct inference).
+Tests confirm these compatibility identifiers are sent; a working live route does
+not prove they are required or authorized by the provider/plan. #21 stays open
+for authoritative gateway/provider-policy evidence and tests of any change.
+Do not claim compliance, silently remove potentially required headers, or block
+approved inference on an unverified assumption.
 
-## Language / deps
+## Tool loop acceptance (#10)
 
-- Rust. The workshop is in Go, so its code is a reference for the shape, not something to copy.
-- `reqwest` calls Anthropic Messages directly by default, or the explicitly selected
-  Responses inference route through the narrow OpenCode adapter (no SDK needed).
-- `serde` / `serde_json` handle the request and response JSON.
-- `schemars` turns Rust structs into tool input schemas.
-- `tokio` as the async runtime (needed by `reqwest`).
-- `ANTHROPIC_API_KEY` comes from the environment in default mode; `--opencode`
-  discovers its route credential instead.
-- Single binary, single crate. Split into a few modules only when one file gets too big.
+Keep the loop explicit: stage user input → infer → validate reply → dispatch
+calls sequentially → finalize and commit a complete call/result round → infer
+again until a final text reply. The conversation is the only in-session memory,
+resent through the selected adapter on every inference call.
 
-## The pieces (including the planned tool registry)
+- Send native Responses function-tool schemas; parse `function_call` items and
+  return one `function_call_output` per call, matched by unique, nonempty `call_id`.
+  Preserve native output/reasoning metadata and order on the NEXT request without
+  flattening reasoning or duplicating display text.
+- Unknown tools, malformed arguments, denied/unavailable confirmation, and
+  execution failures return truthful recoverable matched outcomes, not success
+  strings or Anthropic-only `is_error` semantics. Keep protocol encoding at the
+  client boundary and structured success/rejection/error/interruption outcomes.
+- Test a full declaration/call/result/final-response round-trip, multiple calls,
+  exact IDs/order, native reasoning replay, malformed/API failures, and the
+  cancellation/history contract below. Preserve both text backends.
+- Live-verify the actual hey-ben agent's safe read-only tool round-trip with #11
+  through `--opencode`, including native continuation. Text-only smoke tests and
+  fake handlers do not satisfy live tool acceptance.
 
-```
-┌──────────────────────────────────────────────┐
-│ Agent                                        │
-│   client         -> selected inference route │
-│   getUserMessage -> reads a line from stdin  │
-│   tools          -> Vec<ToolDefinition>      │
-│   conversation   -> Vec<Message> (memory)    │
-└──────────────────────────────────────────────┘
-```
+If Anthropic tools are added later, their separate contract uses user-message
+`tool_result` blocks matched by `tool_use_id` (`is_error: true` for failures).
+That is not native Responses history or a prerequisite for this milestone.
 
-The `conversation` list is the agent's only in-session memory and is resent on
-every API call using its selected adapter. Today `Agent::send_message` stages a
-user message and commits only a validated user/assistant pair. API failure or
-cancellation leaves history unchanged, and tool requests are rejected entirely.
+### History and cancellation acceptance (#24)
 
-## Planned tool loop (not implemented)
+#24 is an implementation/test gate for #9/#10/#15, not satisfied by documentation
+or existing text-only cancellation tests. It applies to Responses and any later
+tool backend.
 
-```
-read nonblank user input; stage it in pending history
-call the selected client with only its supported tool declarations
-validate and stage the structured assistant reply
-while reply contains tool calls:
-  dispatch calls sequentially through workspace/confirmation policy
-  collect one matched result per call, including recoverable errors
-  stage protocol-native matched results; commit the complete call/result round
-  call the model again with that complete history
-  validate and stage the next assistant reply
-commit final text reply; return to the prompt
-```
-
-For the required OpenCode/Responses target, send Responses function-tool schema
-declarations; parse native `function_call` items and return one
-`function_call_output` per call, matched by `call_id`. Preserve native output
-items, reasoning metadata, and ordering through subsequent requests without
-flattening reasoning into text or duplicating displayed text. Test multiple calls,
-malformed arguments, unknown tools, denial, execution errors, and cancellation;
-encode recoverable error outcomes truthfully in the matched output, not an
-Anthropic-only `is_error` field. Never advertise tools before this round-trip works.
-
-If Anthropic tools are added later, their results are a **user** message containing
-`tool_result` blocks matched by `tool_use_id`, with `is_error: true` for recoverable
-failures. That is a separate wire contract, not portable native Responses history.
-Simultaneous implementation is not a prerequisite for the first tool milestone.
-
-### Partial-turn history contract (#24; implementation still required)
-
-#24 is an implementation acceptance gate for #9 (async dispatch), #10 (tool
-rounds/history), and #15 (shell cancellation/cleanup), not closed by this plan.
-The contracts below apply to the required OpenCode/Responses target and any later
-tool backend; a result round may contain multiple native result items rather than
-one Anthropic user message.
-
-A committed history or outgoing request must never contain an unanswered tool
-call. Stage the assistant call message until all its calls have outcomes, then
-commit those calls and all their native results together (including the
-initial user message if it has not yet been committed).
-
-- A failure/cancellation before a valid assistant tool-call reply leaves prior
-  history unchanged if no round has been committed. Invalid model output is never
-  committed. Once a valid call reply enters dispatch/confirmation, finalize its
-  round as below even if no tool has started.
-- Once a tool round completes, retain it even if the next inference call fails.
-  Do not discard evidence of an edit or command merely because final text failed.
-- On cancellation during execution/confirmation, stop dispatching new calls,
-  finish cleanup, and finalize one result for every pending call: retain completed
-  results, mark unstarted calls cancelled/not executed, and report interrupted
-  calls with observed output and any uncertain side effects. Commit only the
-  complete call/result round before allowing another request or clean shutdown.
-- Never automatically rerun tools or retry inference after failure/cancellation.
-  Display the interruption and any uncertain effects; cancellation does not undo
-  a completed edit or guarantee that a remote provider stopped billing.
-
-This requires explicit cancellation/finalization in the future loop and terminal
-integration; simply dropping the current `send_message` future is not sufficient
-once tools can have side effects. #24 stays open until tests cover cancellation
-before/during/between calls, multiple calls, denied/unknown/failed tools, API
-failure after a completed round, valid next-request history, and no duplicate
-execution.
+- Never commit history or send a request containing an unanswered tool call.
+  Stage assistant calls until ALL results exist; commit calls and results together,
+  including the initial user message if still pending. Invalid model output is
+  never committed. Failure/cancellation before a valid call reply leaves prior
+  history unchanged if no round has been committed.
+- Once a valid call reply enters dispatch/confirmation, finalize the round even
+  if no tool started. On cancellation, stop new calls, await cleanup, preserve
+  completed results, mark unstarted calls cancelled/not executed, and report
+  interrupted output and uncertain side effects. Commit the complete round before
+  another request or clean shutdown. Retain it if later inference fails.
+- Never automatically retry inference or rerun tools after failure/cancellation.
+  Display interruption/uncertainty: cancellation does not undo edits or guarantee
+  a remote provider stopped billing. The terminal must await tool finalization;
+  its current text-chat select/drop behavior is insufficient for tools.
+- Test cancellation before dispatch, during confirmation/execution, and between
+  calls; multiple calls, denial, unknown/malformed/failed tools; API failure after
+  a completed round; NEXT-request validity; and execution counts proving no
+  duplicates. Abandoned permission prompts must not authorize later actions.
 
 ## Planned tools and safety boundary
 
-Each definition supplies a name, model-facing description, schema generated from
-an input struct via `schemars`, and an **async, cancellation-aware** handler.
-The old synchronous `fn(Value) -> Result<String, String>` sketch is superseded.
-The handler contract is conceptually `execute(input, context).await -> outcome`;
-concrete Rust types belong to the tool plumbing milestone, not this document.
-
-The context carries the configured workspace, confirmation interface, and a
-cancellation signal. Outcomes distinguish success, rejection, execution failure,
-and interruption, and carry structured output. Protocol encoding belongs at the
-client boundary; do not flatten execution status into an ambiguous success string.
+Tools use typed inputs with generated schemas and async, cancellation-aware
+handlers. Keep tool definitions/dispatch simple; each handler validates its inputs
+and returns structured output rather than hiding status in text.
 
 ### Required safety policy (#11, #14, #15)
 
-- Confine dedicated file tools (`read_file`, `list_files`, `edit_file`, and
-  `code_search`) to the configured workspace. Resolve paths against it and reject
-  traversal and symlink escapes, including parent paths of newly created files.
-  Test adversarial paths; document filesystem race limitations rather than claim
-  a hostile-process sandbox. No external-path override is part of the first tools.
-- Before **each** shell execution or file change, show the exact command or target
-  path/change and require explicit confirmation. Denial or unavailable input must
-  not execute the action and must return a recoverable error result. Workspace
-  validation is still required after approval; confirmation is not a path bypass.
-- Run shell commands in the configured workspace, but **a working directory is
-  not a sandbox**. An approved shell can read/write elsewhere or use the network.
-  The user must trust the workspace and review commands; file-tool confinement
-  does not constrain arbitrary shell behavior.
-- Preserve command `stdout`, `stderr`, and termination status separately. A
-  nonzero exit is an error outcome with captured streams; spawn errors, signals,
-  cancellation, and permission rejection must not be disguised as exit code zero.
-  An exit code can be absent when the process did not exit normally or never ran.
+- Confine dedicated file tools to the configured workspace. Reject traversal and
+  symlink escapes, including parents of newly created files, and test adversarial
+  paths. No external-path override in the first tools. Document filesystem race
+  limits rather than claiming a hostile-process sandbox.
+- Before EACH shell execution or file change, show the exact command or target
+  path/change and require explicit confirmation. Denial/unavailable input executes
+  nothing and returns a recoverable error. Validate workspace paths after approval
+  too; confirmation never bypasses that check.
+- Run shell commands in the workspace, but a cwd is NOT a sandbox: approved shell
+  commands can access other paths or the network. Users must trust the workspace
+  and review commands; file-tool confinement does not constrain arbitrary shell.
+- Keep stdout, stderr, and termination status separate. Nonzero exits are errors
+  with captured streams; distinguish spawn errors, signals, cancellation, and
+  rejection. An exit code can be absent; never invent exit code zero.
 
-### Required async/cancellation policy (#24)
+### Required execution/cleanup tests (#24, #15)
 
-Never execute blocking shell work on Tokio's async polling thread. Use
-`tokio::process::Command` with explicit cancellation, bounded execution time, and
-child cleanup (`kill_on_drop(true)` is a backstop, not the entire policy). Close
-unused stdin so commands cannot wait indefinitely for model-supplied input.
-Terminate and reap the child on cancellation/timeout; handle its process group
-so shell descendants do not remain running or hold output pipes open. Bound
-output capture and report truncation explicitly. Cancellation must also interrupt
-permission waits, not leave a prompt capable of authorizing an abandoned call.
+Use async shell execution (`tokio::process::Command`), not blocking Tokio polling.
+Bound execution time/output, report truncation, and close unused stdin. Cancellation
+or timeout must terminate and reap the child and its process-group descendants so
+none remain running or hold pipes open; `kill_on_drop(true)` is only a backstop.
+Test Ctrl-C with stdin held open and a shell-spawned child: clean exit within five
+seconds, neither child nor descendant alive; test timeout cleanup too.
 
-Use async filesystem operations or bounded blocking work where necessary. Moving
-work to `spawn_blocking` alone does not make it cancellable: started blocking work
-continues after its join future is dropped. File changes need a defined mutation
-boundary and truthful outcome if cancellation races with a completed write.
-Tests must demonstrate prompt shutdown and child/descendant cleanup, not just
-that the Rust future was dropped. These requirements are planned, not provided
-by the existing text-chat cancellation tests.
+Cancellation must interrupt permission waits and invalidate abandoned prompts.
+Use async filesystem operations or bounded blocking work as needed;
+`spawn_blocking` alone is not cancellation. Define file mutation boundaries and
+report completed/uncertain effects truthfully when cancellation races a write.
+Test actual cleanup/finalization, not merely that a future was dropped.
 
-Tools, in the order we build them after the shared safety/loop contracts:
+## Build order and tool acceptance
 
-| # | Tool          | Input                       | Does                                                                 |
-|---|---------------|-----------------------------|----------------------------------------------------------------------|
-| 0 | (none)        |                             | Plain chat loop. Proves the API call and conversation history work.   |
-| 1 | `read_file`   | `path`                      | Returns workspace-confined contents or a missing/unreadable-file error. |
-| 2 | `list_files`  | `path?` (default `.`)       | Lists workspace-confined files/dirs recursively; marks dirs with `/`. |
-| 3 | `bash`        | `command`                   | After confirmation, runs `bash -c` in the workspace; returns separate stdout, stderr, and termination status. |
-| 4 | `edit_file`   | `path`, `old_str`, `new_str` | After confirmation, edits a workspace-confined path; `old_str` must match exactly once. Empty `old_str` + missing file creates it. |
-| 5 | `code_search` | `pattern`, `path?`, `file_type?`, `case_sensitive?` | Wraps `rg` within the workspace boundary. |
+Each step must be tested and runnable by hand before advancing. Safety applies
+before enabling the relevant tool, not as a later hardening exercise.
 
-Each step should be runnable and tried by hand before moving on (e.g. "read
-riddle.txt", "run git status", "create fizzbuzz.js").
+| Step | Tool/milestone | Acceptance |
+|------|----------------|------------|
+| Done | Text chat; #9 plumbing | Both text backends; typed registry/dispatch and dormant Responses declarations. |
+| Next | #10 native loop + #11 `read_file` | Complete-round protocol/history tests; workspace-confined contents or readable error; actual-agent OpenCode live verification. |
+| #12 | `list_files(path?)` | Default `.`; recursive workspace files/dirs, marking dirs with `/`. |
+| #14/#15 | Confirmation + `bash(command)` | Explicit approval, workspace cwd, `bash -c`, separate streams/status, tested cleanup. |
+| #16 | `edit_file(path, old_str, new_str)` | Confined and confirmed; exactly one match; empty `old_str` creates only a missing file. |
+| #18/#19/#20 | `code_search`, diagnostics, release checks | Workspace-confined `rg` with pattern/path/type/case options; useful tool/result/error display and final verification. |
 
-## Output / debugging
+## Implementation boundaries and later ideas
 
-- Existing terminal output uses `You:`, provider-neutral `Assistant:`, errors, and
-  truncation warnings; it sanitizes control characters for display without
-  changing stored content.
-- Planned tool activity output: `tool: name(input)`, `result:`, `error:`;
-  colour and a `--verbose` flag are not implemented. Verbose logs should expose
-  calls and conversation length without leaking credentials or private metadata.
+Rust, one crate/binary. `reqwest` for inference, `serde`/`serde_json` for wire data,
+`schemars` for typed tool schemas, Tokio for async work. Split modules only when
+needed. Existing modules cover config, API/Responses, discovery, agent, terminal,
+and tools; individual tool modules can follow as implemented. Default mode reads
+`ANTHROPIC_API_KEY`; OpenCode discovers its credential. Preserve the validated
+shared output-budget override and existing secret/control-character-safe display.
+Future verbose output must not leak credentials or private metadata.
 
-## Deliberately NOT doing (yet)
+Use [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) for minimal-loop
+ideas, [pi](https://github.com/earendil-works/pi) for interaction ideas, and
+[Firstmate](https://github.com/kunchenguid/firstmate) for the later lead/worker
+product direction. Ideas, not blueprints; check licenses before reusing code.
+None requires a generalized provider layer or worker abstractions now.
 
-- Streaming responses
-- Context window management or summarising long conversations
-- System prompt / AGENT.md loading
-- Subagents, MCP, or a web UI
-
-All of these are reasonable later additions on top of the same loop.
-
-## UI inspiration for later
-
-Cohere's [Lessons from scaling teams of frontier coding agents](https://cohere.com/blog/lessons-from-scaling-teams-of-frontier-coding-agents)
-has a really cool GIF of a UI that would be a nice direction for hey-ben further
-down the line, especially once there's a first mate running a team of workers.
-
-## Persistent memory (later)
-
-Some way for the agent to remember things across sessions. It's only a rough
-idea for now and it belongs much further down the line, so it's not part of the
-first build.
-
-## Layout
-
-Existing: `src/main.rs` wires flags, selected client, input, and shutdown;
-`src/config.rs` holds Anthropic settings and the shared validated
-`HEY_BEN_MAX_TOKENS` output budget (4,096 by default); `src/api.rs` handles typed Messages;
-`src/agent.rs` owns history; `src/terminal.rs` handles input/display;
-`src/opencode.rs` discovers the route; `src/responses.rs` handles native replay.
-
-Existing shared plumbing: `src/tools.rs` for definitions, schema, dispatch, and
-context. Planned: `src/tools/*.rs` for individual tools. Split further only when needed.
-
-## Build order checklist
-
-- [x] Create the Rust crate, deps, and tested plain chat loop (issues #2–#7).
-- [x] Add narrow OpenCode Responses text inference and verify two live turns;
-  direct Anthropic live smoke test remains outstanding.
-- [x] Resolve #21 backend scope: OpenCode/Responses required for first tools;
-  preserve Anthropic text/default, no separate Anthropic key gate.
-- [ ] Add Responses schemas/native calls/results and async tool plumbing (#9/#10),
-  complete-round history/cancellation tests (#24), workspace validation, and
-  confirmation policy (#14) before dangerous tools.
-- [ ] Add workspace-confined `read_file` (#11) and its tested tool round-trip;
-  live-verify the actual agent via the existing OpenCode endpoint before advancing.
-- [ ] Add `list_files`
-- [ ] Add `bash`
-- [ ] Add `edit_file`
-- [ ] Add `code_search`
-- [ ] Add the `--verbose` logging throughout
+Deferred until a concrete need: streaming, context compaction, AGENT.md loading,
+persistent memory, subagents/model routing, MCP, and polished TUI/web UI. Build the
+small useful single-agent workflow first.

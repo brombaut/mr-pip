@@ -80,4 +80,6 @@ There are two loops:
 ## Later (not in this draft)
 
 - **First mate:** instead of one Agent, a lead Agent hands tasks to worker Agents, each running this same loop. It could also pick a different Model for each worker (see README).
-- Permission prompts before risky Tools, streaming replies, and trimming the Conversation when it gets too long.
+- Streaming replies and trimming the Conversation when it gets too long.
+  Confirmation before shell execution or file changes is required for the first
+  relevant tools, not deferred; see PLAN.md.
