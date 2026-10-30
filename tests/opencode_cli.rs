@@ -195,8 +195,9 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
             .map(|request| request.body_json().unwrap())
             .collect();
         for body in &bodies {
-            assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(body["tools"].as_array().unwrap().len(), 2);
             assert_eq!(body["tools"][0]["name"], "read_file");
+            assert_eq!(body["tools"][1]["name"], "list_files");
             assert_eq!(
                 body["tools"][0]["parameters"]["additionalProperties"],
                 false
@@ -235,6 +236,158 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
                     .contains("not found")
             );
             assert!(!outcomes[1].to_string().contains("outside-private"));
+        }
+    }
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
+    use serde_json::{Value, json};
+    use std::{
+        io::Write,
+        process::Stdio,
+        sync::{Arc, atomic::AtomicUsize},
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    for explicit in [true, false] {
+        let server = MockServer::start().await;
+        let reasoning = json!({"type":"reasoning", "id":"rs_list", "summary":[], "encrypted_content":"opaque-list-signature"});
+        let calls: Vec<Value> = [
+            ("root", json!({})),
+            ("sub", json!({"path":"nested"})),
+            ("bad", json!({"path":"../outside-private"})),
+            ("missing", json!({"path":"absent"})),
+            ("non-dir", json!({"path":"nested/fixture.txt"})),
+        ]
+        .into_iter()
+        .map(|(id, input)| {
+            json!({"type":"function_call", "id":format!("fc_{id}"), "call_id":id,
+                "name":"list_files", "arguments":input.to_string()})
+        })
+        .collect();
+        let mut first = vec![reasoning.clone()];
+        first.extend(calls.clone());
+        let read = json!({"type":"function_call", "id":"fc_read", "call_id":"read", "name":"read_file", "arguments":"{\"path\":\"nested/fixture.txt\"}"});
+        let read_for_mock = read.clone();
+        let count = Arc::new(AtomicUsize::new(0));
+        let index = count.clone();
+        Mock::given(method("POST")).respond_with(move |_: &wiremock::Request| {
+            let output = match index.fetch_add(1, Ordering::SeqCst) {
+                0 => first.clone(),
+                1 => vec![read_for_mock.clone()],
+                _ => vec![json!({"type":"message", "id":"msg_list", "role":"assistant", "content":[{"type":"output_text", "text":"LIST_READ_OK"}]})],
+            };
+            ResponseTemplate::new(200).set_body_json(json!({"id":"resp_list", "object":"response", "status":"completed", "model":"auto", "output":output, "usage":{"input_tokens":1,"output_tokens":1}}))
+        }).expect(4).mount(&server).await;
+        let fake = FakeOpenCode::new(&format!(
+            "printf '%s' '{}'",
+            json!({"data":{"modelID":"auto", "package":"@opencode/ai/providers/openai/responses", "settings":{"baseURL":server.uri(), "apiKey":"test-key"}}})
+        ));
+        let workspace = fake.0.join("workspace");
+        fs::create_dir_all(workspace.join("nested/empty")).unwrap();
+        fs::write(
+            workspace.join("nested/fixture.txt"),
+            "synthetic-list-marker",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("/outside-private", workspace.join("escape")).unwrap();
+        let output = tokio::task::spawn_blocking(move || {
+            let mut command = fake.command();
+            command.arg("--tools").current_dir(&workspace);
+            if explicit {
+                command.arg("--workspace").arg(&workspace);
+            }
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"List then read\nContinue\n")
+                .unwrap();
+            child.wait_with_output().unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(output.status.success());
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .matches("Assistant: LIST_READ_OK")
+                .count(),
+            2
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 4);
+        let bodies: Vec<Value> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.body_json().unwrap())
+            .collect();
+        for body in &bodies {
+            let tools = body["tools"].as_array().unwrap();
+            assert_eq!(
+                tools
+                    .iter()
+                    .map(|t| t["name"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["read_file", "list_files"]
+            );
+            assert_eq!(tools[1]["parameters"]["properties"]["path"]["default"], ".");
+            assert_eq!(tools[1]["parameters"]["additionalProperties"], false);
+        }
+        for (index, body) in bodies.iter().enumerate().skip(1) {
+            let input = body["input"].as_array().unwrap();
+            assert_eq!(input[1], reasoning);
+            assert_eq!(&input[2..7], &calls);
+            let outputs: Vec<_> = input
+                .iter()
+                .filter(|v| v["type"] == "function_call_output")
+                .collect();
+            let ids: Vec<_> = outputs
+                .iter()
+                .map(|v| v["call_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                ids,
+                if index == 1 {
+                    vec!["root", "sub", "bad", "missing", "non-dir"]
+                } else {
+                    vec!["root", "sub", "bad", "missing", "non-dir", "read"]
+                }
+            );
+            let outcomes: Vec<Value> = outputs
+                .iter()
+                .map(|v| serde_json::from_str(v["output"].as_str().unwrap()).unwrap())
+                .collect();
+            let expected = json!({"status":"success", "output":{"entries":["nested/", "nested/empty/", "nested/fixture.txt"], "truncated":false}});
+            assert_eq!(outcomes[0], expected);
+            assert_eq!(
+                outcomes[1],
+                json!({"status":"success", "output":{"entries":["nested/empty/", "nested/fixture.txt"], "truncated":false}})
+            );
+            for outcome in &outcomes[2..5] {
+                assert_eq!(outcome["status"], "error");
+                assert!(!outcome.to_string().contains("outside-private"));
+            }
+            if index > 1 {
+                assert!(input.contains(&read));
+                assert_eq!(
+                    outcomes[5],
+                    json!({"status":"success", "output":{"content":"synthetic-list-marker", "truncated":false}})
+                );
+            }
         }
     }
 }

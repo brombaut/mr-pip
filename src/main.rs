@@ -2,6 +2,7 @@ use hey_ben::{
     agent::{Agent, MessagesClient},
     api::AnthropicClient,
     config::{Config, max_tokens_from_env},
+    list_files::register_list_files,
     opencode::OpenCodeConfig,
     read_file::register_read_file,
     responses::ResponsesClient,
@@ -10,7 +11,7 @@ use hey_ben::{
 };
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode};
 
-const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nDefault: Anthropic text chat using ANTHROPIC_API_KEY.\n--opencode: discover OpenCode's default Responses-compatible inference route.\n--tools: opt in to read_file (requires --opencode; Linux kernel 5.6+).\n--workspace PATH: directory authorized for reads (default: startup working directory).\nNo shell or file-write tools. Workspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nDefault: Anthropic text chat using ANTHROPIC_API_KEY.\n--opencode: discover OpenCode's default Responses-compatible inference route.\n--tools: opt in to read_file and list_files (requires --opencode; Linux kernel 5.6+).\n--workspace PATH: directory authorized for reads (default: startup working directory).\nNo shell or file-write tools. Workspace symlinks and '..' segments are rejected.";
 
 #[derive(Default)]
 struct Options {
@@ -73,6 +74,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
         let mut registry = ToolRegistry::default();
         register_read_file(&mut registry, &workspace)?;
+        register_list_files(&mut registry, &workspace)?;
         Some((
             registry,
             ToolContext {

@@ -25,7 +25,7 @@ This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
 Anthropic Messages remains the CLI default; `--opencode` selects the narrow
 Responses inference adapter. `--opencode --tools` opts in to workspace-confined
-`read_file`; otherwise both CLI modes remain text-only. Workspace defaults to the
+`read_file` and recursive `list_files`; otherwise both CLI modes remain text-only. Workspace defaults to the
 startup working directory; `--workspace PATH` selects another authorized directory.
 Linux openat2 (kernel 5.6+) pins/resolves paths without symlinks; no racy fallback.
 The library's explicit `Agent::with_tools` supports a nonempty Responses registry.
@@ -181,7 +181,7 @@ before enabling the relevant tool, not as a later hardening exercise.
 |------|----------------|------------|
 | Done offline | Text chat; #9 plumbing; #10 native loop | Both text backends; registry-enabled Responses rounds, native replay, errors, cancellation/history tests. |
 | Done; live verified | #11 `read_file`; #10 live gate | Confined UTF-8 regular files up to 65536 bytes; sanitized errors, adversarial tests, CLI opt-in/workspace wiring. Actual-agent `scripts/smoke_read_file.py --live` passed at `40d9847`. |
-| #12 | `list_files(path?)` | Default `.`; recursive workspace files/dirs, marking dirs with `/`. |
+| Implemented; live acceptance pending | #12 `list_files(path?)` | Default `.`; recursive sorted workspace-relative files/dirs, marking dirs with `/`. Shared pinned read_file path policy; skip symlinks/special files. All-or-error bounds: 4096 scanned entries / 65536 serialized output bytes; no silent truncation. |
 | #14/#15 | Confirmation + `bash(command)` | Explicit approval, workspace cwd, `bash -c`, separate streams/status, tested cleanup. |
 | #16 | `edit_file(path, old_str, new_str)` | Confined and confirmed; exactly one match; empty `old_str` creates only a missing file. |
 | #18/#19/#20 | `code_search`, diagnostics, release checks | Workspace-confined `rg` with pattern/path/type/case options; useful tool/result/error display and final verification. |

@@ -9,7 +9,7 @@ Written in Rust.
 Implemented locally: the typed Anthropic API foundation
 ([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
 terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
-**Read-only `read_file` is available with `--opencode --tools`** on Linux
+**Read-only `read_file` and recursive `list_files` are available with `--opencode --tools`** on Linux
 (kernel 5.6+). Both default modes remain text-only. Each non-blank input sends live
 inference requests; conversation history stays in memory until you exit.
 
@@ -65,7 +65,7 @@ it is not portable to Anthropic or other providers. **Approved development targe
 (#9/#10)**, with actual hey-ben agent live verification through this existing
 endpoint. The library now supports registry-enabled native Responses calls/results,
 reasoning replay, and complete-round cancellation/history, with offline tests.
-`--opencode --tools` explicitly registers the read-only `read_file` capability;
+`--opencode --tools` explicitly registers only read-only `read_file` and `list_files`;
 without `--tools`, no tool definitions are sent. Anthropic remains text-only.
 No separate Anthropic key or direct-Anthropic live test gates this milestone.
 The CLI default remains Anthropic: use `--opencode` for the development target.
@@ -192,8 +192,9 @@ token; dropping the turn during tool execution is not safe cancellation. Handler
 must observe cancellation, finalize cleanup, and report partial/uncertain effects.
 The terminal follows this contract and reports interruption without claiming rollback.
 
-The binary registers only `read_file`, and only with `--opencode --tools`.
-Actual-binary mock tests exercise real file reads, recoverable path/missing errors,
+The binary registers only `read_file` and `list_files`, and only with `--opencode --tools`.
+Actual-binary mock tests exercise recursive listings followed by real file reads,
+recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both
 explicit and default workspaces. Actual-agent OpenCode read-only live acceptance
 also passed with the disposable-fixture harness above. Fake permission handlers
@@ -226,9 +227,53 @@ mounted files already reachable inside the workspace are readable. The host's
 mount namespace, `/proc`, and process fd table are trusted. Choose a workspace
 that contains only files you authorize sending to the inference endpoint.
 
+### `list_files` boundary
+
+`list_files::register_list_files(registry, workspace)` reuses `read_file`'s shared
+pinned Linux `openat2` policy in `src/workspace.rs`, including ancestor-symlink
+rejection and fail-closed behavior. Listing is read-only and needs no confirmation.
+The optional `path` defaults to `.` (workspace root). Other paths follow the same
+strict relative-path rules as `read_file`: no absolute paths, empty paths,
+`.`/`..` segments, doubled separators, or trailing separators. The selected path
+must be an accessible directory, never a symlink.
+
+Success returns `{"entries":[...],"truncated":false}`. Entries are relative to the
+**workspace root**, even for a subdirectory selection. The selected directory itself
+is omitted; descendants include empty directories with trailing `/`, hidden files,
+and regular files, sorted lexicographically. Symlinks (including internal, dangling,
+and cyclic links) and special files are skipped, never followed. Names must be UTF-8;
+unreadable directories, invalid names, or concurrent lookup failures return sanitized
+recoverable errors with **no partial entries** or external/resolved names.
+
+Work is bounded to **4,096 scanned entries** across all visited directories,
+including skipped symlinks/special files, and **65,536 serialized output bytes**
+(including JSON escaping). Exceeding either limit returns an error with no entries;
+select a smaller subdirectory. There is **no silent truncation or arbitrary
+filesystem-order prefix**. Iterative traversal avoids stack recursion. Blocking IO
+runs off the async executor, checks cancellation between entries/directories, and
+is awaited before returning a read-only interruption with no listing. Stalled
+kernel filesystem IO still cannot be guaranteed to stop promptly. As with reads,
+this is not a snapshot: pinned descriptors survive rename, concurrent directory
+changes may cause errors or different results, and mount namespace/fd-table trust
+and the existing mount/hard-link caveats remain unchanged.
+
+Run the synthetic-only actual-binary list-then-read smoke (consumes provider quota):
+
+```sh
+cargo build --locked
+python3 scripts/smoke_list_files.py --live
+```
+
+The random nested file path and file-only marker are both withheld from the prompt.
+The model must discover the path through listing before it can read the marker;
+a second turn checks recall. The harness uses only a disposable synthetic workspace,
+checks exact replies/stderr/exit/timeout, removes the workspace, and never prints
+captured provider diagnostics. Offline mocks separately inspect native list/read
+call-ID pairing, reasoning replay, and subsequent-turn history.
+
 ### Safety at this milestone
 
-Only workspace-confined `read_file` is available, with explicit tool opt-in.
+Only workspace-confined `read_file` and `list_files` are available, with explicit tool opt-in.
 No shell commands or file writes are available to the model. The approved
 [tool policy](PLAN.md#planned-tools-and-safety-boundary) requires confirmation
 before EACH future shell execution or file change, plus separate

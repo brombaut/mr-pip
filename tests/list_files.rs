@@ -334,6 +334,45 @@ async fn pinned_workspace_and_replaced_parent_do_not_retarget_authority() {
 }
 
 #[tokio::test]
+async fn concurrent_directory_symlink_substitution_never_enumerates_external_names() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let f = Fixture::new();
+    let outside = Fixture::new();
+    fs::create_dir(f.0.join("changing")).unwrap();
+    fs::write(f.0.join("changing/allowed"), "synthetic").unwrap();
+    fs::write(outside.0.join("secret-target"), "sensitive-marker").unwrap();
+    let registry = f.registry();
+    let stop = Arc::new(AtomicBool::new(false));
+    let running = stop.clone();
+    let changing = f.0.join("changing");
+    let parked = f.0.join("parked");
+    let target = outside.0.clone();
+    let writer = std::thread::spawn(move || {
+        while !running.load(Ordering::Relaxed) {
+            fs::rename(&changing, &parked).unwrap();
+            symlink(&target, &changing).unwrap();
+            fs::remove_file(&changing).unwrap();
+            fs::rename(&parked, &changing).unwrap();
+        }
+    });
+    for _ in 0..300 {
+        let outcome = dispatch(&registry, json!({})).await;
+        match outcome {
+            ToolOutcome::Success { output } => {
+                assert!(!output.to_string().contains("secret-target"));
+                assert!(output["entries"].as_array().unwrap().iter().all(|entry| {
+                    ["changing/", "changing/allowed", "parked/", "parked/allowed"]
+                        .contains(&entry.as_str().unwrap())
+                }));
+            }
+            outcome => assert_error(outcome, "workspace"),
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+}
+
+#[tokio::test]
 async fn cancelled_listing_is_read_only_and_not_executed() {
     let f = Fixture::new();
     let registry = f.registry();
