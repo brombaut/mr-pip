@@ -234,6 +234,7 @@ struct ErrorDetail {
 
 #[derive(Debug)]
 pub enum ApiError {
+    Cancelled,
     InvalidInput(&'static str),
     Configuration(&'static str),
     Transport(reqwest::Error),
@@ -250,6 +251,10 @@ pub enum ApiError {
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => write!(
+                f,
+                "turn interrupted; complete tool rounds retained; cancellation does not undo side effects or guarantee provider billing stopped"
+            ),
             Self::InvalidInput(message) => write!(f, "invalid input: {message}"),
             Self::Configuration(message) => write!(f, "invalid API configuration: {message}"),
             Self::Transport(error) => write!(f, "model API request failed: {error}"),

@@ -1,5 +1,6 @@
 use crate::agent::{Agent, MessagesClient};
-use crate::api::ContentBlock;
+use crate::api::{ApiError, ContentBlock};
+use crate::tools::Cancellation;
 use std::future::Future;
 use std::io::{self, BufRead, Write};
 use tokio::sync::mpsc::{self, Receiver};
@@ -39,8 +40,8 @@ pub fn spawn_input<R: BufRead + Send + 'static>(
     Ok(receiver)
 }
 
-/// Run a text-only conversation, cancelling both input waits and requests with
-/// the same shutdown future. Dropping a request leaves the agent history intact.
+/// Cancel input/inference promptly, but await active tool finalization before
+/// shutdown. Never drop dispatch: cancellation does not roll back side effects.
 pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
     input: &mut Receiver<io::Result<String>>,
@@ -70,14 +71,24 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
         if line.trim().is_empty() {
             continue;
         }
-        let response = tokio::select! {
-            biased;
-            _ = &mut shutdown => {
-                writeln!(output)?;
-                output.flush()?;
-                return Ok(());
+        let cancellation = Cancellation::default();
+        let response = {
+            let turn = agent.send_message_with_cancellation(line, cancellation.clone());
+            tokio::pin!(turn);
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => {
+                    cancellation.cancel();
+                    // Await cleanup AND atomic history commit even if it takes time.
+                    let _ = turn.await;
+                    writeln!(errors, "interrupted: {}", ApiError::Cancelled)?;
+                    errors.flush()?;
+                    writeln!(output)?;
+                    output.flush()?;
+                    return Ok(());
+                }
+                response = &mut turn => response,
             }
-            response = agent.send_message(line) => response,
         };
         match response {
             Ok(response) => {

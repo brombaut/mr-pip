@@ -62,12 +62,14 @@ rejects unsupported tool calls. Native history stays bound to that client/route;
 it is not portable to Anthropic or other providers. **Approved development target
 (#21): OpenCode/Responses is REQUIRED for the first tool-enabled milestone
 (#9/#10)**, with actual hey-ben agent live verification through this existing
-endpoint. Responses schemas, native calls/results, reasoning replay, and
-error/cancellation history still need implementation and tests. Anthropic-only
-tool staging is not approved; simultaneous Anthropic tools are not required.
+endpoint. The library now supports registry-enabled native Responses calls/results,
+reasoning replay, and complete-round cancellation/history, with offline tests.
+No built-in tools or CLI tool mode exist yet; #11 owns the read-only integration
+and actual-agent live tool verification. Anthropic-only tool staging is not
+approved; simultaneous Anthropic tools are not required.
 Preserve Anthropic text chat; no separate Anthropic key or direct-Anthropic live
 test gates this milestone. The CLI default remains Anthropic: use `--opencode`
-for the development target. This is an approved target, not implemented tools.
+for the development target. CLI chat remains text-only until a real tool is wired.
 Gateway inference can consume your provider quota.
 
 ### Chat behavior
@@ -89,9 +91,12 @@ Gateway inference can consume your provider quota.
   request timeout and can increase latency/cost; large non-streaming outputs are
   not validated. Tool/edit output limits and timeout policy remain follow-up work
   before #16, not a reason to raise the default speculatively.
-- API failures return to the prompt without automatic retry. Only successful
-  user/assistant pairs enter history; re-enter a failed message to retry it.
-  Unsupported tool calls are rejected without leaving an unanswered call in history.
+- API failures return to the prompt without automatic retry. Text-only turns enter
+  history only after a valid reply. Registry-enabled library turns also retain
+  completed call/output rounds if later inference fails; new input never reruns
+  those tools. Unsupported or incomplete calls are rejected without execution.
+  Ctrl-C signals cancellation and awaits active tool cleanup before exit; it does
+  not undo side effects. Unstarted calls receive matched interrupted outcomes.
 - Only text blocks are displayed. Terminal control characters in replies and
   errors are replaced for safe display; original content, structured metadata,
   and other blocks remain intact in history. History is not saved or compacted, so long conversations
@@ -134,10 +139,26 @@ Cancellation is cooperative: handlers must observe the signal and finish cleanup
 callers must await finalization rather than drop the dispatch future. Workspace
 configuration and a cancellable confirmation interface are provided, not a sandbox
 or terminal permission UI. Input structs should deny unknown fields; handlers must
-validate semantic constraints. The native Responses declaration encoder is tested
-but not attached to requests. No real tools are registered or advertised on either
-transport. #10/#11 still need the native tool round-trip and live read-only test;
-#24 still needs agent history/cancellation and real shell-cleanup coverage.
+validate semantic constraints.
+
+`Agent::with_tools(ResponsesClient, model, max_tokens, registry, context)` explicitly
+connects a nonempty registry to the native loop. `Agent::new` stays text-only;
+Anthropic never advertises tools. Calls execute sequentially once, and assistant
+calls/results commit together before continuation. Native reasoning and output
+ordering survive replay. Malformed arguments, unknown names, denial/unavailable
+approval, and handler errors return JSON outcomes inside `function_call_output`,
+not success strings. Incomplete/truncated call replies never dispatch.
+
+For library cancellation, call `send_message_with_cancellation` with a fresh token,
+cancel that token, and **await the turn**. The token replaces the context's template
+token; dropping the turn during tool execution is not safe cancellation. Handlers
+must observe cancellation, finalize cleanup, and report partial/uncertain effects.
+The terminal follows this contract and reports interruption without claiming rollback.
+
+No real tools are registered or advertised by the binary. #10 stays open for #11's
+actual-agent live read-only verification. Fake-handler tests cover the loop and
+terminal finalization, not real permission UI, filesystem confinement, or shell
+process cleanup; those remain #11/#14/#15/#24 acceptance.
 
 ### Safety at this milestone
 

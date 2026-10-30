@@ -312,6 +312,9 @@ impl ToolRegistry {
     pub async fn dispatch_all(&self, calls: &[ToolCall], context: &ToolContext) -> Vec<ToolResult> {
         let mut results = Vec::with_capacity(calls.len());
         for call in calls {
+            // Let terminal shutdown signal the token even when preceding handlers
+            // complete immediately. This is not permission to drop dispatch.
+            tokio::task::yield_now().await;
             results.push(self.dispatch(call, context).await);
         }
         results

@@ -4,7 +4,7 @@
 use crate::{
     agent::MessagesClient,
     api::{ApiError, ContentBlock, MessagesRequest, MessagesResponse, Role, TextBlock, Usage},
-    tools::{ToolCall, ToolDefinition},
+    tools::{ToolCall, ToolDefinition, ToolRegistry, ToolResult},
 };
 use reqwest::{Client, Url, header};
 use serde::Deserialize;
@@ -17,9 +17,8 @@ use std::{
 const NATIVE_ITEM: &str = "__hey_ben_responses_item";
 
 /// Native Responses declarations, not Anthropic tool objects or Chat Completions
-/// wrappers. Deliberately NOT attached to requests until #10 supports the full
-/// call/output round-trip. Non-strict preserves ordinary optional serde fields;
-/// typed dispatch still validates arguments locally.
+/// wrappers. Only a registry-enabled Agent attaches them. Non-strict preserves
+/// ordinary optional serde fields; typed dispatch validates arguments locally.
 pub fn function_tool_declarations<'a>(
     tools: impl IntoIterator<Item = &'a ToolDefinition>,
 ) -> Vec<Value> {
@@ -93,7 +92,15 @@ impl ResponsesClient {
         &self,
         request: &MessagesRequest,
     ) -> Result<MessagesResponse, ApiError> {
-        let body = request_body(request, &[])?;
+        self.create(request, &[]).await
+    }
+
+    async fn create(
+        &self,
+        request: &MessagesRequest,
+        tools: &[Value],
+    ) -> Result<MessagesResponse, ApiError> {
+        let body = request_body(request, tools)?;
         let response = self
             .http
             .post(self.responses_url.clone())
@@ -134,7 +141,7 @@ impl ResponsesClient {
         }
         let response: Response =
             serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
-        translate_response(response, false)
+        translate_response(response, !tools.is_empty())
     }
 }
 
@@ -144,6 +151,15 @@ impl MessagesClient for ResponsesClient {
         request: &MessagesRequest,
     ) -> Result<MessagesResponse, ApiError> {
         ResponsesClient::create_message(self, request).await
+    }
+
+    async fn create_tool_message(
+        &self,
+        request: &MessagesRequest,
+        registry: &ToolRegistry,
+    ) -> Result<MessagesResponse, ApiError> {
+        self.create(request, &function_tool_declarations(registry.definitions()))
+            .await
     }
 }
 
@@ -410,6 +426,43 @@ fn validate_item(item: &Value, tools_enabled: bool) -> Result<Vec<String>, ApiEr
         _ => Err(ApiError::InvalidResponse(
             "tool calls and other Responses output items are not supported in text-only chat",
         )),
+    }
+}
+
+/// Adapter-private extraction; never translate native calls to Anthropic blocks.
+pub(crate) fn tool_calls(content: &[ContentBlock]) -> Result<Vec<ToolCall>, ApiError> {
+    content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Other(object)
+                if object.get("type").and_then(Value::as_str) == Some(NATIVE_ITEM)
+                    && object
+                        .get("item")
+                        .is_some_and(|item| item["type"] == "function_call") =>
+            {
+                Some(function_call(&object["item"]))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn tool_outputs(results: Vec<ToolResult>) -> crate::api::Message {
+    crate::api::Message {
+        role: Role::User,
+        content: results
+            .into_iter()
+            .map(|result| {
+                ContentBlock::Other(Map::from_iter([
+                    ("type".into(), json!(NATIVE_ITEM)),
+                    (
+                        "item".into(),
+                        json!({"type":"function_call_output", "call_id":result.call_id,
+                "output":serde_json::to_string(&result.outcome).expect("tool outcome is JSON")}),
+                    ),
+                ]))
+            })
+            .collect(),
     }
 }
 

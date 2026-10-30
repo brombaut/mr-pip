@@ -1,7 +1,11 @@
 use crate::api::{
     AnthropicClient, ApiError, ContentBlock, Message, MessagesRequest, MessagesResponse,
 };
-use std::future::Future;
+use crate::{
+    responses::{self, ResponsesClient},
+    tools::{Cancellation, ToolContext, ToolRegistry},
+};
+use std::{collections::HashSet, future::Future};
 
 /// Small test seam around inference, not a generalized provider abstraction.
 pub trait MessagesClient {
@@ -9,6 +13,19 @@ pub trait MessagesClient {
         &self,
         request: &MessagesRequest,
     ) -> impl Future<Output = Result<MessagesResponse, ApiError>>;
+
+    /// Responses-only loop seam. Text clients fail closed, never advertise tools.
+    fn create_tool_message(
+        &self,
+        _request: &MessagesRequest,
+        _registry: &ToolRegistry,
+    ) -> impl Future<Output = Result<MessagesResponse, ApiError>> {
+        async {
+            Err(ApiError::Configuration(
+                "this client does not support tool rounds",
+            ))
+        }
+    }
 }
 
 impl MessagesClient for AnthropicClient {
@@ -23,6 +40,29 @@ impl MessagesClient for AnthropicClient {
 pub struct Agent<C> {
     client: C,
     request: MessagesRequest,
+    tools: Option<(ToolRegistry, ToolContext)>,
+}
+
+impl Agent<ResponsesClient> {
+    /// Explicit opt-in with real handlers. Empty registries are rejected, not
+    /// advertised. No built-ins or terminal approval policy are supplied here.
+    /// Each turn supplies a fresh cancellation token; the context token is replaced.
+    pub fn with_tools(
+        client: ResponsesClient,
+        model: impl Into<String>,
+        max_tokens: u32,
+        registry: ToolRegistry,
+        context: ToolContext,
+    ) -> Result<Self, ApiError> {
+        if registry.definitions().next().is_none() {
+            return Err(ApiError::Configuration(
+                "tool loop needs a nonempty registry",
+            ));
+        }
+        let mut agent = Self::new(client, model, max_tokens);
+        agent.tools = Some((registry, context));
+        Ok(agent)
+    }
 }
 
 impl<C: MessagesClient> Agent<C> {
@@ -34,6 +74,7 @@ impl<C: MessagesClient> Agent<C> {
                 max_tokens,
                 messages: Vec::new(),
             },
+            tools: None,
         }
     }
 
@@ -41,40 +82,191 @@ impl<C: MessagesClient> Agent<C> {
         &self.request.messages
     }
 
-    /// Commit the user/assistant pair only after a valid response arrives.
-    /// Failure or dropping this future leaves history unchanged; retrying is an
-    /// explicit new user action, never an automatic duplicate API request.
     pub async fn send_message(
         &mut self,
         text: impl Into<String>,
+    ) -> Result<MessagesResponse, ApiError> {
+        self.send_message_with_cancellation(text, Cancellation::default())
+            .await
+    }
+
+    /// Stage inference; commit only valid text or complete call/output rounds.
+    /// Cancel using the token and AWAIT this future: dropping active handlers
+    /// cannot finalize side effects/history. No automatic retry or tool replay.
+    pub async fn send_message_with_cancellation(
+        &mut self,
+        text: impl Into<String>,
+        cancellation: Cancellation,
     ) -> Result<MessagesResponse, ApiError> {
         let text = text.into();
         if text.trim().is_empty() {
             return Err(ApiError::InvalidInput("message must not be blank"));
         }
+        if self.request.model.trim().is_empty() || self.request.max_tokens == 0 {
+            return Err(ApiError::Configuration(
+                "turn needs a model and positive token limit",
+            ));
+        }
         let mut pending = self.request.clone();
         pending.messages.push(Message::user(text));
-        let reply = self.client.create_message(&pending).await?;
-        reply.validate_assistant_message()?;
-        // No tools are advertised yet. Never persist an unanswered tool call:
-        // it would leave the following request with an invalid tool protocol.
-        if reply.stop_reason.as_deref() == Some("tool_use")
-            || reply
-                .content
-                .iter()
-                .any(|block| matches!(block, ContentBlock::ToolUse(_)))
-        {
-            return Err(ApiError::InvalidResponse(
-                "tool use is not supported in text-only chat",
-            ));
+        let mut seen = HashSet::new();
+        for message in &self.request.messages {
+            seen.extend(
+                responses::tool_calls(&message.content)?
+                    .into_iter()
+                    .map(|c| c.call_id),
+            );
         }
-        if reply.content.is_empty() {
-            return Err(ApiError::InvalidResponse(
-                "assistant response has no content",
-            ));
+        loop {
+            // Only inference is dropped on cancellation, never dispatch/cleanup.
+            let reply = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return Err(ApiError::Cancelled),
+                reply = async {
+                    match &self.tools {
+                        Some((registry, _)) => self.client.create_tool_message(&pending, registry).await,
+                        None => self.client.create_message(&pending).await,
+                    }
+                } => reply?,
+            };
+            reply.validate_assistant_message()?;
+            if reply.stop_reason.as_deref() == Some("tool_use")
+                || reply
+                    .content
+                    .iter()
+                    .any(|block| matches!(block, ContentBlock::ToolUse(_)))
+            {
+                return Err(ApiError::InvalidResponse(
+                    "Anthropic tool use is not supported",
+                ));
+            }
+            if reply.content.is_empty() {
+                return Err(ApiError::InvalidResponse(
+                    "assistant response has no content",
+                ));
+            }
+            let calls = responses::tool_calls(&reply.content)?;
+            if calls.is_empty() {
+                pending.messages.push(reply.clone().into_message());
+                self.request = pending;
+                return Ok(reply);
+            }
+            let Some((registry, template)) = &self.tools else {
+                return Err(ApiError::InvalidResponse(
+                    "tool use is not supported in text-only chat",
+                ));
+            };
+            for call in &calls {
+                if !seen.insert(call.call_id.clone()) {
+                    return Err(ApiError::InvalidResponse(
+                        "reused function call ID; not executed",
+                    ));
+                }
+            }
+            let mut context = template.clone();
+            context.cancellation = cancellation.clone();
+            let results = registry.dispatch_all(&calls, &context).await;
+            // No await between finalization and the complete-round commit.
+            pending.messages.push(reply.into_message());
+            pending.messages.push(responses::tool_outputs(results));
+            self.request = pending.clone();
+            if cancellation.is_cancelled() {
+                return Err(ApiError::Cancelled);
+            }
         }
-        pending.messages.push(reply.clone().into_message());
-        self.request = pending;
-        Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use schemars::JsonSchema;
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+    use std::{
+        cell::Cell,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    struct CancelOnReply {
+        cancellation: Cancellation,
+        calls: Cell<usize>,
+    }
+    impl MessagesClient for CancelOnReply {
+        async fn create_message(&self, _: &MessagesRequest) -> Result<MessagesResponse, ApiError> {
+            unreachable!("tool-enabled test uses the registry seam")
+        }
+        async fn create_tool_message(
+            &self,
+            _: &MessagesRequest,
+            _: &ToolRegistry,
+        ) -> Result<MessagesResponse, ApiError> {
+            self.calls.set(self.calls.get() + 1);
+            // Cancellation races acceptance of a VALID reply, after select's
+            // cancellation branch was polled. Dispatch must finalize even here.
+            self.cancellation.cancel();
+            Ok(serde_json::from_value(json!({"id":"r", "type":"message", "role":"assistant",
+                "model":"m", "stop_reason":"end_turn", "usage":{"input_tokens":1,"output_tokens":1},
+                "content":[{"type":"__hey_ben_responses_item", "item":{
+                    "type":"function_call", "id":"fc", "call_id":"a", "name":"fake", "arguments":"{}"}}]})).unwrap())
+        }
+    }
+
+    #[derive(Deserialize, JsonSchema)]
+    struct Empty {}
+
+    #[tokio::test]
+    async fn cancellation_after_valid_reply_before_dispatch_commits_not_executed_results() {
+        let cancellation = Cancellation::default();
+        let mut agent = Agent::new(
+            CancelOnReply {
+                cancellation: cancellation.clone(),
+                calls: Cell::new(0),
+            },
+            "m",
+            256,
+        );
+        let starts = Arc::new(AtomicUsize::new(0));
+        let observed = starts.clone();
+        let mut registry = ToolRegistry::default();
+        registry
+            .register("fake", "fake tool", move |_: Empty, _| {
+                observed.fetch_add(1, Ordering::SeqCst);
+                async {
+                    crate::tools::ToolOutcome::Success {
+                        output: Value::Null,
+                    }
+                }
+            })
+            .unwrap();
+        agent.tools = Some((
+            registry,
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        assert!(matches!(
+            agent
+                .send_message_with_cancellation("go", cancellation)
+                .await,
+            Err(ApiError::Cancelled)
+        ));
+        assert_eq!(agent.client.calls.get(), 1);
+        assert_eq!(starts.load(Ordering::SeqCst), 0);
+        assert_eq!(agent.history().len(), 3);
+        let ContentBlock::Other(output) = &agent.history()[2].content[0] else {
+            panic!("native output expected")
+        };
+        let result: Value =
+            serde_json::from_str(output["item"]["output"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            result,
+            json!({"status":"interrupted", "output":null, "reason":"cancelled; not executed", "side_effects_uncertain":false})
+        );
     }
 }

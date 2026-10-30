@@ -24,8 +24,10 @@ This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
 
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
 Anthropic Messages remains the CLI default; `--opencode` selects the narrow
-Responses inference adapter. Both paths reject tool use today. A two-turn actual
-agent OpenCode live smoke test passed; direct Anthropic live validation remains
+Responses inference adapter. CLI chat is still text-only. The library's explicit
+`Agent::with_tools` supports a supplied nonempty Responses registry; no built-in
+tools or CLI tool mode exist yet. A two-turn actual agent OpenCode live text smoke
+passed; live tool verification with #11 and direct Anthropic live validation remain
 outstanding. Offline tests do not prove live provider access.
 
 **Required first tool target:** Ben approved OpenCode as the endpoint for now.
@@ -41,10 +43,14 @@ with matched structured outcomes and cooperative cancellation. Context carries
 workspace configuration and a cancellable confirmation interface, not workspace
 enforcement or terminal permissions. Handlers must finish cleanup before return;
 callers must await finalization, not drop side-effecting work to cancel it.
-`responses::function_tool_declarations` is tested but not attached to requests.
-No real tools are registered. #10 owns native calls/results, ID validation,
-complete-round history, and terminal cancellation integration; #24 remains open
-for integration tests and #15 shell cleanup.
+**#10 protocol/loop implemented, live gate pending:** native schemas are attached
+only by a registry-enabled Responses agent. Native calls/results, unique call IDs,
+reasoning replay, recoverable errors, atomic complete-round history, and cooperative
+terminal cancellation are tested with HTTP mocks and fake tools. No real tools are
+registered. Ctrl-C now signals cancellation and awaits dispatch/finalization; library
+callers must do the same, not drop an active turn. #10 stays open for #11's actual
+read-only tool integration/live test. #24 remains open for real permission UI (#14)
+and shell cleanup (#15), not satisfied by fake confirmation/process-free tests.
 
 ## Narrow inference boundary (#21)
 
@@ -115,7 +121,7 @@ tool backend.
 - Never automatically retry inference or rerun tools after failure/cancellation.
   Display interruption/uncertainty: cancellation does not undo edits or guarantee
   a remote provider stopped billing. The terminal must await tool finalization;
-  its current text-chat select/drop behavior is insufficient for tools.
+  it now signals cancellation and awaits the active turn instead of dropping it.
 - Test cancellation before dispatch, during confirmation/execution, and between
   calls; multiple calls, denial, unknown/malformed/failed tools; API failure after
   a completed round; NEXT-request validity; and execution counts proving no
@@ -166,8 +172,8 @@ before enabling the relevant tool, not as a later hardening exercise.
 
 | Step | Tool/milestone | Acceptance |
 |------|----------------|------------|
-| Done | Text chat; #9 plumbing | Both text backends; typed registry/dispatch and dormant Responses declarations. |
-| Next | #10 native loop + #11 `read_file` | Complete-round protocol/history tests; workspace-confined contents or readable error; actual-agent OpenCode live verification. |
+| Done offline | Text chat; #9 plumbing; #10 native loop | Both text backends; registry-enabled Responses rounds, native replay, errors, cancellation/history tests. |
+| Next | #11 `read_file`; #10 live gate | Workspace-confined contents or readable error; CLI wiring and actual-agent OpenCode live tool verification. |
 | #12 | `list_files(path?)` | Default `.`; recursive workspace files/dirs, marking dirs with `/`. |
 | #14/#15 | Confirmation + `bash(command)` | Explicit approval, workspace cwd, `bash -c`, separate streams/status, tested cleanup. |
 | #16 | `edit_file(path, old_str, new_str)` | Confined and confirmed; exactly one match; empty `old_str` creates only a missing file. |

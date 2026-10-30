@@ -310,6 +310,20 @@ async fn dropping_an_in_flight_send_preserves_history_and_next_request() {
 }
 
 #[tokio::test]
+async fn invalid_request_configuration_never_calls_inference() {
+    for (model, tokens) in [(" ", 256), ("test", 0)] {
+        let client = MockClient::new([]);
+        let mut agent = Agent::new(client.clone(), model, tokens);
+        assert!(matches!(
+            agent.send_message("go").await,
+            Err(ApiError::Configuration(_))
+        ));
+        assert!(client.requests.borrow().is_empty());
+        assert!(agent.history().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn blank_inputs_are_rejected_before_calling_client_or_changing_history() {
     let client = MockClient::new([reply("existing answer"), reply("next answer")]);
     let mut agent = Agent::new(client.clone(), "test-model", 100);
