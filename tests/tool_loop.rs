@@ -781,11 +781,12 @@ async fn terminal_cancellation_between_immediately_ready_calls_stops_new_executi
         .unwrap();
     let mut agent = agent(&server, registry, context());
     let mut input = spawn_input(std::io::Cursor::new(b"go\n")).unwrap();
+    let mut errors = Vec::new();
     run_chat(
         &mut agent,
         &mut input,
         &mut Vec::new(),
-        &mut Vec::new(),
+        &mut errors,
         entered.notified(),
     )
     .await
@@ -794,6 +795,9 @@ async fn terminal_cancellation_between_immediately_ready_calls_stops_new_executi
     let results = history_outcomes(&agent);
     assert_eq!(results[0]["status"], "success");
     assert_eq!(results[1]["reason"], "cancelled; not executed");
+    let errors = String::from_utf8(errors).unwrap();
+    assert!(errors.starts_with("tool: [unrecognized tool] inputs=[redacted]\nresult: ok\ntool: [unrecognized tool] inputs=[redacted]\nresult: cancelled; not executed (side_effects_uncertain=false)\n"));
+    assert!(!errors.contains("completed"));
 }
 
 #[tokio::test]

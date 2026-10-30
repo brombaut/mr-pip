@@ -490,6 +490,7 @@ mod tests {
         }
         for name in ["bash", "edit_file", "code_search", "private-tool\u{1b}"] {
             call.name = name.into();
+            call.arguments = json!({"path":"private-write-path", "command":"echo private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
             display_event(
                 AgentEvent::Tool(ToolEvent::Requested(&call)),
                 &mut out,
@@ -531,6 +532,7 @@ mod tests {
         assert!(err.contains("result: ok (1 entries)"));
         assert!(err.contains("tool: list_files path=\".\""));
         assert!(err.contains("error: tool failed (details withheld)"));
+        assert!(err.contains("result: rejected (details withheld)"));
         assert!(err.contains("result: interrupted (side_effects_uncertain=true)"));
         assert!(err.chars().all(|c| !c.is_control() || c == '\n'));
         assert_eq!(

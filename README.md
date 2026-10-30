@@ -118,10 +118,11 @@ therefore requires reading it and continuing inference with the native tool resu
 A second turn verifies recall. It fails on wrong/extra/missing replies, unexpected
 stderr (only exact synthetic path/byte-count events are allowed), nonzero exit,
 or a 180-second timeout; captured provider diagnostics are never
-printed. Real requests consume provider quota. Verified on 2026-10-30 with the
-actual binary built from `40d9847`: file-only marker return through native tool
-continuation, second-turn recall, and clean EOF exit all passed. Native call-ID
-pairing and reasoning replay are additionally inspected in mocked wire requests;
+printed. Real requests consume provider quota. Initially verified on 2026-10-30
+with the actual binary built from `40d9847`. Repeated at `95f5704` after the #32
+display change: file-only marker return through native tool continuation,
+second-turn recall, exact path/byte-count-only diagnostics, and clean EOF all passed.
+Native call-ID pairing and reasoning replay are additionally inspected in mocked wire requests;
 this smoke deliberately does not log live credentials, prompts, or native metadata.
 
 ### Chat behavior
@@ -297,13 +298,18 @@ The random nested file path and file-only marker are both withheld from the prom
 The model must discover the path through listing before it can read the marker;
 a second turn checks recall. The harness uses only a disposable synthetic workspace,
 checks exact replies and synthetic path/count-only stderr events, exit/timeout,
-removes the workspace, and never prints
-captured provider diagnostics. Offline mocks separately inspect native list/read
+removes the workspace, and never prints captured provider diagnostics.
+Offline mocks separately inspect native list/read
 call-ID pairing, reasoning replay, and subsequent-turn history. Verified on
 2026-10-30 with the actual binary at `eaa184d`, and repeated after the #33
 artifact-directory fix at `86a6401`: hidden-path discovery, exact file-only marker
-return, second-turn recall, and clean EOF all passed. No repository/private files
-were used. This does not test shell descendants, mutation, or real permission UI.
+return, second-turn recall, and clean EOF all passed. Repeated at `95f5704` after
+the #32 display change, additionally requiring exact list/read invocation paths
+and entry/byte counts on stderr with no file contents in diagnostics. Both live
+read-only smokes passed; no repository/private files were used. Intermediate text,
+error/interruption privacy, and output-before-execution ordering are verified by
+offline tests, not these exact-marker live prompts. This does not test shell
+descendants, mutation, or real permission UI.
 
 ### Safety at this milestone
 
