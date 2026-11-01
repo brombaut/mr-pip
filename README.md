@@ -86,10 +86,16 @@ The directory is a file-tool path boundary, **not a shell sandbox**.
 Before **every** `bash` call the exact command is shown on stderr:
 
 ```text
-confirm: bash in /path/to/workspace:
-cargo test
-approve? [y/N]
+confirm:
+  | bash in /path/to/workspace:
+  | cargo test
+approve the 2-line, 38-byte request above? [y/N]
 ```
+
+Every line is marked with `  | ` and the answer line gives the exact size, so a
+payload can't hide behind a run of blank lines or padding. Tabs, control
+characters and invisible or direction-changing Unicode (zero-width and bidi
+controls) are shown as `\u{fffd}`, and the prompt says so (#36).
 
 Only `y` or `yes` typed after the prompt appears runs it. Anything else denies it.
 EOF or an input error also means unavailable. The model gets a recoverable

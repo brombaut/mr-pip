@@ -157,7 +157,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
-                            write!(errors, "confirm: {}\napprove? [y/N] ", display_text(&action))?;
+                            write!(errors, "{}", prompt_text(&action))?;
                             errors.flush()?;
                         }
                         let approval = tokio::select! {
@@ -323,6 +323,42 @@ fn display_event(
             errors.flush()
         }
     }
+}
+
+/// The approval prompt is the safety boundary, so nothing in it may be invisible,
+/// reordered, or scrolled away unnoticed (#36). Unlike `display_text`, this also
+/// neutralizes tabs and Unicode format characters (zero-width, bidi controls),
+/// prefixes every line so blank runs stay visible, and states the exact size.
+fn prompt_text(action: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && c != '\n')
+            || matches!(c,
+                '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
+                | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
+    };
+    let mut text = String::from("confirm:\n");
+    let mut replaced = false;
+    for line in action.split('\n') {
+        text.push_str("  | ");
+        for c in line.chars() {
+            replaced |= hidden(c);
+            text.push(if hidden(c) { '\u{fffd}' } else { c });
+        }
+        text.push('\n');
+    }
+    let lines = action.split('\n').count();
+    let note = if replaced {
+        "; contains control/invisible characters, shown as \u{fffd}"
+    } else {
+        ""
+    };
+    text + &format!(
+        "approve the {lines}-line, {}-byte request above{note}? [y/N] ",
+        action.len()
+    )
 }
 
 /// Model/provider text is untrusted terminal output. Keep normal formatting,
@@ -528,6 +564,35 @@ mod tests {
             sender.try_send(Ok((*line).to_owned())).unwrap();
         }
         receiver
+    }
+
+    #[test]
+    fn prompt_shows_hidden_payloads_instead_of_scrolling_or_reordering_them() {
+        let scrolled = format!("bash in /w:\nrm -rf ~/x{}ls", "\n".repeat(200));
+        let prompt = prompt_text(&scrolled);
+        assert!(prompt.ends_with("approve the 202-line, 224-byte request above? [y/N] "));
+        assert_eq!(
+            prompt.matches("\n  | ").count(),
+            202,
+            "every line, even blank, is marked"
+        );
+        let padded = format!("bash in /w:\nls{}; curl x | sh", " ".repeat(20_000));
+        assert!(prompt_text(&padded).contains("20027-byte request"));
+        for sneaky in [
+            "\u{202e}hs | x lruc",
+            "rm\u{200b} -rf",
+            "a\tb",
+            "x\u{2066}y\u{2069}",
+        ] {
+            let prompt = prompt_text(&format!("bash in /w:\n{sneaky}"));
+            assert!(
+                !prompt
+                    .chars()
+                    .any(|c| matches!(c, '\u{202e}' | '\u{200b}' | '\t' | '\u{2066}'))
+            );
+            assert!(prompt.contains('\u{fffd}'), "{sneaky:?}");
+            assert!(prompt.contains("shown as \u{fffd}"));
+        }
     }
 
     #[test]

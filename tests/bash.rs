@@ -139,7 +139,7 @@ async fn session(
         },
     );
     let driver = async move {
-        watched.wait_for("approve? [y/N] ").await;
+        watched.wait_for("request above? [y/N] ").await;
         match answer {
             Answer::Line(line) => {
                 lines.send(Ok(line.into())).await.unwrap();
@@ -172,7 +172,7 @@ async fn approved_command_runs_in_workspace_and_reports_streams() {
     )
     .await;
     assert!(errors.contains(&format!(
-        "confirm: bash in {}:\npwd; echo made",
+        "confirm:\n  | bash in {}:\n  | pwd; echo made",
         dir.display()
     )));
     assert!(errors.contains("result: ok (exit_code=0)"));
@@ -268,7 +268,7 @@ async fn binary_ctrl_c_during_command_kills_shell_and_descendants() {
     while !prompt
         .recv_timeout(Duration::from_secs(10))
         .unwrap()
-        .starts_with("sleep 1000 &")
+        .starts_with("  | sleep 1000 &")
     {}
     tokio::time::sleep(Duration::from_millis(100)).await;
     writeln!(stdin, "y").unwrap();
