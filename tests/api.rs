@@ -18,7 +18,7 @@ fn request() -> MessagesRequest {
 }
 
 fn client(server: &MockServer) -> AnthropicClient {
-    AnthropicClient::with_endpoint(KEY, &format!("{}/v1/messages", server.uri())).unwrap()
+    AnthropicClient::new(KEY, &format!("{}/v1", server.uri())).unwrap()
 }
 
 fn response() -> Value {
@@ -294,8 +294,7 @@ async fn connection_failure_is_a_transport_error() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
-    let client =
-        AnthropicClient::with_endpoint(KEY, &format!("http://{address}/v1/messages")).unwrap();
+    let client = AnthropicClient::new(KEY, &format!("http://{address}/v1")).unwrap();
     let error = client.create_message(&request()).await.unwrap_err();
     assert!(
         matches!(&error, ApiError::Transport(source) if source.is_connect()),

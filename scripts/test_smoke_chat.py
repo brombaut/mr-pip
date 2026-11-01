@@ -21,9 +21,9 @@ class SmokeChatTests(unittest.TestCase):
         argv = ["smoke_chat.py"] + (["--live"] if live else [])
         if mode is not None:
             argv += ["--mode", mode]
-        env = {"PATH": "/offline", "ANTHROPIC_MODEL": "test-model"}
+        env = {"PATH": "/offline", "HEY_BEN_MODEL": "test-model"}
         if key is not None:
-            env["ANTHROPIC_API_KEY"] = key
+            env["HEY_BEN_API_KEY"] = key
         out, err = io.StringIO(), io.StringIO()
         with (
             patch("sys.argv", argv),
@@ -42,41 +42,41 @@ class SmokeChatTests(unittest.TestCase):
         self.assertNotIn("offline-secret", out.getvalue() + err.getvalue())
         return status, run, out.getvalue() + err.getvalue()
 
-    def test_default_and_explicit_opencode_remove_anthropic_key(self):
+    def test_default_and_explicit_opencode_remove_env_key(self):
         for mode in [None, "opencode"]:
             with self.subTest(mode=mode):
                 status, run, _ = self.run_smoke(mode=mode)
                 self.assertEqual(status, 0)
                 run.assert_called_once()
                 self.assertEqual(run.call_args.args[0][-1], "--opencode")
-                self.assertNotIn("ANTHROPIC_API_KEY", run.call_args.kwargs["env"])
+                self.assertNotIn("HEY_BEN_API_KEY", run.call_args.kwargs["env"])
                 self.assertEqual(run.call_args.kwargs["timeout"], 180)
 
-    def test_anthropic_uses_no_flag_and_preserves_key_and_model_only_in_env(self):
-        status, run, _ = self.run_smoke(mode="anthropic")
+    def test_env_uses_no_flag_and_preserves_key_and_model_only_in_env(self):
+        status, run, _ = self.run_smoke(mode="env")
         self.assertEqual(status, 0)
         run.assert_called_once()
         self.assertEqual(len(run.call_args.args[0]), 1)
-        self.assertEqual(run.call_args.kwargs["env"]["ANTHROPIC_API_KEY"], "offline-secret")
-        self.assertEqual(run.call_args.kwargs["env"]["ANTHROPIC_MODEL"], "test-model")
+        self.assertEqual(run.call_args.kwargs["env"]["HEY_BEN_API_KEY"], "offline-secret")
+        self.assertEqual(run.call_args.kwargs["env"]["HEY_BEN_MODEL"], "test-model")
         self.assertNotIn("offline-secret", repr(run.call_args.args))
         self.assertIn("hey_ben_live_offline", run.call_args.kwargs["input"])
 
-    def test_anthropic_missing_or_blank_key_fails_without_launching_binary(self):
+    def test_env_missing_or_blank_key_fails_without_launching_binary(self):
         for key in [None, "", " \t\n"]:
             with self.subTest(key=key):
-                status, run, output = self.run_smoke(mode="anthropic", key=key)
+                status, run, output = self.run_smoke(mode="env", key=key)
                 self.assertEqual(status, 1)
                 run.assert_not_called()
-                self.assertIn("non-empty ANTHROPIC_API_KEY", output)
+                self.assertIn("non-empty HEY_BEN_API_KEY", output)
 
-    def test_opencode_does_not_require_anthropic_key(self):
+    def test_opencode_does_not_require_env_key(self):
         status, run, _ = self.run_smoke(key=None)
         self.assertEqual(status, 0)
         run.assert_called_once()
 
     def test_both_modes_require_explicit_quota_acknowledgement(self):
-        for mode in ["opencode", "anthropic"]:
+        for mode in ["opencode", "env"]:
             status, run, output = self.run_smoke(mode=mode, live=False)
             self.assertEqual(status, 2)
             run.assert_not_called()
@@ -92,7 +92,7 @@ class SmokeChatTests(unittest.TestCase):
             (VALID, "offline-secret", 0),
             (VALID, "", 1),
         ]
-        for mode in ["opencode", "anthropic"]:
+        for mode in ["opencode", "env"]:
             for stdout, stderr, returncode in cases:
                 with self.subTest(mode=mode, stdout=stdout, returncode=returncode):
                     status, run, _ = self.run_smoke(stdout, stderr, returncode, mode=mode)
@@ -108,9 +108,9 @@ class SmokeChatTests(unittest.TestCase):
     def test_launch_errors_and_timeouts_never_echo_exception_or_captured_secrets(self):
         for error in [OSError("offline-secret"), subprocess.TimeoutExpired(
                 ["offline-secret"], 180, output="offline-secret", stderr="offline-secret")]:
-            status, _, _ = self.run_smoke(mode="anthropic", error=error)
+            status, _, _ = self.run_smoke(mode="env", error=error)
             self.assertEqual(status, 1)
-        status, _, _ = self.run_smoke(stdout="offline-secret", mode="anthropic")
+        status, _, _ = self.run_smoke(stdout="offline-secret", mode="env")
         self.assertEqual(status, 1)
 
 

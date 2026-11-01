@@ -41,7 +41,7 @@ impl FakeOpenCode {
         command
             .arg("--opencode")
             .env("PATH", &self.0)
-            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("HEY_BEN_API_KEY")
             .env_remove("HEY_BEN_MAX_TOKENS");
         command
     }
@@ -403,7 +403,6 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
 #[test]
 fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths() {
     for args in [
-        vec!["--tools"],
         vec!["--workspace", "outside-private"],
         vec!["--opencode", "--tools", "--workspace"],
         vec!["--opencode", "--tools", "--workspace", ""],
@@ -418,7 +417,7 @@ fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths
         let output = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
             .args(args)
             .env("PATH", "")
-            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("HEY_BEN_API_KEY")
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -429,7 +428,7 @@ fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths
             !error.contains("cannot run opencode"),
             "validation must precede discovery"
         );
-        assert!(!error.contains("ANTHROPIC_API_KEY"));
+        assert!(!error.contains("HEY_BEN_API_KEY"));
     }
 }
 
@@ -442,7 +441,7 @@ fn failed_discovery_does_not_leak_cli_stderr_or_request_an_anthropic_key() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("OpenCode model discovery failed"));
     assert!(!error.contains("private-credential"));
-    assert!(!error.contains("ANTHROPIC_API_KEY"));
+    assert!(!error.contains("HEY_BEN_API_KEY"));
 }
 
 #[test]
@@ -463,7 +462,7 @@ fn unavailable_opencode_cli_has_an_actionable_error() {
     let output = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
         .arg("--opencode")
         .env("PATH", "")
-        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("HEY_BEN_API_KEY")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -475,7 +474,7 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
     for flag in ["--help", "--unknown"] {
         let output = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
             .arg(flag)
-            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("HEY_BEN_API_KEY")
             .output()
             .unwrap();
         assert_eq!(output.status.success(), flag == "--help");

@@ -16,17 +16,17 @@ def main():
     )
     parser.add_argument("--binary", type=Path, default=Path("target/debug/hey-ben"))
     parser.add_argument(
-        "--mode", choices=("opencode", "anthropic"), default="opencode",
-        help="Inference route to test (default: opencode).",
+        "--mode", choices=("opencode", "env"), default="opencode",
+        help="opencode: discover the route; env: use HEY_BEN_* settings (default: opencode).",
     )
     args = parser.parse_args()
     env = dict(os.environ)
-    if args.mode == "anthropic":
-        if not env.get("ANTHROPIC_API_KEY", "").strip():
-            print("Anthropic smoke requires a non-empty ANTHROPIC_API_KEY.", file=sys.stderr)
+    if args.mode == "env":
+        if not env.get("HEY_BEN_API_KEY", "").strip():
+            print("env smoke requires a non-empty HEY_BEN_API_KEY.", file=sys.stderr)
             return 1
     else:
-        env.pop("ANTHROPIC_API_KEY", None)
+        env.pop("HEY_BEN_API_KEY", None)
     binary = args.binary.resolve()
     if not binary.is_file():
         print("Build the binary first: cargo build --locked", file=sys.stderr)

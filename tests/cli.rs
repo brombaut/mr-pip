@@ -3,7 +3,10 @@ use std::process::Command;
 fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hey-ben"));
     command
-        .env_remove("ANTHROPIC_MODEL")
+        .env("HEY_BEN_API", "anthropic")
+        .env("HEY_BEN_BASE_URL", "http://127.0.0.1:9/v1")
+        .env("HEY_BEN_API_KEY", "offline-test-key")
+        .env("HEY_BEN_MODEL", "test-model")
         .env_remove("HEY_BEN_MAX_TOKENS");
     command
 }
@@ -21,7 +24,7 @@ fn invalid_output_budget_fails_before_credentials_or_discovery_in_both_modes() {
         ] {
             let output = command()
                 .args(&flags)
-                .env_remove("ANTHROPIC_API_KEY")
+                .env_remove("HEY_BEN_API_KEY")
                 .env("PATH", "")
                 .env("HEY_BEN_MAX_TOKENS", value)
                 .output()
@@ -31,7 +34,7 @@ fn invalid_output_budget_fails_before_credentials_or_discovery_in_both_modes() {
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(error.contains("HEY_BEN_MAX_TOKENS"));
             assert!(!error.contains("private-invalid-budget"));
-            assert!(!error.contains("ANTHROPIC_API_KEY"));
+            assert!(!error.contains("HEY_BEN_API_KEY"));
             assert!(!error.contains("cannot run opencode"));
         }
     }
@@ -52,7 +55,6 @@ fn non_unicode_output_budget_is_rejected_without_printing_it() {
 #[test]
 fn valid_output_budget_reaches_anthropic_chat_without_an_api_call() {
     let output = command()
-        .env("ANTHROPIC_API_KEY", "offline-test-key")
         .env("HEY_BEN_MAX_TOKENS", "8192")
         .output()
         .unwrap();
@@ -62,17 +64,49 @@ fn valid_output_budget_reaches_anthropic_chat_without_an_api_call() {
 }
 
 #[test]
-fn missing_key_fails_with_actionable_message() {
-    let output = command().env_remove("ANTHROPIC_API_KEY").output().unwrap();
+fn each_missing_setting_fails_with_actionable_message() {
+    for name in [
+        "HEY_BEN_API",
+        "HEY_BEN_BASE_URL",
+        "HEY_BEN_API_KEY",
+        "HEY_BEN_MODEL",
+    ] {
+        let output = command().env_remove(name).output().unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("set {name}")));
+    }
+}
+
+#[test]
+fn responses_api_reaches_chat_and_anthropic_rejects_tools() {
+    let output = command().env("HEY_BEN_API", "responses").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"You: \n");
+    let output = command().arg("--tools").output().unwrap();
     assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("set ANTHROPIC_API_KEY"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("HEY_BEN_API=responses"));
+}
+
+#[test]
+fn invalid_base_url_fails_without_printing_it() {
+    let output = command()
+        .env(
+            "HEY_BEN_BASE_URL",
+            "http://user:private-secret@localhost/v1",
+        )
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("base URL"));
+    assert!(!error.contains("private-secret"));
 }
 
 #[test]
 fn blank_or_invalid_key_fails_without_printing_the_key() {
     for key in [" \t", "secret\ninvalid-header"] {
-        let output = command().env("ANTHROPIC_API_KEY", key).output().unwrap();
+        let output = command().env("HEY_BEN_API_KEY", key).output().unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         let diagnostic = String::from_utf8_lossy(&output.stderr);
@@ -83,10 +117,7 @@ fn blank_or_invalid_key_fails_without_printing_the_key() {
 
 #[test]
 fn eof_exits_without_making_an_api_call() {
-    let output = command()
-        .env("ANTHROPIC_API_KEY", "offline-test-key")
-        .output()
-        .unwrap();
+    let output = command().output().unwrap();
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let message = String::from_utf8_lossy(&output.stdout);
@@ -98,7 +129,6 @@ fn eof_exits_without_making_an_api_call() {
 fn blank_lines_are_skipped_without_an_api_call() {
     use std::{io::Write, process::Stdio};
     let mut child = command()
-        .env("ANTHROPIC_API_KEY", "offline-test-key")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -112,15 +142,14 @@ fn blank_lines_are_skipped_without_an_api_call() {
 }
 
 #[test]
-fn blank_model_override_fails_before_chat_starts() {
+fn invalid_model_fails_before_chat_starts() {
     let output = command()
-        .env("ANTHROPIC_API_KEY", "offline-test-key")
-        .env("ANTHROPIC_MODEL", " ")
+        .env("HEY_BEN_MODEL", "two words")
         .output()
         .unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("ANTHROPIC_MODEL"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("HEY_BEN_MODEL"));
 }
 
 #[cfg(unix)]
@@ -145,7 +174,6 @@ fn ctrl_c_exits_while_stdin_is_still_open() {
 
     let mut process = Process(
         command()
-            .env("ANTHROPIC_API_KEY", "offline-test-key")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

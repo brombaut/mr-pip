@@ -1,9 +1,12 @@
-//! Native, non-streaming Responses transport for the local OpenCode gateway.
+//! Native, non-streaming transport for any OpenAI Responses-compatible server.
 //! The agent still owns conversation history; native output items are retained
 //! alongside display text so reasoning IDs and encrypted signatures survive replay.
 use crate::{
     agent::MessagesClient,
-    api::{ApiError, ContentBlock, MessagesRequest, MessagesResponse, Role, TextBlock, Usage},
+    api::{
+        ApiError, ContentBlock, MessagesRequest, MessagesResponse, Role, TextBlock, Usage,
+        endpoint_url,
+    },
     tools::{ToolCall, ToolDefinition, ToolRegistry, ToolResult},
 };
 use reqwest::{Client, Url, header};
@@ -49,33 +52,14 @@ impl ResponsesClient {
         if api_key.trim().is_empty() {
             return Err(ApiError::Configuration("API key must not be empty"));
         }
-        let mut responses_url = Url::parse(base_url).map_err(|_| {
-            ApiError::Configuration("Responses base URL must be an absolute HTTP URL")
-        })?;
-        if !matches!(responses_url.scheme(), "http" | "https")
-            || responses_url.host_str().is_none()
-            || !responses_url.username().is_empty()
-            || responses_url.password().is_some()
-            || responses_url.query().is_some()
-            || responses_url.fragment().is_some()
-        {
-            return Err(ApiError::Configuration(
-                "Responses base URL must use HTTP(S), without credentials, query, or fragment",
-            ));
-        }
-        responses_url.set_path(&format!(
-            "{}/responses",
-            responses_url.path().trim_end_matches('/')
-        ));
+        let responses_url = endpoint_url(base_url, "responses")?;
         let mut authorization = header::HeaderValue::from_str(&format!("Bearer {api_key}"))
             .map_err(|_| ApiError::Configuration("API key is not a valid HTTP header"))?;
         authorization.set_sensitive(true);
         let mut headers = header::HeaderMap::new();
         headers.insert(header::AUTHORIZATION, authorization);
-        headers.insert("originator", header::HeaderValue::from_static("opencode"));
         let http = Client::builder()
             .default_headers(headers)
-            .user_agent("opencode/hey-ben")
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))

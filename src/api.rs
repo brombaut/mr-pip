@@ -1,9 +1,8 @@
-use reqwest::{Client, StatusCode, header};
+use reqwest::{Client, StatusCode, Url, header};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::{Map, Value};
 use std::{fmt, time::Duration};
 
-const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 const API_VERSION: &str = "2023-06-01";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,23 +142,40 @@ impl MessagesResponse {
     }
 }
 
+/// Joins `path` onto a trusted API root such as `https://api.anthropic.com/v1`.
+/// Credentials are sent to that server, so reject URLs that could hide them.
+pub(crate) fn endpoint_url(base_url: &str, path: &str) -> Result<Url, ApiError> {
+    let mut url = Url::parse(base_url)
+        .map_err(|_| ApiError::Configuration("base URL must be an absolute HTTP URL"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(ApiError::Configuration(
+            "base URL must use HTTP(S), without credentials, query, or fragment",
+        ));
+    }
+    url.set_path(&format!("{}/{path}", url.path().trim_end_matches('/')));
+    Ok(url)
+}
+
 /// No Debug implementation: the HTTP client holds a sensitive credential.
 pub struct AnthropicClient {
     http: Client,
-    messages_url: String,
+    messages_url: Url,
 }
 
 impl AnthropicClient {
-    pub fn new(api_key: &str) -> Result<Self, ApiError> {
-        Self::with_endpoint(api_key, MESSAGES_URL)
-    }
-
-    /// Explicit test seam. Production callers should use `new`; custom endpoints
-    /// receive the API key and must only be used with trusted servers/test keys.
-    pub fn with_endpoint(api_key: &str, messages_url: &str) -> Result<Self, ApiError> {
+    /// Any Anthropic Messages-compatible server; `base_url` is its API root.
+    /// Credentials are sent to that server, but never to a redirect target.
+    pub fn new(api_key: &str, base_url: &str) -> Result<Self, ApiError> {
         if api_key.trim().is_empty() {
             return Err(ApiError::Configuration("API key must not be empty"));
         }
+        let messages_url = endpoint_url(base_url, "messages")?;
         let mut key = header::HeaderValue::from_str(api_key)
             .map_err(|_| ApiError::Configuration("API key is not a valid HTTP header"))?;
         key.set_sensitive(true);
@@ -177,10 +193,7 @@ impl AnthropicClient {
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(ApiError::Transport)?;
-        Ok(Self {
-            http,
-            messages_url: messages_url.into(),
-        })
+        Ok(Self { http, messages_url })
     }
 
     /// A single request, without automatic retries or conversation mutation.
@@ -190,7 +203,7 @@ impl AnthropicClient {
     ) -> Result<MessagesResponse, ApiError> {
         let response = self
             .http
-            .post(&self.messages_url)
+            .post(self.messages_url.clone())
             .json(request)
             .send()
             .await

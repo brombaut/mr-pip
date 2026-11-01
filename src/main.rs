@@ -1,9 +1,9 @@
 use hey_ben::{
     agent::{Agent, MessagesClient},
     api::AnthropicClient,
-    config::{Config, max_tokens_from_env},
+    config::{Api, Config, max_tokens_from_env},
     list_files::register_list_files,
-    opencode::OpenCodeConfig,
+    opencode,
     read_file::register_read_file,
     responses::ResponsesClient,
     terminal::{run_chat, spawn_input},
@@ -11,7 +11,7 @@ use hey_ben::{
 };
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode};
 
-const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nDefault: Anthropic text chat using ANTHROPIC_API_KEY.\n--opencode: discover OpenCode's default Responses-compatible inference route.\n--tools: opt in to read_file and list_files (requires --opencode; Linux kernel 5.6+).\n--workspace PATH: directory authorized for reads (default: startup working directory).\nNo shell or file-write tools. Workspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  HEY_BEN_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  HEY_BEN_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  HEY_BEN_API_KEY   credential sent only to HEY_BEN_BASE_URL\n  HEY_BEN_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file and list_files (requires the responses API; Linux kernel 5.6+).\n--workspace PATH: directory authorized for reads (default: startup working directory).\nNo shell or file-write tools. Workspace symlinks and '..' segments are rejected.";
 
 #[derive(Default)]
 struct Options {
@@ -38,11 +38,8 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
             return Err("usage: hey-ben [--opencode] [--tools [--workspace PATH]] (see --help)");
         }
     }
-    if options.tools && !options.opencode {
-        return Err("--tools requires --opencode; Anthropic mode is text-only");
-    }
     if options.workspace.is_some() && !options.tools {
-        return Err("--workspace requires --tools --opencode");
+        return Err("--workspace requires --tools");
     }
     Ok(options)
 }
@@ -86,20 +83,29 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    if options.opencode {
-        let config = OpenCodeConfig::discover().await?;
-        let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
-        let agent = match tools {
-            Some((registry, context)) => {
-                Agent::with_tools(client, config.model, max_tokens, registry, context)?
-            }
-            None => Agent::new(client, config.model, max_tokens),
-        };
-        chat(agent).await
+    let config = if options.opencode {
+        opencode::discover().await?
     } else {
-        let config = Config::from_env()?;
-        let client = AnthropicClient::new(&config.api_key)?;
-        chat(Agent::new(client, config.model, max_tokens)).await
+        Config::from_env()?
+    };
+    match (config.api, tools) {
+        (Api::Anthropic, Some(_)) => {
+            Err("--tools requires HEY_BEN_API=responses; the anthropic API is text-only".into())
+        }
+        (Api::Anthropic, None) => {
+            let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
+            chat(Agent::new(client, config.model, max_tokens)).await
+        }
+        (Api::Responses, tools) => {
+            let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
+            let agent = match tools {
+                Some((registry, context)) => {
+                    Agent::with_tools(client, config.model, max_tokens, registry, context)?
+                }
+                None => Agent::new(client, config.model, max_tokens),
+            };
+            chat(agent).await
+        }
     }
 }
 

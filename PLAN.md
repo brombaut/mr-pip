@@ -23,9 +23,11 @@ This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
 [DESIGN.md](DESIGN.md) are historical context, not competing implementation plans.
 
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
-Anthropic Messages remains the CLI default; `--opencode` selects the narrow
-Responses inference adapter. `--opencode --tools` opts in to workspace-confined
-`read_file` and recursive `list_files`; otherwise both CLI modes remain text-only.
+Inference is configured by wire protocol, not provider (#34): `HEY_BEN_API`
+(`anthropic` | `responses`), `HEY_BEN_BASE_URL`, `HEY_BEN_API_KEY`, `HEY_BEN_MODEL`,
+all required. `--opencode` only fills those from OpenCode discovery. `--tools` opts
+in to workspace-confined `read_file` and recursive `list_files` on the Responses
+protocol; otherwise chat is text-only.
 Workspace defaults to the startup working directory; `--workspace PATH` selects
 another authorized directory.
 Linux openat2 (kernel 5.6+) pins/resolves paths without symlinks; no racy fallback.
@@ -68,9 +70,11 @@ do the same, not drop an active turn. The actual read-only live test passed.
 #24 remains open for real permission UI (#14) and shell cleanup (#15), not
 satisfied by fake confirmation/process-free tests.
 
-## Narrow inference boundary (#21)
+## Narrow inference boundary (#21, #34)
 
-`src/opencode.rs` discovers the route with `opencode api get /api/model/default`;
+One small client per protocol (`AnthropicClient`, `ResponsesClient`), each taking
+a validated base URL and key; no provider-specific code or provider framework.
+Optional `src/opencode.rs` discovers a Responses route with `opencode api get /api/model/default`;
 hey-ben calls inference directly, not OpenCode agents, sessions, tools, or policy.
 Only `@opencode/ai/providers/openai/responses` and
 `@opencode/ai/providers/openai-compatible/responses` routes with `baseURL` and
@@ -84,13 +88,10 @@ These are invalid Anthropic content, not a portable history format. No provider
 switching or cross-provider replay; any future conversion needs explicit design
 and tests. Do not advertise tools on a transport without a complete round-trip.
 
-Requests currently send `User-Agent: opencode/hey-ben` (hey-ben under an OpenCode
-prefix) and `originator: opencode` (an OpenCode origin despite direct inference).
-Tests confirm these compatibility identifiers are sent; a working live route does
-not prove they are required or authorized by the provider/plan. #21 stays open
-for authoritative gateway/provider-policy evidence and tests of any change.
-Do not claim compliance, silently remove potentially required headers, or block
-approved inference on an unverified assumption.
+Requests send no provider-specific headers. The former OpenCode compatibility
+identifiers (`User-Agent: opencode/hey-ben`, `originator: opencode`) were removed
+in #34 after the configured endpoint answered 200 with and without them, and both
+text smoke modes plus a `--tools` read passed live without them.
 
 ## Tool loop acceptance (#10)
 
@@ -200,8 +201,8 @@ before enabling the relevant tool, not as a later hardening exercise.
 Rust, one crate/binary. `reqwest` for inference, `serde`/`serde_json` for wire data,
 `schemars` for typed tool schemas, Tokio for async work. Split modules only when
 needed. Existing modules cover config, API/Responses, discovery, agent, terminal,
-and tools; individual tool modules can follow as implemented. Default mode reads
-`ANTHROPIC_API_KEY`; OpenCode discovers its credential. Preserve the validated
+and tools; individual tool modules can follow as implemented. Configuration comes from
+`HEY_BEN_*` or OpenCode discovery. Preserve the validated
 shared output-budget override and existing secret/control-character-safe display.
 Future verbose output must not leak credentials or private metadata.
 

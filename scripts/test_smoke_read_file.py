@@ -29,7 +29,7 @@ class SmokeReadFileTests(unittest.TestCase):
             self.assertEqual([p.name for p in workspace.iterdir()], ["fixture.txt"])
             self.assertEqual((workspace / "fixture.txt").read_text(), MARKER)
             self.assertNotIn(MARKER, kwargs["input"])
-            self.assertNotIn("ANTHROPIC_API_KEY", kwargs["env"])
+            self.assertNotIn("HEY_BEN_API_KEY", kwargs["env"])
             self.assertEqual(kwargs["timeout"], 180)
             if error:
                 raise error
@@ -37,7 +37,7 @@ class SmokeReadFileTests(unittest.TestCase):
 
         with (
             patch("sys.argv", ["smoke_read_file.py"] + (["--live"] if live else [])),
-            patch.dict(smoke_read_file.os.environ, {"ANTHROPIC_API_KEY": "private-key"}),
+            patch.dict(smoke_read_file.os.environ, {"HEY_BEN_API_KEY": "private-key"}),
             patch.object(smoke_read_file.Path, "is_file", return_value=exists),
             patch.object(smoke_read_file.secrets, "token_hex", return_value="offline"),
             patch.object(smoke_read_file.subprocess, "run", side_effect=run) as mocked,

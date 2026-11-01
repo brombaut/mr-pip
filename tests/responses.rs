@@ -119,8 +119,6 @@ async fn sends_native_headers_and_body_and_preserves_output_for_replay() {
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
         .and(header("authorization", format!("Bearer {KEY}")))
-        .and(header("originator", "opencode"))
-        .and(header("user-agent", "opencode/hey-ben"))
         .and(header("content-type", "application/json"))
         .and(body_json(initial_body()))
         .respond_with(ResponseTemplate::new(200).set_body_json(response()))

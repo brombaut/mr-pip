@@ -55,11 +55,7 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
             .mount(&server)
             .await;
     }
-    let client = AnthropicClient::with_endpoint(
-        "offline-test-key",
-        &format!("{}/v1/messages", server.uri()),
-    )
-    .unwrap();
+    let client = AnthropicClient::new("offline-test-key", &format!("{}/v1", server.uri())).unwrap();
     let mut agent = Agent::new(client, "chat-test", 256);
     let mut input = spawn_input(Cursor::new(b"\nfirst\nfailed\nsecond\n")).unwrap();
     let mut output = Vec::new();

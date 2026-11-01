@@ -20,7 +20,7 @@ def main():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
         return 1
     env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)
+    env.pop("HEY_BEN_API_KEY", None)
     base = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
     marker = "hey_ben_list_" + secrets.token_hex(16)
     # Both the random nested path AND content are withheld from the model prompt.

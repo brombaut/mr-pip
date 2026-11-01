@@ -9,8 +9,9 @@ Written in Rust.
 Implemented locally: the typed Anthropic API foundation
 ([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
 terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
-**Read-only `read_file` and recursive `list_files` are available with `--opencode --tools`** on Linux
-(kernel 5.6+). Both default modes remain text-only. Each non-blank input sends live
+Inference is configured by **wire protocol, not provider** ([#34](https://github.com/brombaut/hey-ben/issues/34)).
+**Read-only `read_file` and recursive `list_files` are available with `--tools`** on the
+Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only. Each non-blank input sends live
 inference requests; conversation history stays in memory until you exit.
 
 ### Build and verify
@@ -25,64 +26,54 @@ inference requests; conversation history stays in memory until you exit.
    ```sh
    cargo build --locked
    ```
-4. Start chat from Bash, entering the key without storing it in shell history:
+4. Configure an endpoint and start chat. Any server speaking one of the two
+   supported protocols works; the key is read without entering shell history:
    ```sh
-   read -rsp 'Anthropic API key: ' ANTHROPIC_API_KEY; echo
-   export ANTHROPIC_API_KEY
+   export HEY_BEN_API=anthropic            # or: responses (OpenAI Responses API)
+   export HEY_BEN_BASE_URL=https://api.anthropic.com/v1
+   export HEY_BEN_MODEL=claude-sonnet-4-6
+   read -rsp 'API key: ' HEY_BEN_API_KEY; echo; export HEY_BEN_API_KEY
    cargo run --locked
    ```
-   Missing or blank `ANTHROPIC_API_KEY` produces a clear error and a nonzero exit.
+   All four are required; a missing or blank one is named in a clear error with a
+   nonzero exit. The key is sent only to `HEY_BEN_BASE_URL` (never to redirects),
+   which must be HTTP(S) without embedded credentials, query, or fragment.
    `.env` files are ignored by Git but are **not** loaded by the application.
 
-### Use your OpenCode inference endpoint
-
-With OpenCode installed and a default Responses-compatible route configured:
+### Fill the settings from OpenCode (optional)
 
 ```sh
 cargo run --locked -- --opencode
 ```
 
-hey-ben discovers the selected model, endpoint, and credential using
-`opencode api get /api/model/default`. It then calls that inference endpoint
-**directly** through its own agent loop—not an OpenCode agent or session.
-No separate Anthropic key is needed, and discovered credentials are neither
-printed nor saved. The Responses client identifies requests with
-`User-Agent: opencode/hey-ben` and `originator: opencode` as compatibility
-identifiers. The former names hey-ben under an OpenCode prefix; the latter declares
-an OpenCode origin even though hey-ben executes the inference request. Whether
-these headers are required, and whether third-party use is authorized by the
-actual provider/plan, remains unverified (follow-up [#21](https://github.com/brombaut/hey-ben/issues/21)).
-This is not a claim of provider terms compliance.
+`--opencode` is only a credential helper: instead of reading `HEY_BEN_*`, it runs
+`opencode api get /api/model/default` and uses that route's `baseURL`, `apiKey`, and
+wire model ID with the Responses protocol. hey-ben then calls the endpoint directly
+through its own loop—not an OpenCode agent or session—exactly as it would with the
+same values exported. Discovered credentials are neither printed nor saved. The
+route's package must be `@opencode/ai/providers/openai/responses` or
+`@opencode/ai/providers/openai-compatible/responses`; OAuth-only routes are not
+supported. Requests send no OpenCode-specific headers (verified unnecessary against
+the configured endpoint, #34).
 
-This initial adapter requires the selected model's settings to include `baseURL`
-and `apiKey`, and its package to be `@opencode/ai/providers/openai/responses` or
-`@opencode/ai/providers/openai-compatible/responses`. OAuth-only routes and
-other OpenCode provider protocols are not supported. It replays native Responses
-output (including reasoning metadata) without duplicating displayed text, and
-rejects unsupported tool calls. Native history stays bound to that client/route;
-it is not portable to Anthropic or other providers. **Approved development target
-(#21): OpenCode/Responses is REQUIRED for the first tool-enabled milestone
-(#9/#10)**, with actual hey-ben agent live verification through this existing
-endpoint. The library now supports registry-enabled native Responses calls/results,
-reasoning replay, and complete-round cancellation/history, with offline tests.
-`--opencode --tools` explicitly registers only read-only `read_file` and `list_files`;
-without `--tools`, no tool definitions are sent. Anthropic remains text-only.
-No separate Anthropic key or direct-Anthropic live test gates this milestone.
-The CLI default remains Anthropic: use `--opencode` for the development target.
-Gateway inference can consume your provider quota.
+The Responses client replays native output (including reasoning metadata) without
+duplicating displayed text, and rejects unsupported tool calls. Native history is
+bound to that client; it is not portable across protocols. Inference can consume
+your provider quota.
 
 ### Enable workspace-confined reads
 
 ```sh
-cargo run --locked -- --opencode --tools --workspace /absolute/path/to/project
+cargo run --locked -- --tools --workspace /absolute/path/to/project   # or add --opencode
 ```
 
-`--tools` requires `--opencode`. The workspace defaults to the **startup working
+`--tools` requires the Responses protocol (`HEY_BEN_API=responses` or `--opencode`);
+the Anthropic protocol is text-only. The workspace defaults to the **startup working
 directory** if `--workspace` is omitted. A relative `--workspace` is resolved from
 that directory; `..` and symlink components (including ancestor components) are
 rejected. The selected directory is validated and pinned before route discovery;
 invalid workspaces fail without inference. `--workspace` without `--tools` is an
-error. Tools are never enabled implicitly by selecting OpenCode.
+error. Tools are never enabled implicitly.
 
 **Selected workspace data is sent to the remote inference provider:** successful
 file reads and directory listings enter tool results and subsequent requests.
@@ -132,9 +123,7 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
-- In default Anthropic mode, the model is `claude-sonnet-4-6`; set
-  `ANTHROPIC_MODEL` to override it. `--opencode` uses the selected route's wire
-  model ID instead. Both backends default to 4,096 output tokens; set
+- The model is `HEY_BEN_MODEL` (or the OpenCode route's wire model ID). Both protocols default to 4,096 output tokens; set
   `HEY_BEN_MAX_TOKENS=8192` for an optional per-request override. Values must be
   positive decimal integers fitting `u32`; blank, zero, signed, non-digit, and
   overflowing values fail before discovery/chat. The provider may impose a lower
@@ -161,9 +150,10 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 The client uses the Messages API directly, sets timeouts, refuses redirects, and
 returns typed errors. Offline tests use local mocks and injected clients to cover
 HTTP handling, complete chat turns, failures, and cancellation without an API key.
-A live two-turn session has been verified through the configured OpenCode
-Responses gateway, including recall of prior input and clean EOF exit.
-Direct Anthropic access has not been live-tested.
+A live two-turn session has been verified on the Responses protocol both via
+`--opencode` and via the same endpoint set through `HEY_BEN_*` (#34), including
+recall of prior input and clean EOF exit. The Anthropic protocol has not been
+live-tested against a real server.
 
 To repeat that test (Python 3 required; **two real requests consume provider quota**):
 
@@ -172,17 +162,17 @@ cargo build --locked
 python3 scripts/smoke_chat.py --live
 ```
 
-The default mode runs the real `hey-ben --opencode` binary without an Anthropic
-key. To test direct Anthropic instead, with `ANTHROPIC_API_KEY` already exported:
+The default mode runs the real `hey-ben --opencode` binary with `HEY_BEN_API_KEY`
+removed. To test whatever `HEY_BEN_*` endpoint you have exported instead:
 
 ```sh
-python3 scripts/smoke_chat.py --live --mode anthropic
+python3 scripts/smoke_chat.py --live --mode env
 ```
 
 Both modes require `--live` to acknowledge quota use, use a fresh synthetic marker,
 verify the same exact two-turn recall and clean EOF exit, and fail on stderr output
-or a 180-second harness timeout. Anthropic mode fails before launching the binary
-if its key is missing or blank; it passes the key only through the environment.
+or a 180-second harness timeout. Env mode fails before launching the binary
+if `HEY_BEN_API_KEY` is missing or blank; it passes the key only through the environment.
 The script never reads OpenCode credentials or echoes captured binary output,
 errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
 offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
@@ -216,7 +206,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers only `read_file` and `list_files`, and only with `--opencode --tools`.
+The binary registers only `read_file` and `list_files`, and only with `--tools`.
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both

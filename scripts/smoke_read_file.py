@@ -20,7 +20,7 @@ def main():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
         return 1
     env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)
+    env.pop("HEY_BEN_API_KEY", None)
     base = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
     marker = "hey_ben_read_" + secrets.token_hex(16)
     # The marker appears ONLY in this synthetic file, never in the model prompt.

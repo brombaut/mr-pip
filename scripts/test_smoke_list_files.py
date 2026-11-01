@@ -38,7 +38,7 @@ class SmokeListFilesTests(unittest.TestCase):
                 self.assertNotIn(hidden, kwargs["input"])
             self.assertIn("list_files", kwargs["input"])
             self.assertIn("read_file", kwargs["input"])
-            self.assertNotIn("ANTHROPIC_API_KEY", kwargs["env"])
+            self.assertNotIn("HEY_BEN_API_KEY", kwargs["env"])
             self.assertEqual(kwargs["timeout"], 180)
             if error:
                 raise error
@@ -46,7 +46,7 @@ class SmokeListFilesTests(unittest.TestCase):
 
         with (
             patch("sys.argv", ["smoke_list_files.py"] + (["--live"] if live else [])),
-            patch.dict(smoke_list_files.os.environ, {"ANTHROPIC_API_KEY": "private-key"}),
+            patch.dict(smoke_list_files.os.environ, {"HEY_BEN_API_KEY": "private-key"}),
             patch.object(smoke_list_files.Path, "is_file", return_value=exists),
             patch.object(smoke_list_files.secrets, "token_hex", return_value="offline"),
             patch.object(smoke_list_files.subprocess, "run", side_effect=run) as mocked,
