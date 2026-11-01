@@ -95,7 +95,7 @@ approve the 2-line, 38-byte request above? [y/N]
 Every line is marked with `  | ` and the answer line gives the exact size, so a
 payload can't hide behind a run of blank lines or padding. Tabs, control
 characters and invisible or direction-changing Unicode (zero-width and bidi
-controls) are shown as `\u{fffd}`, and the prompt says so (#36).
+controls) are shown as `�` (U+FFFD), and the prompt says so (#36).
 
 Only `y` or `yes` typed after the prompt appears runs it. Anything else denies it.
 EOF or an input error also means unavailable. The model gets a recoverable
