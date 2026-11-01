@@ -241,7 +241,7 @@ fn display_event(
                 _ => "[unrecognized tool]",
             };
             write!(errors, "tool: {name}")?;
-            if matches!(call.name.as_str(), "read_file" | "list_files") {
+            if matches!(call.name.as_str(), "read_file" | "list_files" | "edit_file") {
                 let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();
                 let path = input.as_ref().and_then(|input| input.get("path"));
                 match path {
@@ -592,7 +592,7 @@ mod tests {
         }
         for name in ["bash", "edit_file", "code_search", "private-tool\u{1b}"] {
             call.name = name.into();
-            call.arguments = json!({"path":"private-write-path", "command":"echo private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
+            call.arguments = json!({"path":"shown-write-path", "command":"echo private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
             display_event(
                 AgentEvent::Tool(ToolEvent::Requested(&call)),
                 &mut out,
@@ -633,6 +633,10 @@ mod tests {
         assert!(err.contains("result: ok (20 bytes)"));
         assert!(err.contains("result: ok (1 entries)"));
         assert!(err.contains("tool: list_files path=\".\""));
+        // Edit paths are shown (the prompt shows them too); contents never are.
+        assert!(err.contains("tool: edit_file path=\"shown-write-path\""));
+        assert!(err.contains("tool: bash inputs=[redacted]"));
+        assert_eq!(err.matches("shown-write-path").count(), 1);
         assert!(err.contains("error: tool failed (details withheld)"));
         assert!(err.contains("result: rejected (details withheld)"));
         assert!(err.contains("result: interrupted (side_effects_uncertain=true)"));

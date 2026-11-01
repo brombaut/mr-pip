@@ -3,6 +3,7 @@ use hey_ben::{
     api::AnthropicClient,
     bash::register_bash,
     config::{Api, Config, max_tokens_from_env},
+    edit_file::register_edit_file,
     list_files::register_list_files,
     opencode,
     read_file::register_read_file,
@@ -13,7 +14,7 @@ use hey_ben::{
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  HEY_BEN_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  HEY_BEN_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  HEY_BEN_API_KEY   credential sent only to HEY_BEN_BASE_URL\n  HEY_BEN_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file, list_files, and bash (requires the responses API; Linux kernel 5.6+).\n  Every bash command is shown and runs only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\nNo file-write tool. Workspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  HEY_BEN_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  HEY_BEN_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  HEY_BEN_API_KEY   credential sent only to HEY_BEN_BASE_URL\n  HEY_BEN_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file, list_files, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\nWorkspace symlinks and '..' segments are rejected.";
 
 #[derive(Default)]
 struct Options {
@@ -76,6 +77,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         register_read_file(&mut registry, &workspace)?;
         register_list_files(&mut registry, &workspace)?;
         register_bash(&mut registry, &workspace)?;
+        register_edit_file(&mut registry, &workspace)?;
         Some((
             registry,
             ToolContext {

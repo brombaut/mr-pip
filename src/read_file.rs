@@ -1,7 +1,7 @@
 //! A single read-only capability, not a general filesystem abstraction.
 use crate::{
     tools::{ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{confined_open, pin, valid_relative},
+    workspace::{confined_open, pin, reopen_readable, valid_relative},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -40,15 +40,8 @@ fn read(root: &File, path: &str) -> ToolOutcome {
     if metadata.len() > MAX_READ_BYTES as u64 {
         return error("file exceeds read_file limit of 65536 bytes; no content returned");
     }
-    // Reopen only this still-live, verified regular-file descriptor, never the
-    // original pathname. The process owns its fd table; /proc must be trusted.
-    #[cfg(target_os = "linux")]
-    let file = {
-        use std::os::fd::AsRawFd;
-        match File::open(format!("/proc/self/fd/{}", file.as_raw_fd())) {
-            Ok(readable) => readable,
-            Err(_) => return error("cannot read workspace file"),
-        }
+    let Ok(file) = reopen_readable(&file) else {
+        return error("cannot read workspace file");
     };
     let mut bytes = Vec::new();
     // Bound the actual read too: metadata can become stale while a file grows.

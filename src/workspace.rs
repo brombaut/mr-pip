@@ -41,6 +41,13 @@ pub(crate) fn confined_open(
     Err("workspace tools require Linux with openat2 support (kernel 5.6+)")
 }
 
+/// Reopen a still-live, verified O_PATH descriptor for reading, never the
+/// original pathname. The process owns its fd table; /proc must be trusted.
+pub(crate) fn reopen_readable(file: &File) -> std::io::Result<File> {
+    use std::os::fd::AsRawFd;
+    File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
 /// Raw segments matter: Path::components normalizes internal '.'/empty segments.
 pub(crate) fn valid_relative(path: &str) -> bool {
     let parsed = Path::new(path);

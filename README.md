@@ -10,7 +10,7 @@ Implemented locally: the typed Anthropic API foundation
 ([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
 terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
 Inference is configured by **wire protocol, not provider** ([#34](https://github.com/brombaut/hey-ben/issues/34)).
-**`read_file`, recursive `list_files`, and approval-gated `bash` are available with `--tools`** on the
+**`read_file`, recursive `list_files`, and approval-gated `bash` and `edit_file` are available with `--tools`** on the
 Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only. Each non-blank input sends live
 inference requests; conversation history stays in memory until you exit.
 
@@ -110,6 +110,29 @@ that leaves the group (`setsid`) can escape; its pipes are abandoned after 2 sec
 **The workspace is the command's working directory, not a sandbox.** An approved
 command can read or change any path your user can, and reach the network. Review
 each command.
+
+### `edit_file` (#16)
+
+`edit_file(path, old_str, new_str)` replaces `old_str` only when it occurs
+**exactly once** in a UTF-8 file of up to 1 MiB. Zero or multiple matches, or
+identical strings, are errors and change nothing. An empty `old_str` creates a
+missing file only. It never overwrites an existing one, and the parent directory
+must already exist. Paths use the same pinned, symlink-free workspace rules as
+`read_file`.
+
+The checks run before you're asked, so you only approve edits that will apply.
+The prompt shows the path and the exact old and new text (`--- replace` /
+`+++ with`), or the full content for a new file. After approval:
+- If the file changed while the prompt was open, nothing is written.
+- An edit is written to a temp file next to the target, keeps the original
+  permissions, and is swapped in with one `rename`. That's the only mutation, so
+  the file is never half written. Other hard links keep the old content.
+- A create uses exclusive create, so a file or symlink that appeared meanwhile is
+  never clobbered.
+
+Denial, EOF and Ctrl-C at the prompt change nothing. A writer racing between the
+final check and the rename can still be lost. Editors that write without locking
+can't be fully excluded.
 
 Tool activity is always visible on **stderr**: one `tool:` line per requested call,
 followed by a `result:` or `error:` line. `read_file`/`list_files` show only the
@@ -234,7 +257,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files` and `bash`, and only with `--tools`.
+The binary registers `read_file`, `list_files`, `bash` and `edit_file`, and only with `--tools`.
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both
@@ -244,7 +267,10 @@ real `bash` tool through the real terminal prompt (approve, deny, type-ahead, EO
 Ctrl-C at the prompt). It also checks that Ctrl-C on the actual binary, while an
 approved command and a backgrounded descendant run with stdin open, exits within
 5 seconds and leaves neither alive. A live approved `bash` round trip against the
-configured endpoint passed.
+configured endpoint passed. `tests/edit_file.rs` covers single, zero and
+multiple matches, create-only semantics, permission preservation, denial and
+cancellation, changes made while the prompt is open, and symlink/traversal escapes.
+A live approved edit plus create round trip passed.
 
 ### `read_file` boundary
 
@@ -335,10 +361,9 @@ descendants, mutation, or real permission UI.
 ### Safety at this milestone
 
 Tools need explicit `--tools`. File reads are workspace-confined and unconfirmed.
-Every `bash` command needs your explicit `y` and is **not sandboxed** beyond its
-working directory. There's no file-write tool yet (#16); its changes will also
-need per-change confirmation under the
-[tool policy](PLAN.md#planned-tools-and-safety-boundary).
+Every `bash` command and every `edit_file` change needs your explicit `y`
+([tool policy](PLAN.md#planned-tools-and-safety-boundary)). `bash` is **not
+sandboxed** beyond its working directory.
 
 ## Project direction
 
