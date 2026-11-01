@@ -1,9 +1,40 @@
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
-use crate::tools::{Cancellation, ToolEvent, ToolOutcome};
+use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
+use std::cell::RefCell;
 use std::future::Future;
 use std::io::{self, BufRead, Write};
-use tokio::sync::mpsc::{self, Receiver};
+use tokio::sync::{
+    mpsc::{self, Receiver, Sender},
+    oneshot,
+};
+
+/// A proposed action and where to send the user's answer. Dropping the answer
+/// receiver (the tool's confirm future) invalidates the prompt.
+pub type Prompt = (String, oneshot::Sender<Approval>);
+
+/// Asks through `run_chat_with_prompts`, which owns the terminal and its input.
+pub struct TerminalConfirmation(Sender<Prompt>);
+
+impl TerminalConfirmation {
+    pub fn new() -> (Self, Receiver<Prompt>) {
+        let (sender, receiver) = mpsc::channel(1);
+        (Self(sender), receiver)
+    }
+}
+
+impl Confirmation for TerminalConfirmation {
+    fn confirm(&self, action: String) -> ToolFuture<Approval> {
+        let sender = self.0.clone();
+        Box::pin(async move {
+            let (reply, answer) = oneshot::channel();
+            if sender.send((action, reply)).await.is_err() {
+                return Approval::Unavailable;
+            }
+            answer.await.unwrap_or(Approval::Unavailable)
+        })
+    }
+}
 
 /// Read blocking terminal input without making Tokio wait for stdin at shutdown.
 /// The detached thread exits on EOF, an input error, or a closed receiver. If it
@@ -40,11 +71,26 @@ pub fn spawn_input<R: BufRead + Send + 'static>(
     Ok(receiver)
 }
 
-/// Cancel input/inference promptly, but await active tool finalization before
-/// shutdown. Never drop dispatch: cancellation does not roll back side effects.
+/// Text-only/no-approval chat: any confirmation request is unavailable.
 pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
     input: &mut Receiver<io::Result<String>>,
+    output: &mut W,
+    errors: &mut E,
+    shutdown: impl Future<Output = ()>,
+) -> io::Result<()> {
+    let (_, mut prompts) = mpsc::channel(1);
+    run_chat_with_prompts(agent, input, &mut prompts, output, errors, shutdown).await
+}
+
+/// Cancel input/inference promptly, but await active tool finalization before
+/// shutdown. Never drop dispatch: cancellation does not roll back side effects.
+/// Approval prompts read the same input, so only `y`/`yes` typed AFTER the prompt
+/// appears approves; earlier type-ahead is discarded, never taken as an answer.
+pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
+    agent: &mut Agent<C>,
+    input: &mut Receiver<io::Result<String>>,
+    prompts: &mut Receiver<Prompt>,
     output: &mut W,
     errors: &mut E,
     shutdown: impl Future<Output = ()>,
@@ -74,9 +120,13 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
         let cancellation = Cancellation::default();
         let mut display_error = None;
         let (response, interrupted) = {
+            // Events (while the turn is polled) and prompts (while it waits on an
+            // answer) take turns writing; neither borrow outlives its statement.
+            let terminal = RefCell::new((&mut *output, &mut *errors));
             let mut events = |event: AgentEvent<'_>| {
+                let (output, errors) = &mut *terminal.borrow_mut();
                 if display_error.is_none()
-                    && let Err(error) = display_event(event, output, errors)
+                    && let Err(error) = display_event(event, *output, *errors)
                 {
                     display_error = Some(error);
                     cancellation.cancel();
@@ -84,14 +134,54 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
             };
             let turn = agent.send_message_with_events(line, cancellation.clone(), &mut events);
             tokio::pin!(turn);
-            tokio::select! {
-                biased;
-                _ = &mut shutdown => {
-                    cancellation.cancel();
-                    // Await cleanup AND atomic history commit even if it takes time.
-                    (turn.await, true)
+            let mut interrupted = false;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut shutdown, if !interrupted => {
+                        // Keep awaiting cleanup AND the atomic history commit.
+                        cancellation.cancel();
+                        interrupted = true;
+                    }
+                    response = &mut turn => break (response, interrupted),
+                    Some((action, mut reply)) = prompts.recv() => {
+                        if interrupted || reply.is_closed() {
+                            continue;
+                        }
+                        let mut discarded = 0;
+                        while input.try_recv().is_ok() {
+                            discarded += 1;
+                        }
+                        {
+                            let (_, errors) = &mut *terminal.borrow_mut();
+                            if discarded > 0 {
+                                writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
+                            }
+                            write!(errors, "confirm: {}\napprove? [y/N] ", display_text(&action))?;
+                            errors.flush()?;
+                        }
+                        let approval = tokio::select! {
+                            biased;
+                            _ = &mut shutdown => {
+                                cancellation.cancel();
+                                interrupted = true;
+                                Approval::Cancelled
+                            }
+                            // The tool stopped waiting: this prompt can no longer approve anything.
+                            _ = reply.closed() => Approval::Cancelled,
+                            line = input.recv() => match line {
+                                Some(Ok(line)) if matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") => Approval::Approved,
+                                Some(Ok(_)) => Approval::Denied,
+                                _ => Approval::Unavailable,
+                            },
+                        };
+                        if approval != Approval::Approved {
+                            let (_, errors) = &mut *terminal.borrow_mut();
+                            writeln!(errors, "not approved")?;
+                        }
+                        let _ = reply.send(approval);
+                    }
                 }
-                response = &mut turn => (response, false),
             }
         };
         if let Some(error) = display_error {
@@ -181,6 +271,7 @@ fn display_event(
                 ToolOutcome::Success { output } => {
                     write!(errors, "result: ok")?;
                     match call.name.as_str() {
+                        "bash" => write!(errors, " (exit_code=0)")?,
                         "read_file" => {
                             if let Some(content) = output.get("content").and_then(|v| v.as_str()) {
                                 write!(errors, " ({} bytes)", content.len())?;
@@ -195,6 +286,17 @@ fn display_event(
                         _ => {}
                     }
                     writeln!(errors)?;
+                }
+                ToolOutcome::Failed { output } => {
+                    // Numbers only: streams can contain anything.
+                    let number = |key| output.get(key).and_then(|v| v.as_i64());
+                    match (number("exit_code"), number("signal")) {
+                        (Some(code), _) => writeln!(errors, "result: failed (exit_code={code})")?,
+                        (None, Some(signal)) => {
+                            writeln!(errors, "result: failed (signal={signal})")?
+                        }
+                        (None, None) => writeln!(errors, "result: failed")?,
+                    }
                 }
                 ToolOutcome::Error { .. } => {
                     writeln!(errors, "error: tool failed (details withheld)")?

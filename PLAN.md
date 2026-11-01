@@ -27,7 +27,8 @@ Inference is configured by wire protocol, not provider (#34): `HEY_BEN_API`
 (`anthropic` | `responses`), `HEY_BEN_BASE_URL`, `HEY_BEN_API_KEY`, `HEY_BEN_MODEL`,
 all required. `--opencode` only fills those from OpenCode discovery. `--tools` opts
 in to workspace-confined `read_file` and recursive `list_files` on the Responses
-protocol; otherwise chat is text-only.
+protocol, plus `bash`, which needs terminal approval for every command (#14/#15).
+Otherwise chat is text-only.
 Workspace defaults to the startup working directory; `--workspace PATH` selects
 another authorized directory.
 Linux openat2 (kernel 5.6+) pins/resolves paths without symlinks; no racy fallback.
@@ -192,7 +193,7 @@ before enabling the relevant tool, not as a later hardening exercise.
 | Done offline | Text chat; #9 plumbing; #10 native loop | Both text backends; registry-enabled Responses rounds, native replay, errors, cancellation/history tests. |
 | Done; live verified | #11 `read_file`; #10 live gate | Confined UTF-8 regular files up to 65536 bytes; sanitized errors, adversarial tests, CLI opt-in/workspace wiring. Actual-agent `scripts/smoke_read_file.py --live` passed at `40d9847`. |
 | Done; live verified | #12 `list_files(path?)` | Default `.`; recursive sorted workspace-relative files/dirs, marking dirs with `/`. Shared pinned read_file path policy; skip symlinks/special files. List but do not descend into .git/target/node_modules/.venv unless selected explicitly. All-or-error bounds: 4096 scanned entries / 65536 serialized output bytes; no silent truncation. |
-| #14/#15 | Confirmation + `bash(command)` | Explicit approval, workspace cwd, `bash -c`, separate streams/status, tested cleanup. |
+| Done; live verified | #14/#15 Confirmation + `bash(command)` | Terminal `y`/`yes`-only approval after the prompt shows (type-ahead discarded; EOF unavailable; Ctrl-C/abandoned prompts never approve). `bash -c` in workspace cwd, stdin closed, own process group, 300 s timeout, 32 KiB/stream cap with truncation flags. `success`/`failed` (nonzero or missing exit code)/`interrupted` with streams and status kept separate. Group killed and reaped on timeout, cancel and after exit. Actual-binary Ctrl-C test: exit <5 s, shell and descendant dead. |
 | #16 | `edit_file(path, old_str, new_str)` | Confined and confirmed; exactly one match; empty `old_str` creates only a missing file. |
 | #18/#19/#20 | `code_search`, diagnostics, release checks | Workspace-confined `rg` with pattern/path/type/case options; useful tool/result/error display and final verification. |
 

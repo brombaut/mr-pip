@@ -1,17 +1,19 @@
 use hey_ben::{
     agent::{Agent, MessagesClient},
     api::AnthropicClient,
+    bash::register_bash,
     config::{Api, Config, max_tokens_from_env},
     list_files::register_list_files,
     opencode,
     read_file::register_read_file,
     responses::ResponsesClient,
-    terminal::{run_chat, spawn_input},
+    terminal::{Prompt, TerminalConfirmation, run_chat_with_prompts, spawn_input},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
-use std::{ffi::OsString, io, path::PathBuf, process::ExitCode};
+use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
+use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  HEY_BEN_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  HEY_BEN_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  HEY_BEN_API_KEY   credential sent only to HEY_BEN_BASE_URL\n  HEY_BEN_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file and list_files (requires the responses API; Linux kernel 5.6+).\n--workspace PATH: directory authorized for reads (default: startup working directory).\nNo shell or file-write tools. Workspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  HEY_BEN_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  HEY_BEN_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  HEY_BEN_API_KEY   credential sent only to HEY_BEN_BASE_URL\n  HEY_BEN_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file, list_files, and bash (requires the responses API; Linux kernel 5.6+).\n  Every bash command is shown and runs only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\nNo file-write tool. Workspace symlinks and '..' segments are rejected.";
 
 #[derive(Default)]
 struct Options {
@@ -64,6 +66,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let options = options(args)?;
     let max_tokens = max_tokens_from_env()?;
     // Validate and pin authority before discovery or any inference request.
+    let (confirmation, mut prompts) = TerminalConfirmation::new();
     let tools = if options.tools {
         let workspace = match options.workspace {
             Some(workspace) => workspace,
@@ -72,11 +75,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut registry = ToolRegistry::default();
         register_read_file(&mut registry, &workspace)?;
         register_list_files(&mut registry, &workspace)?;
+        register_bash(&mut registry, &workspace)?;
         Some((
             registry,
             ToolContext {
                 workspace,
-                confirmation: None,
+                confirmation: Some(Arc::new(confirmation)),
                 cancellation: Cancellation::default(),
             },
         ))
@@ -94,7 +98,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         (Api::Anthropic, None) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
-            chat(Agent::new(client, config.model, max_tokens)).await
+            chat(Agent::new(client, config.model, max_tokens), &mut prompts).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
@@ -104,12 +108,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => Agent::new(client, config.model, max_tokens),
             };
-            chat(agent).await
+            chat(agent, &mut prompts).await
         }
     }
 }
 
-async fn chat<C: MessagesClient>(mut agent: Agent<C>) -> Result<(), Box<dyn std::error::Error>> {
+async fn chat<C: MessagesClient>(
+    mut agent: Agent<C>,
+    prompts: &mut Receiver<Prompt>,
+) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -117,9 +124,10 @@ async fn chat<C: MessagesClient>(mut agent: Agent<C>) -> Result<(), Box<dyn std:
         interrupt.recv().await;
     };
     let mut input = spawn_input(io::BufReader::new(io::stdin()))?;
-    run_chat(
+    run_chat_with_prompts(
         &mut agent,
         &mut input,
+        prompts,
         &mut io::stdout(),
         &mut io::stderr(),
         shutdown,

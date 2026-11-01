@@ -78,6 +78,11 @@ pub enum ToolOutcome {
     Success {
         output: Value,
     },
+    /// The action ran and reported failure (e.g. a nonzero exit); `output`
+    /// carries what it produced so the model can see why.
+    Failed {
+        output: Value,
+    },
     Rejected {
         reason: String,
     },
@@ -92,7 +97,7 @@ pub enum ToolOutcome {
 }
 
 impl ToolOutcome {
-    fn not_executed() -> Self {
+    pub fn not_executed() -> Self {
         Self::Interrupted {
             output: Value::Null,
             reason: "cancelled; not executed".into(),

@@ -10,7 +10,7 @@ Implemented locally: the typed Anthropic API foundation
 ([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
 terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
 Inference is configured by **wire protocol, not provider** ([#34](https://github.com/brombaut/hey-ben/issues/34)).
-**Read-only `read_file` and recursive `list_files` are available with `--tools`** on the
+**`read_file`, recursive `list_files`, and approval-gated `bash` are available with `--tools`** on the
 Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only. Each non-blank input sends live
 inference requests; conversation history stays in memory until you exit.
 
@@ -79,9 +79,37 @@ error. Tools are never enabled implicitly.
 file reads and directory listings enter tool results and subsequent requests.
 Choose a workspace whose contents you authorize sending, including hidden files
 such as `.env`, credentials, or keys. Reads need no per-call confirmation.
-No file-change or shell tools are registered; future shell/file changes still
-require #14's explicit confirmation policy. The directory is a file-tool path
-boundary, **not a shell sandbox**.
+The directory is a file-tool path boundary, **not a shell sandbox**.
+
+### `bash` and the approval prompt (#14, #15)
+
+Before **every** `bash` call the exact command is shown on stderr:
+
+```text
+confirm: bash in /path/to/workspace:
+cargo test
+approve? [y/N]
+```
+
+Only `y` or `yes` typed after the prompt appears runs it. Anything else denies it.
+EOF or an input error also means unavailable. The model gets a recoverable
+`rejected` result and nothing runs. Lines typed before the prompt appeared are
+discarded and reported, so type-ahead can never approve a command. Ctrl-C at the
+prompt runs nothing, and a prompt the tool stopped waiting on can't be answered.
+
+An approved command runs as `bash -c` in the workspace with stdin closed, in its
+own process group, with a 300-second timeout. stdout and stderr are each capped at
+32768 bytes, and truncation is reported. The model gets `exit_code`, `signal`,
+`stdout` and `stderr` separately: exit 0 is `success`, anything else is `failed`
+(a missing exit code is never reported as 0). On timeout or Ctrl-C the whole
+process group is killed and reaped, and the result is `interrupted` with
+`side_effects_uncertain=true`. After a normal exit, leftover background jobs in
+the group are killed too, so `cmd &` daemons don't survive the call. A descendant
+that leaves the group (`setsid`) can escape; its pipes are abandoned after 2 seconds.
+
+**The workspace is the command's working directory, not a sandbox.** An approved
+command can read or change any path your user can, and reach the network. Review
+each command.
 
 Tool activity is always visible on **stderr**: one `tool:` line per requested call,
 followed by a `result:` or `error:` line. `read_file`/`list_files` show only the
@@ -206,14 +234,17 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers only `read_file` and `list_files`, and only with `--tools`.
+The binary registers `read_file`, `list_files` and `bash`, and only with `--tools`.
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both
 explicit and default workspaces. Actual-agent OpenCode read-only live acceptance
-also passed with the disposable-fixture harness above. Fake permission handlers
-do not establish real terminal approval or shell process
-cleanup; those remain #14/#15/#24 acceptance.
+also passed with the disposable-fixture harness above. `tests/bash.rs` drives the
+real `bash` tool through the real terminal prompt (approve, deny, type-ahead, EOF,
+Ctrl-C at the prompt). It also checks that Ctrl-C on the actual binary, while an
+approved command and a backgrounded descendant run with stdin open, exits within
+5 seconds and leaves neither alive. A live approved `bash` round trip against the
+configured endpoint passed.
 
 ### `read_file` boundary
 
@@ -303,13 +334,11 @@ descendants, mutation, or real permission UI.
 
 ### Safety at this milestone
 
-Only workspace-confined `read_file` and `list_files` are available, with explicit tool opt-in.
-No shell commands or file writes are available to the model. The approved
-[tool policy](PLAN.md#planned-tools-and-safety-boundary) requires confirmation
-before EACH future shell execution or file change, plus separate
-stdout/stderr/termination status and tested cancellation/cleanup. Those future
-protections are **not implemented today**. A shell working directory alone must
-never be treated as a sandbox.
+Tools need explicit `--tools`. File reads are workspace-confined and unconfirmed.
+Every `bash` command needs your explicit `y` and is **not sandboxed** beyond its
+working directory. There's no file-write tool yet (#16); its changes will also
+need per-change confirmation under the
+[tool policy](PLAN.md#planned-tools-and-safety-boundary).
 
 ## Project direction
 
