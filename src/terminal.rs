@@ -277,6 +277,12 @@ fn display_event(
                                 write!(errors, " ({} bytes)", content.len())?;
                             }
                         }
+                        "code_search" => {
+                            if let Some(count) = output.get("match_count").and_then(|v| v.as_u64())
+                            {
+                                write!(errors, " ({count} matching lines)")?;
+                            }
+                        }
                         "list_files" => {
                             if let Some(entries) = output.get("entries").and_then(|v| v.as_array())
                             {

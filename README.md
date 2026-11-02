@@ -10,7 +10,7 @@ Implemented locally: the typed Anthropic API foundation
 ([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
 terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
 Inference is configured by **wire protocol, not provider** ([#34](https://github.com/brombaut/hey-ben/issues/34)).
-**`read_file`, recursive `list_files`, and approval-gated `bash` and `edit_file` are available with `--tools`** on the
+**`read_file`, recursive `list_files`, `code_search` (ripgrep), and approval-gated `bash` and `edit_file` are available with `--tools`** on the
 Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only. Each non-blank input sends live
 inference requests; conversation history stays in memory until you exit.
 
@@ -140,6 +140,24 @@ Denial, EOF and Ctrl-C at the prompt change nothing. A writer racing between the
 final check and the rename can still be lost. Editors that write without locking
 can't be fully excluded.
 
+### `code_search` (#18)
+
+`code_search(pattern, path?, file_type?, case_sensitive?)` runs ripgrep (`rg`,
+which must be on `PATH`) over the workspace and returns `path:line:text` lines,
+with paths relative to the workspace. It's read-only and isn't confirmed, like
+`read_file`. It's case-sensitive unless `case_sensitive` is `false`, and
+`file_type` is an rg type such as `rust` or `py`.
+- There's no shell. Each input is its own argument, and the pattern is passed as
+  `--regexp=…`, so a pattern can't become a flag. `--no-config` ignores
+  `RIPGREP_CONFIG_PATH`.
+- rg's working directory is the pinned workspace descriptor. A `path` goes
+  through the same symlink-free checks as `read_file`. rg's own walk skips
+  hidden, `.gitignore`d and binary files and never follows symlinks.
+- Lines are cut at 500 columns. Output is capped at 32 KiB of whole lines, with
+  `truncated` set when it hits the cap. The search times out after 30 seconds.
+- No matches is a success with `match_count: 0`. A bad regex, an unknown type or
+  a missing path is a recoverable error that includes rg's message.
+
 Tool activity is always visible on **stderr**: one `tool:` line per requested call,
 followed by a `result:` or `error:` line. `read_file`/`list_files` show only the
 requested path (JSON-quoted, terminal controls neutralized); success shows a byte
@@ -263,7 +281,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files`, `bash` and `edit_file`, and only with `--tools`.
+The binary registers `read_file`, `list_files`, `code_search`, `bash` and `edit_file`, and only with `--tools`.
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both
@@ -366,7 +384,7 @@ descendants, mutation, or real permission UI.
 
 ### Safety at this milestone
 
-Tools need explicit `--tools`. File reads are workspace-confined and unconfirmed.
+Tools need explicit `--tools`. File reads and searches are workspace-confined and unconfirmed.
 Every `bash` command and every `edit_file` change needs your explicit `y`
 ([tool policy](PLAN.md#planned-tools-and-safety-boundary)). `bash` is **not
 sandboxed** beyond its working directory.

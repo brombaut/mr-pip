@@ -23,7 +23,7 @@ use tokio::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(300);
-const STREAM_LIMIT: usize = 32 * 1024;
+pub(crate) const STREAM_LIMIT: usize = 32 * 1024;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -127,7 +127,7 @@ async fn execute(
 }
 
 /// Keep reading past the cap so a chatty command never blocks on a full pipe.
-async fn capture(mut reader: impl AsyncRead + Unpin) -> (Vec<u8>, bool) {
+pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin) -> (Vec<u8>, bool) {
     let (mut kept, mut truncated, mut buffer) = (Vec::new(), false, [0; 8192]);
     while let Ok(read @ 1..) = reader.read(&mut buffer).await {
         let room = STREAM_LIMIT - kept.len();

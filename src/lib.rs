@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod api;
 pub mod bash;
+pub mod code_search;
 pub mod config;
 pub mod edit_file;
 pub mod list_files;

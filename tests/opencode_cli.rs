@@ -194,11 +194,12 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
             .map(|request| request.body_json().unwrap())
             .collect();
         for body in &bodies {
-            assert_eq!(body["tools"].as_array().unwrap().len(), 4);
+            assert_eq!(body["tools"].as_array().unwrap().len(), 5);
             assert_eq!(body["tools"][0]["name"], "read_file");
             assert_eq!(body["tools"][1]["name"], "list_files");
-            assert_eq!(body["tools"][2]["name"], "bash");
-            assert_eq!(body["tools"][3]["name"], "edit_file");
+            assert_eq!(body["tools"][2]["name"], "code_search");
+            assert_eq!(body["tools"][3]["name"], "bash");
+            assert_eq!(body["tools"][4]["name"], "edit_file");
             assert_eq!(
                 body["tools"][0]["parameters"]["additionalProperties"],
                 false
@@ -352,7 +353,13 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
                     .iter()
                     .map(|t| t["name"].as_str().unwrap())
                     .collect::<Vec<_>>(),
-                ["read_file", "list_files", "bash", "edit_file"]
+                [
+                    "read_file",
+                    "list_files",
+                    "code_search",
+                    "bash",
+                    "edit_file"
+                ]
             );
             assert_eq!(tools[1]["parameters"]["properties"]["path"]["default"], ".");
             assert_eq!(tools[1]["parameters"]["additionalProperties"], false);
