@@ -16,8 +16,14 @@ inference requests; conversation history stays in memory until you exit.
 
 ### Build and verify
 
-1. On Linux or macOS, install the stable [Rust toolchain](https://rustup.rs/)
-   (edition 2024 support required). The current signal handler uses Unix APIs.
+1. Install the prerequisites:
+   - The stable [Rust toolchain](https://rustup.rs/), with edition 2024 support.
+   - Linux or macOS for chat (the signal handler uses Unix APIs). `--tools` needs
+     Linux, kernel 5.6+ (openat2).
+   - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on `PATH` for
+     `code_search`, and `bash` for the `bash` tool.
+   - Python 3 for the smoke scripts in `scripts/` only.
+   - Optional: [OpenCode](https://opencode.ai) for `--opencode`.
 2. Run the offline test suite (no API key required):
    ```sh
    cargo test --locked
@@ -381,6 +387,19 @@ read-only smokes passed; no repository/private files were used. Intermediate tex
 error/interruption privacy, and output-before-execution ordering are verified by
 offline tests, not these exact-marker live prompts. This does not test shell
 descendants, mutation, or real permission UI.
+
+### End-to-end smoke (#20)
+
+On 2026-11-04, the actual binary at `ea46630` ran with `--opencode --tools` in a
+disposable synthetic git repo, one task per tool. Every call showed up on stderr as
+documented, and both prompts were approved with `y`:
+1. `read_file` read a file and the model reported its value.
+2. `bash` ran `git status --short` (exit 0).
+3. `edit_file` replaced one line in a test file. The file on disk changed.
+4. `code_search` found the file that defines a function.
+
+Ctrl-D then exited cleanly. To repeat it, drive the binary through a pty, because
+approvals ignore type-ahead and piped `y` lines are discarded.
 
 ### Safety at this milestone
 
