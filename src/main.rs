@@ -15,12 +15,13 @@ use hey_ben::{
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: hey-ben [--opencode] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  HEY_BEN_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  HEY_BEN_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  HEY_BEN_API_KEY   credential sent only to HEY_BEN_BASE_URL\n  HEY_BEN_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\nWorkspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: hey-ben [--opencode] [--verbose] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  HEY_BEN_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  HEY_BEN_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  HEY_BEN_API_KEY   credential sent only to HEY_BEN_BASE_URL\n  HEY_BEN_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.";
 
 #[derive(Default)]
 struct Options {
     opencode: bool,
     tools: bool,
+    verbose: bool,
     workspace: Option<PathBuf>,
 }
 
@@ -32,6 +33,8 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
             options.opencode = true;
         } else if arg == "--tools" && !options.tools {
             options.tools = true;
+        } else if arg == "--verbose" && !options.verbose {
+            options.verbose = true;
         } else if arg == "--workspace" && options.workspace.is_none() {
             let path = args
                 .next()
@@ -39,7 +42,9 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
                 .ok_or("--workspace requires a nonempty directory path")?;
             options.workspace = Some(path.into());
         } else {
-            return Err("usage: hey-ben [--opencode] [--tools [--workspace PATH]] (see --help)");
+            return Err(
+                "usage: hey-ben [--opencode] [--verbose] [--tools [--workspace PATH]] (see --help)",
+            );
         }
     }
     if options.workspace.is_some() && !options.tools {
@@ -102,7 +107,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         (Api::Anthropic, None) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
-            chat(Agent::new(client, config.model, max_tokens), &mut prompts).await
+            let agent = Agent::new(client, config.model, max_tokens);
+            chat(agent, &mut prompts, options.verbose).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
@@ -112,7 +118,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => Agent::new(client, config.model, max_tokens),
             };
-            chat(agent, &mut prompts).await
+            chat(agent, &mut prompts, options.verbose).await
         }
     }
 }
@@ -120,6 +126,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 async fn chat<C: MessagesClient>(
     mut agent: Agent<C>,
     prompts: &mut Receiver<Prompt>,
+    verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
@@ -135,6 +142,7 @@ async fn chat<C: MessagesClient>(
         &mut io::stdout(),
         &mut io::stderr(),
         shutdown,
+        verbose,
     )
     .await?;
     Ok(())

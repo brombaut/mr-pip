@@ -1,6 +1,6 @@
 # Handoff
 
-State of `hey-ben` as of 2026-11-01, for the next agent picking this up.
+State of `hey-ben` as of 2026-11-04, for the next agent picking this up.
 For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
 [README.md](README.md). Issues are tracked at github.com/brombaut/hey-ben.
 
@@ -35,10 +35,14 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   `prompt_text`): only `y`/`yes` approves. Type-ahead is discarded and EOF
   denies. Every payload line is prefixed with `  | `, and control and bidi
   characters show as `�` (#36).
+- **`--verbose`** (`display_event` in `src/terminal.rs`): opt-in raw tool
+  inputs/outcomes plus API request/response metadata, as one JSON line each on
+  stderr. `bash` and `rg` children run without `HEY_BEN_API_KEY`
+  (`tests/tool_env.rs`, a separate binary because it mutates the env).
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
-  `[redacted]` or as counts. Keep it that way: tests assert that nothing private
-  leaks.
+  `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that
+  nothing private leaks.
 
 ## How to build and check
 
@@ -64,17 +68,12 @@ The OpenCode route was verified live for chat and for each of the five tools.
 
 ## Open work, in suggested order
 
-1. **#20: setup docs and the end-to-end smoke test.** This finishes Epic 5 (#17).
-   Write down the prerequisites, including `rg`. Then run each tool by hand:
-   read a file, `git status` through bash, edit a test file, search code.
-2. **#19: `--verbose`.** Log API calls, tool inputs and outputs, and history
-   length to stderr. Watch out: the current display deliberately redacts tool
-   inputs and outputs. Verbose output has to be explicitly opt-in, and it must
-   never print `HEY_BEN_API_KEY`.
-3. **#23: live Anthropic Messages smoke test.** This needs a real Anthropic key,
+Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
+(`--verbose`) closed on 2026-11-04.
+
+1. **#23: live Anthropic Messages smoke test.** This needs a real Anthropic key,
    so it's Ben's to run. `src/api.rs` has never handled a real response.
-4. **Close #17** once #19 and #20 are done.
-5. **#31: subagents.** Future work; design notes only.
+2. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas
 

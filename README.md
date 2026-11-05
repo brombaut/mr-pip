@@ -109,7 +109,8 @@ EOF or an input error also means unavailable. The model gets a recoverable
 discarded and reported, so type-ahead can never approve a command. Ctrl-C at the
 prompt runs nothing, and a prompt the tool stopped waiting on can't be answered.
 
-An approved command runs as `bash -c` in the workspace with stdin closed, in its
+An approved command runs as `bash -c` in the workspace with stdin closed and
+`HEY_BEN_API_KEY` removed from its environment, in its
 own process group, with a 300-second timeout. stdout and stderr are each capped at
 32768 bytes, and truncation is reported. The model gets `exit_code`, `signal`,
 `stdout` and `stderr` separately: exit 0 is `success`, anything else is `failed`
@@ -387,6 +388,21 @@ read-only smokes passed; no repository/private files were used. Intermediate tex
 error/interruption privacy, and output-before-execution ordering are verified by
 offline tests, not these exact-marker live prompts. This does not test shell
 descendants, mutation, or real permission UI.
+
+### `--verbose` (#19)
+
+`--verbose` is an explicit opt-in that lifts the redacted display above. Each
+inference request logs its history length, and each reply logs `stop_reason`,
+token usage and block count. Every tool call's raw arguments and full outcome are
+logged as one JSON line (`verbose: tool input …` / `verbose: tool output …`).
+That means bash commands and output, file contents, edit text and search results
+**are printed** to stderr. Control characters show as `�`. The normal `tool:` and
+`result:` lines still appear.
+
+The API key is never logged. It only lives in the HTTP client, and `bash` and
+`code_search` run without `HEY_BEN_API_KEY` in their environment, so an approved
+`env` can't print it. Workspace files that hold secrets are a different matter:
+verbose prints whatever a tool reads.
 
 ### End-to-end smoke (#20)
 

@@ -41,6 +41,10 @@ impl MessagesClient for AnthropicClient {
 /// Observers run synchronously and must not panic or expose raw tool data.
 pub enum AgentEvent<'a> {
     AssistantText(&'a str),
+    /// About to send an inference request carrying this many history messages.
+    Request(usize),
+    /// A received reply, before validation.
+    Response(&'a MessagesResponse),
     Tool(ToolEvent<'a>),
 }
 
@@ -137,6 +141,7 @@ impl<C: MessagesClient> Agent<C> {
             );
         }
         loop {
+            events(AgentEvent::Request(pending.messages.len()));
             // Only inference is dropped on cancellation, never dispatch/cleanup.
             let reply = tokio::select! {
                 biased;
@@ -148,6 +153,7 @@ impl<C: MessagesClient> Agent<C> {
                     }
                 } => reply?,
             };
+            events(AgentEvent::Response(&reply));
             reply.validate_assistant_message()?;
             if reply.stop_reason.as_deref() == Some("tool_use")
                 || reply

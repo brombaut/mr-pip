@@ -1,6 +1,7 @@
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
+use serde_json::json;
 use std::cell::RefCell;
 use std::future::Future;
 use std::io::{self, BufRead, Write};
@@ -80,7 +81,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let (_, mut prompts) = mpsc::channel(1);
-    run_chat_with_prompts(agent, input, &mut prompts, output, errors, shutdown).await
+    run_chat_with_prompts(agent, input, &mut prompts, output, errors, shutdown, false).await
 }
 
 /// Cancel input/inference promptly, but await active tool finalization before
@@ -94,6 +95,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     output: &mut W,
     errors: &mut E,
     shutdown: impl Future<Output = ()>,
+    verbose: bool,
 ) -> io::Result<()> {
     tokio::pin!(shutdown);
     loop {
@@ -126,7 +128,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             let mut events = |event: AgentEvent<'_>| {
                 let (output, errors) = &mut *terminal.borrow_mut();
                 if display_error.is_none()
-                    && let Err(error) = display_event(event, *output, *errors)
+                    && let Err(error) = display_event(event, verbose, *output, *errors)
                 {
                     display_error = Some(error);
                     cancellation.cancel();
@@ -223,12 +225,43 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
 
 /// A display allowlist, not a transcript: unknown inputs, result values, error
 /// messages and interruption reasons can contain private content and stay hidden.
+/// `verbose` is the explicit opt-in that lifts the allowlist: it adds raw tool
+/// inputs and outcomes (JSON, one line each) and request/response metadata.
 fn display_event(
     event: AgentEvent<'_>,
+    verbose: bool,
     output: &mut impl Write,
     errors: &mut impl Write,
 ) -> io::Result<()> {
+    if verbose {
+        // JSON keeps each record on one line; display_text neutralizes controls.
+        let line = match &event {
+            AgentEvent::AssistantText(_) => None,
+            AgentEvent::Request(messages) => {
+                Some(format!("api request ({messages} history messages)"))
+            }
+            AgentEvent::Response(reply) => Some(format!(
+                "api response (stop_reason={}, input_tokens={}, output_tokens={}, blocks={})",
+                reply.stop_reason.as_deref().unwrap_or("none"),
+                reply.usage.input_tokens,
+                reply.usage.output_tokens,
+                reply.content.len()
+            )),
+            AgentEvent::Tool(ToolEvent::Requested(call)) => Some(format!(
+                "tool input {}",
+                json!({"name": call.name, "call_id": call.call_id, "arguments": call.arguments})
+            )),
+            AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => Some(format!(
+                "tool output {}",
+                json!({"call_id": call.call_id, "outcome": outcome})
+            )),
+        };
+        if let Some(line) = line {
+            writeln!(errors, "verbose: {}", display_text(&line))?;
+        }
+    }
     match event {
+        AgentEvent::Request(_) | AgentEvent::Response(_) => Ok(()),
         AgentEvent::AssistantText(text) => {
             writeln!(output, "Assistant: {}", display_text(text))?;
             output.flush()
@@ -614,6 +647,65 @@ mod tests {
     }
 
     #[test]
+    fn verbose_shows_raw_tool_data_and_api_metadata_one_line_each() {
+        use crate::tools::ToolCall;
+        let call = ToolCall {
+            call_id: "c1".into(),
+            name: "bash".into(),
+            arguments: json!({"command": "echo a\nb\u{1b}[2J"}).to_string(),
+        };
+        let outcome = ToolOutcome::Success {
+            output: json!({"stdout": "line1\nline2\u{7}"}),
+        };
+        let reply: MessagesResponse = serde_json::from_value(json!({
+            "id": "r", "type": "message", "role": "assistant", "model": "m",
+            "content": [{"type": "text", "text": "private-reply-text"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 12, "output_tokens": 3}
+        }))
+        .unwrap();
+        let events = || {
+            [
+                AgentEvent::Request(4),
+                AgentEvent::Response(&reply),
+                AgentEvent::Tool(ToolEvent::Requested(&call)),
+                AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)),
+            ]
+        };
+        let (mut out, mut quiet) = (Vec::new(), Vec::new());
+        for event in events() {
+            display_event(event, false, &mut out, &mut quiet).unwrap();
+        }
+        let quiet = String::from_utf8(quiet).unwrap();
+        assert!(!quiet.contains("verbose"), "{quiet}");
+        assert!(!quiet.contains("echo"), "{quiet}");
+
+        let mut loud = Vec::new();
+        for event in events() {
+            display_event(event, true, &mut out, &mut loud).unwrap();
+        }
+        assert!(out.is_empty());
+        let loud = String::from_utf8(loud).unwrap();
+        let verbose: Vec<_> = loud
+            .lines()
+            .filter(|l| l.starts_with("verbose: "))
+            .collect();
+        assert_eq!(verbose.len(), 4, "{loud}");
+        assert_eq!(verbose[0], "verbose: api request (4 history messages)");
+        assert_eq!(
+            verbose[1],
+            "verbose: api response (stop_reason=end_turn, input_tokens=12, output_tokens=3, blocks=1)"
+        );
+        assert!(verbose[2].contains(r#"echo a\\nb\\u001b[2J"#), "{loud}");
+        assert!(verbose[3].contains(r#"line1\nline2\u0007"#), "{loud}");
+        assert!(!loud.contains('\u{1b}') && !loud.contains('\u{7}'));
+        // Reply text is printed by the chat loop, not duplicated here.
+        assert!(!loud.contains("private-reply-text"));
+        // The normal redacted lines still appear alongside.
+        assert!(loud.contains("tool: bash inputs=[redacted]"));
+    }
+
+    #[test]
     fn tool_display_allowlists_paths_counts_and_status_never_private_values() {
         use crate::tools::ToolCall;
         use serde_json::json;
@@ -628,6 +720,7 @@ mod tests {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         display_event(
             AgentEvent::Tool(ToolEvent::Requested(&call)),
+            false,
             &mut out,
             &mut err,
         )
@@ -637,6 +730,7 @@ mod tests {
         };
         display_event(
             AgentEvent::Tool(ToolEvent::Finished(&call, &success)),
+            false,
             &mut out,
             &mut err,
         )
@@ -656,6 +750,7 @@ mod tests {
         ] {
             display_event(
                 AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)),
+                false,
                 &mut out,
                 &mut err,
             )
@@ -666,12 +761,14 @@ mod tests {
             call.arguments = json!({"path":"shown-write-path", "command":"echo private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
             display_event(
                 AgentEvent::Tool(ToolEvent::Requested(&call)),
+                false,
                 &mut out,
                 &mut err,
             )
             .unwrap();
             display_event(
                 AgentEvent::Tool(ToolEvent::Finished(&call, &success)),
+                false,
                 &mut out,
                 &mut err,
             )
@@ -681,6 +778,7 @@ mod tests {
         call.arguments = "{}".into();
         display_event(
             AgentEvent::Tool(ToolEvent::Requested(&call)),
+            false,
             &mut out,
             &mut err,
         )
@@ -692,6 +790,7 @@ mod tests {
                     output: json!({"entries":["private-listed-path"], "secret":"private-output"}),
                 },
             )),
+            false,
             &mut out,
             &mut err,
         )

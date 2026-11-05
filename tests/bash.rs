@@ -137,6 +137,7 @@ async fn session(
                 std::future::pending::<()>().await;
             }
         },
+        false,
     );
     let driver = async move {
         watched.wait_for("request above? [y/N] ").await;
