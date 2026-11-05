@@ -69,11 +69,11 @@ The OpenCode route was verified live for chat and for each of the five tools.
 ## Open work, in suggested order
 
 Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
-(`--verbose`) closed on 2026-11-04.
+(`--verbose`) closed on 2026-11-04. #23 (live Anthropic test) was closed as
+not planned: there's no key, and the OpenCode router has no `/v1/messages`. The
+Anthropic client has still never handled a real response.
 
-1. **#23: live Anthropic Messages smoke test.** This needs a real Anthropic key,
-   so it's Ben's to run. `src/api.rs` has never handled a real response.
-2. **#31: subagents.** Future work; design notes only.
+1. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas
 
