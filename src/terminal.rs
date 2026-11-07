@@ -182,7 +182,9 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                     // The box goes; the message stays in scrollback as a plain `> ` line.
                     // Flushed now: stdout buffers past the newline, and stderr may print next.
                     write!(output, "{}", up(editor.box_row()))?;
-                    writeln!(output, "{CLEAR_LIVE}{prompt}{}", display_text(&line))?;
+                    // Later lines of a multi-line message line up after the `> `.
+                    let text = display_text(&line).replace('\n', "\n  ");
+                    writeln!(output, "{CLEAR_LIVE}{prompt}{text}")?;
                     output.flush()?;
                     break Some(line);
                 }
@@ -365,6 +367,8 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             loop {
                                 let key = match input.recv().await {
                                     Some(Ok(Input::Line(line))) => return Some(line),
+                                    // A y/n answer is one line.
+                                    Some(Ok(Input::Key(Key::Newline))) => continue,
                                     Some(Ok(Input::Key(key))) => key,
                                     _ => return None,
                                 };

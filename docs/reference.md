@@ -206,7 +206,7 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 
 - Type a message at `You:` and press Enter; replies appear as `Assistant:` text in both inference modes
   (on a terminal, the prompt is `>` and replies get an orange `●` gutter instead, see below).
-  Blank lines are ignored. Input is one line per turn (no newlines inside a message).
+  Blank lines are ignored. Piped input is one line per turn; on a terminal a message can span lines (below).
 - On a terminal (stdin, stdout and stderr all TTYs), mrpip opens with Pip, the
   orange tabby, next to the version, model, workspace and session id. While a
   request or tool runs, a spinner on stderr shows what's happening and the elapsed
@@ -225,7 +225,10 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   approval prompt is only styled by tinting edit diff lines red and green.
 - On a terminal the input line is editable: Left/Right (Ctrl-B/F), Home/End
   (Ctrl-A/E), Backspace/Delete, Ctrl-U to clear, Up/Down (Ctrl-P/N) for this
-  session's earlier messages. Keys typed while a turn runs fill the next message
+  session's earlier messages. A newline inside a message: Shift+Enter where the
+  terminal reports it (mrpip asks for xterm modifyOtherKeys; inside tmux that
+  needs `extended-keys on`), Alt+Enter, or `\` then Enter, which works anywhere.
+  Keys typed while a turn runs fill the next message
   and appear at its prompt; they can never answer an approval prompt, which
   starts empty. Replies get light markdown styling (headings, bullets, bold,
   inline code, fenced blocks). The terminal is in raw mode while mrpip runs

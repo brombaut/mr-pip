@@ -2,6 +2,8 @@
 //! mode (no line buffering or echo), a thread decodes keystrokes, and the chat
 //! loop edits and draws the line itself, so it always knows what is typed and
 //! can react to Esc mid-turn (#40). Signals stay on: Ctrl-C is still SIGINT.
+//! A newline inside a message: Shift+Enter where the terminal reports it,
+//! Alt+Enter, or `\` then Enter anywhere.
 use rustix::termios::{self, LocalModes, OptionalActions, SpecialCodeIndex, Termios};
 use std::io::{self, BufRead, Write};
 use std::os::fd::AsFd;
@@ -30,6 +32,8 @@ impl From<String> for Input {
 pub enum Key {
     Char(char),
     Enter,
+    /// Shift+Enter or Alt+Enter: a newline inside the message.
+    Newline,
     Backspace,
     Delete,
     Left,
@@ -59,12 +63,17 @@ impl RawMode {
         raw.special_codes[SpecialCodeIndex::VMIN] = 1;
         raw.special_codes[SpecialCodeIndex::VTIME] = 0;
         termios::tcsetattr(stdin.as_fd(), OptionalActions::Now, &raw)?;
+        // xterm modifyOtherKeys level 1: keys with no plain encoding, like
+        // Shift+Enter, arrive as escape sequences; Ctrl-C and the rest stay as
+        // they are. Terminals without it ignore the request.
+        let _ = write!(io::stdout(), "\x1b[>4;1m").and_then(|()| io::stdout().flush());
         Ok(Self(original))
     }
 }
 
 impl Drop for RawMode {
     fn drop(&mut self) {
+        let _ = write!(io::stdout(), "\x1b[>4m").and_then(|()| io::stdout().flush());
         let _ = termios::tcsetattr(io::stdin().as_fd(), OptionalActions::Now, &self.0);
     }
 }
@@ -135,6 +144,9 @@ fn decode(
         0x1b if !pending() => Key::Esc,
         0x1b => {
             let Some(kind) = byte()? else { return Ok(None) };
+            if kind == b'\r' || kind == b'\n' {
+                return Ok(Some(Some(Key::Newline))); // Alt+Enter
+            }
             if kind != b'[' && kind != b'O' {
                 return Ok(Some(None)); // Alt+key: ignored
             }
@@ -154,6 +166,8 @@ fn decode(
                 b"H" | b"1~" | b"7~" => Key::Home,
                 b"F" | b"4~" | b"8~" => Key::End,
                 b"3~" => Key::Delete,
+                // Enter with a modifier: xterm's `27;<mod>;13~` or the CSI u `13;<mod>u`.
+                sequence if is_modified_enter(sequence) => Key::Newline,
                 _ => return Ok(Some(None)),
             }
         }
@@ -185,6 +199,18 @@ fn decode(
     Ok(Some(Some(key)))
 }
 
+fn is_modified_enter(sequence: &[u8]) -> bool {
+    let modifier = sequence
+        .strip_prefix(b"27;")
+        .and_then(|rest| rest.strip_suffix(b";13~"))
+        .or_else(|| {
+            sequence
+                .strip_prefix(b"13;")
+                .and_then(|rest| rest.strip_suffix(b"u"))
+        });
+    modifier.is_some_and(|modifier| !modifier.is_empty() && modifier != b"1")
+}
+
 pub enum Edit {
     Continue,
     Submit(String),
@@ -201,9 +227,10 @@ pub struct Editor {
     cursor: usize,
     /// Cursor column on screen, relative to the line start; `None` if not drawn.
     shown: Option<usize>,
-    /// Where the box was last drawn: cursor row (from the top row), cursor
-    /// column and terminal width; `None` if not drawn.
-    box_at: Option<(usize, usize, usize)>,
+    /// Where the box was last drawn: the cells used by each row above the
+    /// cursor (from the top row), the cursor column and the terminal width;
+    /// `None` if not drawn.
+    box_at: Option<(Vec<usize>, usize, usize)>,
     history: Vec<String>,
     recall: Option<usize>,
     draft: Vec<char>,
@@ -215,6 +242,14 @@ impl Editor {
             Key::Char(c) => {
                 self.line.insert(self.cursor, c);
                 self.cursor += 1;
+            }
+            Key::Newline => {
+                self.line.insert(self.cursor, '\n');
+                self.cursor += 1;
+            }
+            // `\` then Enter: a newline, for terminals that can't report Shift+Enter.
+            Key::Enter if self.cursor > 0 && self.line[self.cursor - 1] == '\\' => {
+                self.line[self.cursor - 1] = '\n';
             }
             Key::Backspace if self.cursor > 0 => {
                 self.cursor -= 1;
@@ -288,7 +323,7 @@ impl Editor {
 
     /// Rows from the drawn box's top row down to the cursor.
     pub fn box_row(&self) -> usize {
-        self.box_at.map_or(0, |(row, _, _)| row)
+        self.box_at.as_ref().map_or(0, |(above, _, _)| above.len())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -310,8 +345,9 @@ impl Editor {
     }
 
     /// Redraw the whole box from its top row: `top`, then the prompt and the
-    /// line wrapped at `width`, then `bottom`; the cursor ends at its place in
-    /// the line. Every move is relative, so scrolling at the screen bottom is fine.
+    /// line wrapped at `width` (and at its newlines), then `bottom`; the cursor
+    /// ends at its place in the line. Every move is relative, so scrolling at
+    /// the screen bottom is fine.
     pub fn draw_box(
         &mut self,
         out: &mut impl Write,
@@ -322,43 +358,58 @@ impl Editor {
         bottom: &str,
     ) -> io::Result<()> {
         let width = width.max(prompt_cols + 1);
-        if let Some((row, column, drawn)) = self.box_at {
-            // After a shrink the terminal reflows each full row above the
-            // cursor onto several. ponytail: assumes it reflows (most do;
-            // xterm truncates instead, and this then erases a few rows too many).
-            let up = if width < drawn {
-                row * drawn.div_ceil(width) + column / width
+        if let Some((above, column, drawn)) = &self.box_at {
+            // After a shrink the terminal reflows each row above the cursor
+            // onto several. ponytail: assumes it reflows (most do; xterm
+            // truncates instead, and this then erases a few rows too many).
+            let up: usize = if width < *drawn {
+                let rows = |cells: usize| cells.div_ceil(width).max(1);
+                above.iter().map(|cells| rows(*cells)).sum::<usize>() + column / width
             } else {
-                row
+                above.len()
             };
             if up > 0 {
                 write!(out, "\x1b[{up}A")?;
             }
         }
         write!(out, "\r\x1b[J{top}\n{prompt}")?;
+        // Cells used by each finished row, starting with the top rule.
+        let mut rows = vec![width];
         let mut column = prompt_cols;
-        for c in &self.line {
+        let mut at = None;
+        for (index, c) in self.line.iter().enumerate() {
             if column == width {
                 writeln!(out)?;
+                rows.push(column);
                 column = 0;
             }
-            write!(out, "{c}")?;
-            column += 1;
+            if index == self.cursor {
+                at = Some((rows.len(), column));
+            }
+            if *c == '\n' {
+                writeln!(out)?;
+                rows.push(column);
+                column = 0;
+            } else {
+                write!(out, "{c}")?;
+                column += 1;
+            }
         }
         // The end of the line takes a cell too, so a full last row gets one more.
         if column == width {
             writeln!(out)?;
+            rows.push(column);
+            column = 0;
         }
+        let (row, cursor_column) = at.unwrap_or((rows.len(), column));
         write!(out, "\n{bottom}")?;
-        // Rows: the top, then the line's rows, then bottom's lines.
-        let last = 1 + (prompt_cols + self.line.len()) / width + bottom.matches('\n').count() + 1;
-        let cell = prompt_cols + self.cursor;
-        let (row, column) = (1 + cell / width, cell % width);
+        let last = rows.len() + bottom.matches('\n').count() + 1;
         write!(out, "\x1b[{}A\r", last - row)?;
-        if column > 0 {
-            write!(out, "\x1b[{column}C")?;
+        if cursor_column > 0 {
+            write!(out, "\x1b[{cursor_column}C")?;
         }
-        self.box_at = Some((row, column, width));
+        rows.truncate(row);
+        self.box_at = Some((rows, cursor_column, width));
         out.flush()
     }
 }
@@ -610,5 +661,30 @@ mod tests {
         let mut screen = Vec::new();
         editor.draw_box(&mut screen, "T", "> ", 2, 4, "B").unwrap();
         assert!(screen.starts_with(b"\x1b[22A\r"));
+    }
+
+    #[test]
+    fn newlines_break_rows_and_backslash_enter_or_modified_enter_make_them() {
+        let mut editor = Editor::default();
+        typed(&mut editor, "ab\\");
+        assert!(matches!(editor.key(Key::Enter), Edit::Continue));
+        typed(&mut editor, "c");
+        editor.key(Key::Newline);
+        let mut screen = Vec::new();
+        editor.draw_box(&mut screen, "T", "> ", 2, 80, "B").unwrap();
+        // Three text rows; the cursor sits at the start of the empty last one.
+        assert_eq!(
+            String::from_utf8(screen).unwrap(),
+            "\r\x1b[JT\n> ab\nc\n\nB\x1b[1A\r"
+        );
+        assert_eq!(editor.box_row(), 3);
+        let Edit::Submit(line) = editor.key(Key::Enter) else {
+            panic!()
+        };
+        assert_eq!(line, "ab\nc\n");
+        for sequence in [&b"\x1b[13;2u"[..], b"\x1b[27;2;13~", b"\x1b\r"] {
+            assert_eq!(keys(sequence), [Key::Newline]);
+        }
+        assert_eq!(keys(b"\x1b[13;1u"), []);
     }
 }
