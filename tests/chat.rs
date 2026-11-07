@@ -214,8 +214,8 @@ async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
     );
     let output = String::from_utf8(output).unwrap();
     // The next prompt shows the message again, ready to edit and resend.
-    let (_, after) = output.rsplit_once("\r> ").unwrap();
-    assert!(after.starts_with("hi\x1b[K"), "{output:?}");
+    let (_, after) = output.rsplit_once("\n> ").unwrap();
+    assert!(after.starts_with("hi\n"), "{output:?}");
     assert!(!output.contains("too late"));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }

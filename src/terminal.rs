@@ -59,6 +59,29 @@ fn width() -> usize {
     rustix::termios::tcgetwinsize(io::stderr()).map_or(80, |size| size.ws_col.max(1).into())
 }
 
+/// The chat input box (#53): a rule, the wrapped prompt line, a rule, the bar.
+fn draw_box(
+    editor: &mut Editor,
+    output: &mut impl Write,
+    style: Style,
+    prompt: &str,
+    items: &[String; 2],
+) -> io::Result<()> {
+    let (width, rule) = (width(), rule(style, width()));
+    let bar = status_bar(style, items, IDLE_HINT, width);
+    // "> " is two columns; its color codes take none.
+    editor.draw_box(output, &rule, prompt, 2, width, &format!("{rule}\n{bar}"))
+}
+
+/// Cursor up `rows` rows (none for zero).
+fn up(rows: usize) -> String {
+    if rows == 0 {
+        String::new()
+    } else {
+        format!("\x1b[{rows}A")
+    }
+}
+
 /// Resolves on each terminal resize; never without a terminal.
 async fn resized(winch: &mut Option<tokio::signal::unix::Signal>) {
     match winch {
@@ -124,37 +147,27 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             if !first {
                 writeln!(output)?;
             }
-            // The input box: rules above and below the prompt, the bar under it.
-            let (rule, width) = (rule(style, width()), width());
-            let bar = status_bar(style, &status_items(agent, options), IDLE_HINT, width);
-            write!(
+            // Shows anything typed while the last turn ran.
+            editor.forget_screen();
+            draw_box(
+                &mut editor,
                 output,
-                "{}",
-                live_prompt(&format!("{rule}\n"), &prompt, &format!("{rule}\n{bar}"))
+                style,
+                &prompt,
+                &status_items(agent, options),
             )?;
         } else {
             write!(output, "You: ")?;
+            output.flush()?;
         }
         first = false;
-        output.flush()?;
-        // Shows anything typed while the last turn ran.
-        editor.forget_screen();
-        if !editor.is_empty() {
-            editor.draw(output)?;
-        }
         let line = loop {
             let item = tokio::select! {
                 biased;
                 _ = &mut shutdown => None,
                 _ = resized(&mut winch) => {
-                    // Redraw the rules and bar for the new width; the cursor stays put.
-                    let (rule, width) = (rule(style, width()), width());
-                    let bar = status_bar(style, &status_items(agent, options), IDLE_HINT, width);
-                    write!(
-                        output,
-                        "\x1b7\x1b[1A\r\x1b[2K{rule}\x1b8\x1b7\x1b[1B\r\x1b[J{rule}\n{bar}\x1b8"
-                    )?;
-                    output.flush()?;
+                    // Rewrap the box for the new width.
+                    draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
                     continue;
                 }
                 item = input.recv() => item,
@@ -168,18 +181,25 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 Edit::Submit(line) => {
                     // The box goes; the message stays in scrollback as a plain `> ` line.
                     // Flushed now: stdout buffers past the newline, and stderr may print next.
-                    writeln!(output, "\x1b[1A{CLEAR_LIVE}{prompt}{}", display_text(&line))?;
+                    write!(output, "{}", up(editor.box_row()))?;
+                    writeln!(output, "{CLEAR_LIVE}{prompt}{}", display_text(&line))?;
                     output.flush()?;
                     break Some(line);
                 }
                 Edit::Eof => break None,
-                Edit::Continue | Edit::Esc => editor.draw(output)?,
+                Edit::Continue | Edit::Esc => draw_box(
+                    &mut editor,
+                    output,
+                    style,
+                    &prompt,
+                    &status_items(agent, options),
+                )?,
             }
         };
         let Some(line) = line else {
             if style.tty {
                 // Leave the screen as it was before the box.
-                write!(output, "\x1b[1A{CLEAR_LIVE}")?;
+                write!(output, "{}{CLEAR_LIVE}", up(editor.box_row()))?;
             } else {
                 writeln!(output)?;
             }

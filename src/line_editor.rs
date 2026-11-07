@@ -192,16 +192,18 @@ pub enum Edit {
     Esc,
 }
 
-/// One editable line plus history. Draws relative to where the line starts on
-/// screen, so it works after any prompt.
-/// ponytail: one char = one column and no wrapping; wide characters or a line
-/// longer than the terminal redraw wrongly until submitted.
+/// One editable line plus history. `draw` edits in place after any prompt (no
+/// wrapping); `draw_box` redraws the chat input box, wrapping the line.
+/// ponytail: one char = one column; wide characters redraw wrongly until submitted.
 #[derive(Default)]
 pub struct Editor {
     line: Vec<char>,
     cursor: usize,
     /// Cursor column on screen, relative to the line start; `None` if not drawn.
     shown: Option<usize>,
+    /// Where the box was last drawn: cursor row (from the top row), cursor
+    /// column and terminal width; `None` if not drawn.
+    box_at: Option<(usize, usize, usize)>,
     history: Vec<String>,
     recall: Option<usize>,
     draft: Vec<char>,
@@ -281,6 +283,12 @@ impl Editor {
     /// the prompt was just printed): the next draw starts fresh.
     pub fn forget_screen(&mut self) {
         self.shown = None;
+        self.box_at = None;
+    }
+
+    /// Rows from the drawn box's top row down to the cursor.
+    pub fn box_row(&self) -> usize {
+        self.box_at.map_or(0, |(row, _, _)| row)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -298,6 +306,59 @@ impl Editor {
             write!(out, "\x1b[{back}D")?;
         }
         self.shown = Some(self.cursor);
+        out.flush()
+    }
+
+    /// Redraw the whole box from its top row: `top`, then the prompt and the
+    /// line wrapped at `width`, then `bottom`; the cursor ends at its place in
+    /// the line. Every move is relative, so scrolling at the screen bottom is fine.
+    pub fn draw_box(
+        &mut self,
+        out: &mut impl Write,
+        top: &str,
+        prompt: &str,
+        prompt_cols: usize,
+        width: usize,
+        bottom: &str,
+    ) -> io::Result<()> {
+        let width = width.max(prompt_cols + 1);
+        if let Some((row, column, drawn)) = self.box_at {
+            // After a shrink the terminal reflows each full row above the
+            // cursor onto several. ponytail: assumes it reflows (most do;
+            // xterm truncates instead, and this then erases a few rows too many).
+            let up = if width < drawn {
+                row * drawn.div_ceil(width) + column / width
+            } else {
+                row
+            };
+            if up > 0 {
+                write!(out, "\x1b[{up}A")?;
+            }
+        }
+        write!(out, "\r\x1b[J{top}\n{prompt}")?;
+        let mut column = prompt_cols;
+        for c in &self.line {
+            if column == width {
+                writeln!(out)?;
+                column = 0;
+            }
+            write!(out, "{c}")?;
+            column += 1;
+        }
+        // The end of the line takes a cell too, so a full last row gets one more.
+        if column == width {
+            writeln!(out)?;
+        }
+        write!(out, "\n{bottom}")?;
+        // Rows: the top, then the line's rows, then bottom's lines.
+        let last = 1 + (prompt_cols + self.line.len()) / width + bottom.matches('\n').count() + 1;
+        let cell = prompt_cols + self.cursor;
+        let (row, column) = (1 + cell / width, cell % width);
+        write!(out, "\x1b[{}A\r", last - row)?;
+        if column > 0 {
+            write!(out, "\x1b[{column}C")?;
+        }
+        self.box_at = Some((row, column, width));
         out.flush()
     }
 }
@@ -524,5 +585,30 @@ mod tests {
         editor.key(Key::Clear);
         assert!(matches!(editor.key(Key::Eof), Edit::Eof));
         assert!(matches!(editor.key(Key::Esc), Edit::Esc));
+    }
+
+    #[test]
+    fn box_wraps_the_line_and_puts_the_cursor_back() {
+        let mut editor = Editor::default();
+        typed(&mut editor, "abcdefgh");
+        editor.key(Key::Left);
+        let mut screen = Vec::new();
+        // Width 5 with a 2-column prompt: "> abc", "defgh", then the end cell.
+        editor.draw_box(&mut screen, "T", "> ", 2, 5, "B").unwrap();
+        assert_eq!(
+            String::from_utf8(screen).unwrap(),
+            "\r\x1b[JT\n> abc\ndefgh\n\nB\x1b[2A\r\x1b[4C"
+        );
+        assert_eq!(editor.box_row(), 2);
+        // The next draw starts by going back up to the top row.
+        let mut screen = Vec::new();
+        editor.draw_box(&mut screen, "T", "> ", 2, 80, "B").unwrap();
+        assert!(screen.starts_with(b"\x1b[2A\r\x1b[JT\n> abcdefgh\nB\x1b[1A\r\x1b[9C"));
+        assert_eq!(editor.box_row(), 1);
+        // Shrunk from 80 to 4 columns: rows above were reflowed 20-fold, and
+        // the cursor's own row (column 9) onto three.
+        let mut screen = Vec::new();
+        editor.draw_box(&mut screen, "T", "> ", 2, 4, "B").unwrap();
+        assert!(screen.starts_with(b"\x1b[22A\r"));
     }
 }

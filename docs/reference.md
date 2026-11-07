@@ -206,14 +206,15 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 
 - Type a message at `You:` and press Enter; replies appear as `Assistant:` text in both inference modes
   (on a terminal, the prompt is `>` and replies get an orange `●` gutter instead, see below).
-  Blank lines are ignored. Input is one line per turn, without multiline editing.
+  Blank lines are ignored. Input is one line per turn (no newlines inside a message).
 - On a terminal (stdin, stdout and stderr all TTYs), mrpip opens with Pip, the
   orange tabby, next to the version, model, workspace and session id. While a
   request or tool runs, a spinner on stderr shows what's happening and the elapsed
   time. Messages are separated by blank lines; each reply starts with an orange
   `●` and its lines are indented beside it, and tool lines hang dim under the turn
   (`⎿`). Each turn ends with a dim caption: tokens in, tokens out and time. The prompt
-  sits between two dim rules, like an input box; after Enter only the plain
+  sits between two dim rules, like an input box, and long input wraps inside it
+  (the bottom rule and bar move down); after Enter only the plain
   `> message` line stays. A dim two-line status bar sits under the input box, the
   spinner and approval questions: model, workspace (or `tools off`) and session
   id on the first line; the session's tokens and, with `context_window` set, how
