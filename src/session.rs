@@ -3,8 +3,10 @@
 //! crash still leaves a usable log. Every line has `ts` (Unix ms) and `type`:
 //! `session_start`/`resume` (settings, never the key), `user`, `request`,
 //! `response` (the full reply), `assistant_text`, `tool_call`, `approval`,
-//! `tool_result`, `command` (a slash command, #44), and `turn`. A `turn` line ends each user turn with its status
-//! and the history messages it committed; `--resume` replays exactly those.
+//! `tool_result`, `command` (a slash command, #44), `turn` and `compact`. A `turn` line ends each user turn with its status
+//! and the history messages it committed; `--resume` replays exactly those. A
+//! `compact` line (#46) holds the whole history after `/compact` and replaces
+//! everything before it.
 use crate::{
     agent::AgentEvent,
     api::{Message, Usage},
@@ -183,6 +185,10 @@ fn parse(text: &str) -> Result<(Value, Vec<Message>, Vec<Usage>), SessionError> 
                     .map_err(|_| SessionError::Corrupt)?;
                 history.extend(messages);
             }
+            (Some("compact"), Some(_)) => {
+                history = serde_json::from_value::<Vec<Message>>(value["messages"].clone())
+                    .map_err(|_| SessionError::Corrupt)?;
+            }
             (Some("response"), Some(_)) => {
                 usage.extend(serde_json::from_value(value["reply"]["usage"].clone()).ok());
             }
@@ -326,6 +332,20 @@ mod tests {
         );
         let (_, _, usage) = parse(text).unwrap();
         assert_eq!(usage.len(), 1);
+        // A compact line replaces the history before it; later turns extend it.
+        let turn = |text: &str| {
+            format!(
+                r#"{{"type":"turn","messages":[{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+            )
+        };
+        let compact = r#"{"type":"compact","messages":[{"role":"user","content":[{"type":"text","text":"note"}]}]}"#;
+        let text = format!(
+            "{{\"type\":\"session_start\"}}\n{}\n{compact}\n{}\n",
+            turn("old"),
+            turn("new")
+        );
+        let (_, history, _) = parse(&text).unwrap();
+        assert_eq!(history, [Message::user("note"), Message::user("new")]);
         assert_eq!((usage[0].input_tokens, usage[0].output_tokens), (4, 2));
     }
 }

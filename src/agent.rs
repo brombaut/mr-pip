@@ -120,6 +120,68 @@ impl<C: MessagesClient> Agent<C> {
         self.request.model = model.into();
     }
 
+    /// One inference request; only it is dropped on cancellation.
+    async fn infer(
+        &self,
+        pending: &MessagesRequest,
+        cancellation: &Cancellation,
+    ) -> Result<MessagesResponse, ApiError> {
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => Err(ApiError::Cancelled),
+            reply = async {
+                match &self.tools {
+                    Some((registry, _)) => self.client.create_tool_message(pending, registry).await,
+                    None => self.client.create_message(pending).await,
+                }
+            } => reply,
+        }
+    }
+
+    /// Replace history with the model's summary of it (#46): one request with
+    /// `prompt` appended, then history becomes `note` and the reply. History is
+    /// untouched unless a complete text-only reply comes back. Tools stay
+    /// declared so native history with calls is valid, but a call is refused.
+    pub async fn compact(
+        &mut self,
+        prompt: &str,
+        note: &str,
+        cancellation: Cancellation,
+        events: &mut impl FnMut(AgentEvent<'_>),
+    ) -> Result<MessagesResponse, ApiError> {
+        if self.request.messages.is_empty() {
+            return Err(ApiError::InvalidInput("nothing to compact yet"));
+        }
+        let mut pending = self.request.clone();
+        pending.messages.push(Message::user(prompt));
+        events(AgentEvent::Request(pending.messages.len()));
+        let reply = self.infer(&pending, &cancellation).await?;
+        events(AgentEvent::Response(&reply));
+        reply.validate_assistant_message()?;
+        let text = reply
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text(text) if !text.text.trim().is_empty()));
+        if !text
+            || reply
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolUse(_)))
+            || !responses::tool_calls(&reply.content)?.is_empty()
+        {
+            return Err(ApiError::InvalidResponse(
+                "the summary must be text only; history is unchanged",
+            ));
+        }
+        if reply.stop_reason.as_deref() != Some("end_turn") {
+            return Err(ApiError::InvalidResponse(
+                "the summary was cut off (raise max_tokens); history is unchanged",
+            ));
+        }
+        self.request.messages = vec![Message::user(note), reply.clone().into_message()];
+        Ok(reply)
+    }
+
     pub async fn send_message(
         &mut self,
         text: impl Into<String>,
@@ -170,16 +232,7 @@ impl<C: MessagesClient> Agent<C> {
         loop {
             events(AgentEvent::Request(pending.messages.len()));
             // Only inference is dropped on cancellation, never dispatch/cleanup.
-            let reply = tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => return Err(ApiError::Cancelled),
-                reply = async {
-                    match &self.tools {
-                        Some((registry, _)) => self.client.create_tool_message(&pending, registry).await,
-                        None => self.client.create_message(&pending).await,
-                    }
-                } => reply?,
-            };
+            let reply = self.infer(&pending, &cancellation).await?;
             events(AgentEvent::Response(&reply));
             reply.validate_assistant_message()?;
             if reply.stop_reason.as_deref() == Some("tool_use")

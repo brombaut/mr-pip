@@ -362,3 +362,62 @@ async fn blank_inputs_are_rejected_before_calling_client_or_changing_history() {
         ]
     );
 }
+
+#[tokio::test]
+async fn compact_replaces_history_only_with_a_complete_text_summary() {
+    use mr_pip::tools::Cancellation;
+    let mut truncated = response("half a summ");
+    truncated.stop_reason = Some("max_tokens".into());
+    let client = MockClient::new([
+        reply("one"),
+        reply("two"),
+        Outcome::Reply(Err(ApiError::InvalidResponse("boom"))),
+        Outcome::Reply(Ok(truncated)),
+        reply("   "),
+        reply("the summary"),
+    ]);
+    let requests = client.requests.clone();
+    let mut agent = Agent::new(client, "m", 64);
+    let compact = |agent: &mut Agent<MockClient>, cancellation: Cancellation| {
+        let mut agent = std::mem::replace(agent, Agent::new(MockClient::new([]), "x", 1));
+        async move {
+            let result = agent
+                .compact("summarize", "note", cancellation, &mut |_| {})
+                .await;
+            (agent, result)
+        }
+    };
+    // Nothing to summarize yet: no request at all.
+    let (a, result) = compact(&mut agent, Cancellation::default()).await;
+    agent = a;
+    assert!(matches!(result, Err(ApiError::InvalidInput(_))));
+    agent.send_message("first").await.unwrap();
+    agent.send_message("second").await.unwrap();
+    let history = agent.history().to_vec();
+    // An API error, a truncated summary and a blank one all leave history alone.
+    for _ in 0..3 {
+        let (a, result) = compact(&mut agent, Cancellation::default()).await;
+        agent = a;
+        assert!(result.is_err());
+        assert_eq!(agent.history(), history);
+    }
+    // So does cancelling: the request is dropped before it reaches the client.
+    let cancellation = Cancellation::default();
+    cancellation.cancel();
+    let (a, result) = compact(&mut agent, cancellation).await;
+    agent = a;
+    assert!(matches!(result, Err(ApiError::Cancelled)));
+    assert_eq!(agent.history(), history);
+    let (a, result) = compact(&mut agent, Cancellation::default()).await;
+    agent = a;
+    assert_eq!(result.unwrap().into_message(), assistant("the summary"));
+    assert_eq!(
+        agent.history(),
+        [Message::user("note"), assistant("the summary")]
+    );
+    // The summary request carried the whole history plus the prompt.
+    let last = requests.borrow().last().unwrap().messages.clone();
+    assert_eq!(last.len(), history.len() + 1);
+    assert_eq!(last[..history.len()], history[..]);
+    assert_eq!(last[history.len()], Message::user("summarize"));
+}

@@ -2,7 +2,7 @@
 //! prompts, and prints replies. Turn and approval rules come from `chat`.
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
-use crate::chat::{self, Ending, Line, Outcome, Prompt, Stats};
+use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     ACCENT, CLEAR_LINE, DIM, RESET, SPINNER, Style, display_event, display_text, prompt_text,
@@ -108,8 +108,9 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             continue;
         }
         editor.remember(&line);
-        let text = match chat::parse(&line) {
-            Line::Message(text) => text,
+        let ask = match chat::parse(&line) {
+            Line::Message(text) => Ask::Message(text),
+            Line::Compact => Ask::Compact,
             Line::Exit => {
                 // A terminal already ended the line on Enter, as after EOF.
                 if !style.tty {
@@ -139,6 +140,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 continue;
             }
         };
+        let before = agent.history().len();
         let session = options.session.as_ref();
         let cancellation = Cancellation::default();
         let started = Instant::now();
@@ -170,7 +172,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 agent,
                 session,
                 &mut options.stats,
-                text,
+                ask,
                 &cancellation,
                 &mut events,
             );
@@ -340,6 +342,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 }
                 if response.stop_reason.as_deref() == Some("max_tokens") {
                     writeln!(errors, "warning: response truncated (max_tokens reached)")?;
+                    errors.flush()?;
+                }
+                if let Ask::Compact = ask {
+                    writeln!(
+                        errors,
+                        "compacted: this summary replaces {before} history messages"
+                    )?;
                     errors.flush()?;
                 }
             }

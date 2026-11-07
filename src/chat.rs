@@ -75,6 +75,8 @@ pub struct Turn {
     changed: bool,
     /// The first failed log or display write; it cancelled the turn.
     failed: Option<io::Error>,
+    /// A `/compact` that replaced history (#46).
+    compacted: bool,
     /// This turn's (input, output) tokens.
     pub tokens: (u64, u64),
 }
@@ -198,14 +200,17 @@ impl Stats {
         }
     }
 
-    fn usage(&self) -> String {
+    /// `window`: the `context_window` setting, if any.
+    fn usage(&self, window: Option<u64>) -> String {
         let mut total = Tokens::default();
         for tokens in self.models.values() {
             total.merge(tokens);
         }
         let mut lines = vec![format!(
-            "{:<10}{} ({} requests)",
-            "turns", self.turns, total.requests
+            "{:<10}{} ({})",
+            "turns",
+            self.turns,
+            plural(total.requests, "request")
         )];
         if total.requests > 0 {
             let detail = |text: &str, value: Option<u64>| {
@@ -228,10 +233,18 @@ impl Stats {
                     "{:<10}{} input tokens in one request",
                     "largest", self.largest
                 ),
-                // ponytail: no model context limits are known, so no "% of window".
+                // ponytail: one window for every model; per-model windows if /model switches size.
                 format!(
-                    "{:<10}{} input tokens in the latest request",
-                    "last", self.last
+                    "{:<10}{} input tokens in the latest request{}",
+                    "last",
+                    self.last,
+                    match window {
+                        Some(window) => format!(
+                            ", {}% of the {window}-token context window",
+                            self.last * 100 / window
+                        ),
+                        None => " (set context_window to see it as a share)".into(),
+                    }
                 ),
             ]);
             let width = self
@@ -242,15 +255,20 @@ impl Stats {
                 .unwrap_or(0);
             for (model, tokens) in &self.models {
                 lines.push(format!(
-                    "  {model:<width$}  {} requests, {} in, {} out",
-                    tokens.requests, tokens.input, tokens.output
+                    "  {model:<width$}  {}, {} in, {} out",
+                    plural(tokens.requests, "request"),
+                    tokens.input,
+                    tokens.output
                 ));
             }
         }
         if self.resumed.requests > 0 {
             lines.push(format!(
-                "{:<10}{} requests, {} in, {} out (earlier, from the session log; not in the totals above)",
-                "resumed", self.resumed.requests, self.resumed.input, self.resumed.output
+                "{:<10}{}, {} in, {} out (earlier, from the session log; not in the totals above)",
+                "resumed",
+                plural(self.resumed.requests, "request"),
+                self.resumed.input,
+                self.resumed.output
             ));
         }
         lines.join("\n")
@@ -299,6 +317,13 @@ impl Stats {
     }
 }
 
+fn plural(count: u64, word: &str) -> String {
+    match count {
+        1 => format!("1 {word}"),
+        _ => format!("{count} {word}s"),
+    }
+}
+
 fn limits(tool: &str) -> Option<String> {
     use crate::{bash, code_search, edit_file, list_files, read_file};
     Some(match tool {
@@ -323,61 +348,101 @@ fn limits(tool: &str) -> Option<String> {
     })
 }
 
+/// What a turn sends: the user's message, or a request to compact history (#46).
+#[derive(Clone, Copy)]
+pub enum Ask<'a> {
+    Message(&'a str),
+    Compact,
+}
+
+const COMPACT_PROMPT: &str = "\
+Summarize this conversation so far so that it can continue from your summary alone; \
+the earlier messages will be removed. Do not call any tools. Include: the user's goals \
+and requests, decisions made, the current state of the work and what is left to do. \
+List every file created or edited and every command run that changed something \
+(bash or edit_file), with what it changed, since that record will otherwise be lost. \
+Keep exact names, paths, identifiers and error messages.";
+
+const COMPACT_NOTE: &str = "\
+The earlier conversation was compacted with /compact. Your next message is your summary \
+of it; continue from there.";
+
 /// Run one user turn. Every event goes to the session log, then `on_event`.
 /// The first failed write cancels the turn; `finish` reports it.
 pub async fn turn<C: MessagesClient>(
     agent: &mut Agent<C>,
     session: Option<&Session>,
     stats: &mut Stats,
-    text: &str,
+    ask: Ask<'_>,
     cancellation: &Cancellation,
     on_event: &mut impl FnMut(AgentEvent<'_>) -> io::Result<()>,
 ) -> io::Result<Turn> {
     if let Some(session) = session {
-        session.record("user", json!({"text": text}))?;
+        match ask {
+            Ask::Message(text) => session.record("user", json!({"text": text}))?,
+            Ask::Compact => session.record("command", json!({"text": "/compact"}))?,
+        }
     }
-    stats.turns += 1;
+    if let Ask::Message(_) = ask {
+        stats.turns += 1;
+    }
     let committed = agent.history().len();
     let (changed, tokens) = (Cell::new(false), Cell::new((0, 0)));
     let mut failed = None;
-    let response = agent
-        .send_message_with_events(text, cancellation.clone(), &mut |event| {
-            stats.record(&event);
-            match event {
-                AgentEvent::Response(reply) => {
-                    let (input, output) = tokens.get();
-                    tokens.set((
-                        input + reply.usage.input_tokens,
-                        output + reply.usage.output_tokens,
-                    ));
-                }
-                AgentEvent::Tool(ToolEvent::Finished(call, outcome))
-                    if APPROVED_TOOLS.contains(&call.name.as_str())
-                        && match outcome {
-                            ToolOutcome::Success { .. } | ToolOutcome::Failed { .. } => true,
-                            ToolOutcome::Interrupted {
-                                side_effects_uncertain,
-                                ..
-                            } => *side_effects_uncertain,
-                            ToolOutcome::Error { .. } | ToolOutcome::Rejected { .. } => false,
-                        } =>
-                {
-                    changed.set(true);
-                }
-                _ => {}
+    let mut observe = |event: AgentEvent<'_>| {
+        stats.record(&event);
+        match event {
+            AgentEvent::Response(reply) => {
+                let (input, output) = tokens.get();
+                tokens.set((
+                    input + reply.usage.input_tokens,
+                    output + reply.usage.output_tokens,
+                ));
             }
-            if failed.is_none()
-                && let Err(error) = session
-                    .map_or(Ok(()), |session| session.record_event(&event))
-                    .and_then(|()| on_event(event))
+            AgentEvent::Tool(ToolEvent::Finished(call, outcome))
+                if APPROVED_TOOLS.contains(&call.name.as_str())
+                    && match outcome {
+                        ToolOutcome::Success { .. } | ToolOutcome::Failed { .. } => true,
+                        ToolOutcome::Interrupted {
+                            side_effects_uncertain,
+                            ..
+                        } => *side_effects_uncertain,
+                        ToolOutcome::Error { .. } | ToolOutcome::Rejected { .. } => false,
+                    } =>
             {
-                failed = Some(error);
-                cancellation.cancel();
+                changed.set(true);
             }
-        })
-        .await;
+            _ => {}
+        }
+        if failed.is_none()
+            && let Err(error) = session
+                .map_or(Ok(()), |session| session.record_event(&event))
+                .and_then(|()| on_event(event))
+        {
+            failed = Some(error);
+            cancellation.cancel();
+        }
+    };
+    let response = match ask {
+        Ask::Message(text) => {
+            agent
+                .send_message_with_events(text, cancellation.clone(), &mut observe)
+                .await
+        }
+        Ask::Compact => {
+            agent
+                .compact(
+                    COMPACT_PROMPT,
+                    COMPACT_NOTE,
+                    cancellation.clone(),
+                    &mut observe,
+                )
+                .await
+        }
+    };
     Ok(Turn {
         committed,
+        compacted: matches!(ask, Ask::Compact) && response.is_ok(),
         response,
         changed: changed.get(),
         failed,
@@ -411,10 +476,15 @@ pub fn finish<C: MessagesClient>(
             Outcome::Reply(_) => ("ok", None),
             Outcome::Failed(error) => ("error", Some(error.to_string())),
         };
-        session.record(
-            "turn",
-            json!({"status": status, "error": error, "messages": &agent.history()[turn.committed..]}),
-        )?;
+        if turn.compacted {
+            // Replaces everything before it when resumed (#46).
+            session.record("compact", json!({"messages": agent.history()}))?;
+        } else {
+            session.record(
+                "turn",
+                json!({"status": status, "error": error, "messages": &agent.history()[turn.committed..]}),
+            )?;
+        }
     }
     match turn.failed {
         Some(error) => Err(error),
@@ -428,6 +498,8 @@ pub enum Line<'a> {
     /// Send this to the model. `//text` sends `/text`.
     Message(&'a str),
     Command(Command<'a>),
+    /// Summarize history in its place (#46); runs like a turn.
+    Compact,
     Exit,
     /// Unknown command or wrong arguments: show it, send nothing.
     Invalid(String),
@@ -454,6 +526,7 @@ const HELP: &str = "\
 /config            show the active settings (never the key)
 /usage             show this session's token use
 /tools             show the tools, their limits and this session's calls
+/compact           replace the history with a summary of it, to free context
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.";
 
@@ -477,12 +550,13 @@ pub fn parse(line: &str) -> Line<'_> {
         ("config", None) => Some(Command::Config),
         ("usage", None) => Some(Command::Usage),
         ("tools", None) => Some(Command::Tools),
+        ("compact", None) => return Line::Compact,
         ("exit" | "quit", None) => return Line::Exit,
         _ => None,
     };
     let known = [
-        "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "tools", "exit",
-        "quit",
+        "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "tools",
+        "compact", "exit", "quit",
     ];
     match command {
         Some(command) => Line::Command(command),
@@ -596,7 +670,7 @@ pub fn command<C: MessagesClient>(
             });
             Ok(lines.join("\n"))
         }
-        Command::Usage => Ok(stats.usage()),
+        Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),
         Command::Tools => Ok(stats.tools(agent, settings)),
     })
 }
@@ -620,6 +694,7 @@ mod tests {
         );
         assert_eq!(parse("/usage"), Line::Command(Command::Usage));
         assert_eq!(parse("/tools"), Line::Command(Command::Tools));
+        assert_eq!(parse("/compact"), Line::Compact);
         assert_eq!(parse("/quit"), Line::Exit);
         for (line, start) in [
             ("/help me", "wrong arguments for /help"),
@@ -699,21 +774,21 @@ mod tests {
                 cached: Some(40)
             }
         );
-        let text = stats.usage();
+        let text = stats.usage(Some(1000));
         for line in [
             "turns     2 (3 requests)",
             "input     600 tokens, 40 cached",
             "output    35 tokens, 7 reasoning",
             "largest   300 input tokens in one request",
-            "last      200 input tokens in the latest request",
+            "last      200 input tokens in the latest request, 20% of the 1000-token context window",
             "  big    2 requests, 300 in, 15 out",
-            "  small  1 requests, 300 in, 20 out",
-            "resumed   1 requests, 5 in, 1 out",
+            "  small  1 request, 300 in, 20 out",
+            "resumed   1 request, 5 in, 1 out",
         ] {
             assert!(text.contains(line), "{line:?} in\n{text}");
         }
         // Without reported details, no "0 cached" claims; nothing live, no totals.
-        let fresh = Stats::default().usage();
+        let fresh = Stats::default().usage(None);
         assert_eq!(fresh, "turns     0 (0 requests)");
         let mut plain = Tokens::default();
         plain.add(&usage(json!({"input_tokens": 1, "output_tokens": 1})));

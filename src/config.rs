@@ -5,13 +5,14 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
 
 /// (file key, env var) for every setting the config file may hold.
-const SETTINGS: [(&str, &str); 6] = [
+const SETTINGS: [(&str, &str); 7] = [
     ("api", "MRPIP_API"),
     ("base_url", "MRPIP_BASE_URL"),
     ("api_key", "MRPIP_API_KEY"),
     ("model", "MRPIP_MODEL"),
     ("max_tokens", "MRPIP_MAX_TOKENS"),
     ("sessions", "MRPIP_SESSIONS"),
+    ("context_window", "MRPIP_CONTEXT_WINDOW"),
 ];
 
 /// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
@@ -102,6 +103,23 @@ pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
     }
 }
 
+/// The model's context window in tokens, for `/usage` (#47); optional.
+pub fn context_window(file: &ConfigFile) -> Result<Option<u64>, ConfigError> {
+    parse_context_window(lookup(&|name| env::var(name).ok(), file, "context_window").as_deref())
+}
+
+fn parse_context_window(value: Option<&str>) -> Result<Option<u64>, ConfigError> {
+    value
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .ok()
+                .filter(|tokens| *tokens > 0 && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .ok_or(ConfigError::InvalidContextWindow)
+        })
+        .transpose()
+}
+
 fn parse_max_tokens(value: Option<&str>) -> Result<u32, ConfigError> {
     let Some(value) = value else {
         return Ok(DEFAULT_MAX_TOKENS);
@@ -180,6 +198,7 @@ pub enum ConfigError {
     InvalidModel,
     InvalidMaxTokens,
     InvalidSessions,
+    InvalidContextWindow,
     FileUnreadable,
     FilePermissions,
     FileSyntax(usize),
@@ -212,6 +231,10 @@ impl fmt::Display for ConfigError {
                 f,
                 "sessions (MRPIP_SESSIONS or {CONFIG_PATH}) must be `on` or `off`"
             ),
+            Self::InvalidContextWindow => write!(
+                f,
+                "context_window (MRPIP_CONTEXT_WINDOW or {CONFIG_PATH}) must be a positive number of tokens (digits only)"
+            ),
             Self::FileUnreadable => write!(f, "cannot read {CONFIG_PATH}"),
             Self::FilePermissions => write!(
                 f,
@@ -222,7 +245,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, max_tokens or sessions"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, max_tokens, sessions or context_window"
             ),
         }
     }
@@ -368,5 +391,18 @@ mod tests {
         let mut pairs = FULL;
         pairs[3].1 = "model with spaces";
         assert_eq!(load(&pairs, "").err(), Some(ConfigError::InvalidModel));
+    }
+
+    #[test]
+    fn context_window_is_optional_and_positive() {
+        assert_eq!(parse_context_window(None), Ok(None));
+        assert_eq!(parse_context_window(Some("128000")), Ok(Some(128_000)));
+        for bad in ["0", "+5", "1e5", "lots"] {
+            assert_eq!(
+                parse_context_window(Some(bad)),
+                Err(ConfigError::InvalidContextWindow),
+                "{bad}"
+            );
+        }
     }
 }
