@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use hey_ben::{
+use mr_pip::{
     code_search::register_code_search,
     tools::{Cancellation, ToolCall, ToolContext, ToolOutcome, ToolRegistry},
 };
@@ -16,7 +16,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "hey-ben-search-{}-{}",
+            "mrpip-search-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

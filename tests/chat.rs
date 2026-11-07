@@ -1,4 +1,4 @@
-use hey_ben::{
+use mr_pip::{
     agent::Agent,
     api::AnthropicClient,
     terminal::{run_chat, spawn_input},

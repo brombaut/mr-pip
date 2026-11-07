@@ -1,4 +1,4 @@
-use hey_ben::{
+use mr_pip::{
     agent::Agent,
     api::{ApiError, ContentBlock, Message, MessagesRequest, Role, TextBlock},
     responses::ResponsesClient,
@@ -155,7 +155,7 @@ async fn sends_native_headers_and_body_and_preserves_output_for_replay() {
         .iter()
         .filter_map(|block| match block {
             ContentBlock::Other(block) => {
-                assert_eq!(block["type"], "__hey_ben_responses_item");
+                assert_eq!(block["type"], "__mr_pip_responses_item");
                 Some(block["item"].clone())
             }
             _ => None,
@@ -433,8 +433,8 @@ async fn rejects_incompatible_history_before_making_http_requests() {
     for block in [
         json!({"type": "thinking", "thinking": "Anthropic reasoning", "signature": "sig"}),
         json!({"type": "tool_use", "id": "t", "name": "test", "input": {}}),
-        json!({"type": "__hey_ben_responses_item"}),
-        json!({"type": "__hey_ben_responses_item", "item": {"type": "function_call"}}),
+        json!({"type": "__mr_pip_responses_item"}),
+        json!({"type": "__mr_pip_responses_item", "item": {"type": "function_call"}}),
     ] {
         let mut request = request();
         // Native items do not permit hiding a second unsupported block.
@@ -442,7 +442,7 @@ async fn rejects_incompatible_history_before_making_http_requests() {
             role: Role::Assistant,
             content: vec![
                 serde_json::from_value(
-                    json!({"type": "__hey_ben_responses_item", "item": response()["output"][1]}),
+                    json!({"type": "__mr_pip_responses_item", "item": response()["output"][1]}),
                 )
                 .unwrap(),
                 serde_json::from_value(block.clone()).unwrap(),
@@ -457,7 +457,7 @@ async fn rejects_incompatible_history_before_making_http_requests() {
     let mut request = request();
     request.messages[0].content.push(
         serde_json::from_value(json!({
-            "type": "__hey_ben_responses_item", "item": response()["output"][1]
+            "type": "__mr_pip_responses_item", "item": response()["output"][1]
         }))
         .unwrap(),
     );

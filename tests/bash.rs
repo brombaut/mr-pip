@@ -1,5 +1,5 @@
 //! Real bash tool + real terminal approval prompt, against a mock Responses server.
-use hey_ben::{
+use mr_pip::{
     agent::Agent,
     bash::register_bash,
     responses::ResponsesClient,
@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
 fn workspace(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hey-ben-bash-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mrpip-bash-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -243,13 +243,13 @@ async fn binary_ctrl_c_during_command_kills_shell_and_descendants() {
     };
     let dir = workspace("ctrlc-binary");
     let server = server("sleep 1000 & echo $! > child.pid; echo $$ > shell.pid; sleep 1000").await;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mrpip"))
         .args(["--tools", "--workspace"])
         .arg(&dir)
-        .env("HEY_BEN_API", "responses")
-        .env("HEY_BEN_BASE_URL", server.uri())
-        .env("HEY_BEN_API_KEY", "fake-key")
-        .env("HEY_BEN_MODEL", "test")
+        .env("MRPIP_API", "responses")
+        .env("MRPIP_BASE_URL", server.uri())
+        .env("MRPIP_API_KEY", "fake-key")
+        .env("MRPIP_MODEL", "test")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

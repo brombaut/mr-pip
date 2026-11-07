@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use hey_ben::{
+use mr_pip::{
     list_files::{MAX_LIST_ENTRIES, MAX_LIST_OUTPUT_BYTES, register_list_files},
     tools::{Cancellation, ToolCall, ToolContext, ToolOutcome, ToolRegistry},
 };
@@ -24,7 +24,7 @@ impl Fixture {
             std::env::temp_dir()
         };
         let path = base.join(format!(
-            "hey-ben-list-{}-{}",
+            "mrpip-list-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

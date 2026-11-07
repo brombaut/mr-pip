@@ -1,4 +1,4 @@
-# hey-ben design (first draft)
+# Mr. Pip design (first draft)
 
 A historical high-level sketch of the intended agent, not a description of all
 implemented behavior. [PLAN.md](PLAN.md) is the source of truth for current status

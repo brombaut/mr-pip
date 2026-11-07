@@ -14,26 +14,26 @@ def main():
         "--live", action="store_true", required=True,
         help="Allow two real inference requests, consuming configured provider quota.",
     )
-    parser.add_argument("--binary", type=Path, default=Path("target/debug/hey-ben"))
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/mrpip"))
     parser.add_argument(
         "--mode", choices=("opencode", "env"), default="opencode",
-        help="opencode: discover the route; env: use HEY_BEN_* settings (default: opencode).",
+        help="opencode: discover the route; env: use MRPIP_* settings (default: opencode).",
     )
     args = parser.parse_args()
     env = dict(os.environ)
     if args.mode == "env":
-        if not env.get("HEY_BEN_API_KEY", "").strip():
-            print("env smoke requires a non-empty HEY_BEN_API_KEY.", file=sys.stderr)
+        if not env.get("MRPIP_API_KEY", "").strip():
+            print("env smoke requires a non-empty MRPIP_API_KEY.", file=sys.stderr)
             return 1
     else:
-        env.pop("HEY_BEN_API_KEY", None)
+        env.pop("MRPIP_API_KEY", None)
     binary = args.binary.resolve()
     if not binary.is_file():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
         return 1
-    marker = "hey_ben_live_" + secrets.token_hex(6)
+    marker = "mr_pip_live_" + secrets.token_hex(6)
     prompts = (
-        f"Remember the code {marker} for my next question. Reply exactly HEY_BEN_FIRST_OK.\n"
+        f"Remember the code {marker} for my next question. Reply exactly MRPIP_FIRST_OK.\n"
         "What code did I ask you to remember? Reply with only the code.\n"
     )
     command = [str(binary)]
@@ -50,7 +50,7 @@ def main():
     # Do not echo captured output or exception details: provider errors or a
     # misconfigured binary could contain credentials. Assertions still inspect it.
     replies = [line.partition("Assistant: ")[2] for line in result.stdout.splitlines() if "Assistant: " in line]
-    if result.returncode != 0 or result.stderr or replies != ["HEY_BEN_FIRST_OK", marker]:
+    if result.returncode != 0 or result.stderr or replies != ["MRPIP_FIRST_OK", marker]:
         print("FAIL: expected two successful replies and exact recall of the first turn.", file=sys.stderr)
         return 1
     print(f"PASS ({args.mode}): two live turns, exact conversation recall, and EOF exit.")

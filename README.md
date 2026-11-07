@@ -1,15 +1,15 @@
-# hey-ben
+# Mr. Pip
 
-My own coding agent.
+My own coding agent, named after my cat: Plump, Indifferent Programmer. The command is `mrpip` (formerly hey-ben).
 
 Written in Rust.
 
 ## Development status
 
 Implemented locally: the typed Anthropic API foundation
-([#1](https://github.com/brombaut/hey-ben/issues/1), tasks #2–#4) and multi-turn
-terminal chat ([#5](https://github.com/brombaut/hey-ben/issues/5), tasks #6–#7).
-Inference is configured by **wire protocol, not provider** ([#34](https://github.com/brombaut/hey-ben/issues/34)).
+([#1](https://github.com/brombaut/mr-pip/issues/1), tasks #2–#4) and multi-turn
+terminal chat ([#5](https://github.com/brombaut/mr-pip/issues/5), tasks #6–#7).
+Inference is configured by **wire protocol, not provider** ([#34](https://github.com/brombaut/mr-pip/issues/34)).
 **`read_file`, recursive `list_files`, `code_search` (ripgrep), and approval-gated `bash` and `edit_file` are available with `--tools`** on the
 Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only. Each non-blank input sends live
 inference requests; conversation history stays in memory until you exit.
@@ -35,14 +35,14 @@ inference requests; conversation history stays in memory until you exit.
 4. Configure an endpoint and start chat. Any server speaking one of the two
    supported protocols works; the key is read without entering shell history:
    ```sh
-   export HEY_BEN_API=anthropic            # or: responses (OpenAI Responses API)
-   export HEY_BEN_BASE_URL=https://api.anthropic.com/v1
-   export HEY_BEN_MODEL=claude-sonnet-4-6
-   read -rsp 'API key: ' HEY_BEN_API_KEY; echo; export HEY_BEN_API_KEY
+   export MRPIP_API=anthropic            # or: responses (OpenAI Responses API)
+   export MRPIP_BASE_URL=https://api.anthropic.com/v1
+   export MRPIP_MODEL=claude-sonnet-4-6
+   read -rsp 'API key: ' MRPIP_API_KEY; echo; export MRPIP_API_KEY
    cargo run --locked
    ```
    All four are required; a missing or blank one is named in a clear error with a
-   nonzero exit. The key is sent only to `HEY_BEN_BASE_URL` (never to redirects),
+   nonzero exit. The key is sent only to `MRPIP_BASE_URL` (never to redirects),
    which must be HTTP(S) without embedded credentials, query, or fragment.
    `.env` files are ignored by Git but are **not** loaded by the application.
 
@@ -52,9 +52,9 @@ inference requests; conversation history stays in memory until you exit.
 cargo run --locked -- --opencode
 ```
 
-`--opencode` is only a credential helper: instead of reading `HEY_BEN_*`, it runs
+`--opencode` is only a credential helper: instead of reading `MRPIP_*`, it runs
 `opencode api get /api/model/default` and uses that route's `baseURL`, `apiKey`, and
-wire model ID with the Responses protocol. hey-ben then calls the endpoint directly
+wire model ID with the Responses protocol. mrpip then calls the endpoint directly
 through its own loop—not an OpenCode agent or session—exactly as it would with the
 same values exported. Discovered credentials are neither printed nor saved. The
 route's package must be `@opencode/ai/providers/openai/responses` or
@@ -73,7 +73,7 @@ your provider quota.
 cargo run --locked -- --tools --workspace /absolute/path/to/project   # or add --opencode
 ```
 
-`--tools` requires the Responses protocol (`HEY_BEN_API=responses` or `--opencode`);
+`--tools` requires the Responses protocol (`MRPIP_API=responses` or `--opencode`);
 the Anthropic protocol is text-only. The workspace defaults to the **startup working
 directory** if `--workspace` is omitted. A relative `--workspace` is resolved from
 that directory; `..` and symlink components (including ancestor components) are
@@ -110,7 +110,7 @@ discarded and reported, so type-ahead can never approve a command. Ctrl-C at the
 prompt runs nothing, and a prompt the tool stopped waiting on can't be answered.
 
 An approved command runs as `bash -c` in the workspace with stdin closed and
-`HEY_BEN_API_KEY` removed from its environment, in its
+`MRPIP_API_KEY` removed from its environment, in its
 own process group, with a 300-second timeout. stdout and stderr are each capped at
 32768 bytes, and truncation is reported. The model gets `exit_code`, `signal`,
 `stdout` and `stderr` separately: exit 0 is `success`, anything else is `failed`
@@ -205,8 +205,8 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
-- The model is `HEY_BEN_MODEL` (or the OpenCode route's wire model ID). Both protocols default to 4,096 output tokens; set
-  `HEY_BEN_MAX_TOKENS=8192` for an optional per-request override. Values must be
+- The model is `MRPIP_MODEL` (or the OpenCode route's wire model ID). Both protocols default to 4,096 output tokens; set
+  `MRPIP_MAX_TOKENS=8192` for an optional per-request override. Values must be
   positive decimal integers fitting `u32`; blank, zero, signed, non-digit, and
   overflowing values fail before discovery/chat. The provider may impose a lower
   model-specific limit. Anthropic receives `max_tokens`; Responses receives
@@ -233,7 +233,7 @@ The client uses the Messages API directly, sets timeouts, refuses redirects, and
 returns typed errors. Offline tests use local mocks and injected clients to cover
 HTTP handling, complete chat turns, failures, and cancellation without an API key.
 A live two-turn session has been verified on the Responses protocol both via
-`--opencode` and via the same endpoint set through `HEY_BEN_*` (#34), including
+`--opencode` and via the same endpoint set through `MRPIP_*` (#34), including
 recall of prior input and clean EOF exit. The Anthropic protocol has not been
 live-tested against a real server.
 
@@ -244,8 +244,8 @@ cargo build --locked
 python3 scripts/smoke_chat.py --live
 ```
 
-The default mode runs the real `hey-ben --opencode` binary with `HEY_BEN_API_KEY`
-removed. To test whatever `HEY_BEN_*` endpoint you have exported instead:
+The default mode runs the real `mrpip --opencode` binary with `MRPIP_API_KEY`
+removed. To test whatever `MRPIP_*` endpoint you have exported instead:
 
 ```sh
 python3 scripts/smoke_chat.py --live --mode env
@@ -254,7 +254,7 @@ python3 scripts/smoke_chat.py --live --mode env
 Both modes require `--live` to acknowledge quota use, use a fresh synthetic marker,
 verify the same exact two-turn recall and clean EOF exit, and fail on stderr output
 or a 180-second harness timeout. Env mode fails before launching the binary
-if `HEY_BEN_API_KEY` is missing or blank; it passes the key only through the environment.
+if `MRPIP_API_KEY` is missing or blank; it passes the key only through the environment.
 The script never reads OpenCode credentials or echoes captured binary output,
 errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
 offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
@@ -400,7 +400,7 @@ That means bash commands and output, file contents, edit text and search results
 `result:` lines still appear.
 
 The API key is never logged. It only lives in the HTTP client, and `bash` and
-`code_search` run without `HEY_BEN_API_KEY` in their environment, so an approved
+`code_search` run without `MRPIP_API_KEY` in their environment, so an approved
 `env` can't print it. Workspace files that hold secrets are a different matter:
 verbose prints whatever a tool reads.
 

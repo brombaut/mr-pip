@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in actual hey-ben/OpenCode list->read test in a synthetic-only workspace."""
+"""Opt-in actual mrpip/OpenCode list->read test in a synthetic-only workspace."""
 import argparse
 import os
 from pathlib import Path
@@ -13,16 +13,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", required=True,
                         help="Allow real inference requests, consuming provider quota.")
-    parser.add_argument("--binary", type=Path, default=Path("target/debug/hey-ben"))
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/mrpip"))
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
         return 1
     env = dict(os.environ)
-    env.pop("HEY_BEN_API_KEY", None)
+    env.pop("MRPIP_API_KEY", None)
     base = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
-    marker = "hey_ben_list_" + secrets.token_hex(16)
+    marker = "mr_pip_list_" + secrets.token_hex(16)
     # Both the random nested path AND content are withheld from the model prompt.
     # The listing must reveal the path before read_file can retrieve the marker.
     directory_name = "nested_" + secrets.token_hex(16)
@@ -35,7 +35,7 @@ def main():
         "Reply with only those contents.\n"
     )
     try:
-        with tempfile.TemporaryDirectory(prefix="hey-ben-live-list-", dir=base) as directory:
+        with tempfile.TemporaryDirectory(prefix="mrpip-live-list-", dir=base) as directory:
             workspace = Path(directory)
             nested = workspace / directory_name
             nested.mkdir()

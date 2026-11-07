@@ -190,7 +190,7 @@ fn apply(root: &File, input: &Input, plan: Plan) -> Result<(), &'static str> {
             // ponytail: a writer racing between this check and the rename is lost;
             // only a lock-respecting editor protocol could close that window.
             let after = before.replacen(&input.old_str, &input.new_str, 1);
-            let temporary = format!(".{name}.hey-ben-{}.tmp", std::process::id());
+            let temporary = format!(".{name}.mrpip-{}.tmp", std::process::id());
             let staged = openat(
                 &directory,
                 temporary.as_str(),

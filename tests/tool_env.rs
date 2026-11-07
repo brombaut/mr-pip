@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Own test binary with ONE test: it mutates the process environment, which is
 //! only sound while no other thread reads it.
-use hey_ben::{
+use mr_pip::{
     bash::register_bash,
     code_search::register_code_search,
     tools::{
@@ -35,18 +35,18 @@ async fn call(registry: &ToolRegistry, name: &str, arguments: serde_json::Value)
 
 #[tokio::test(flavor = "current_thread")]
 async fn tools_never_see_the_api_key_and_missing_rg_is_a_clear_error() {
-    let workspace = std::env::temp_dir().join(format!("hey-ben-env-{}", std::process::id()));
+    let workspace = std::env::temp_dir().join(format!("mrpip-env-{}", std::process::id()));
     std::fs::create_dir_all(&workspace).unwrap();
     let mut registry = ToolRegistry::default();
     register_bash(&mut registry, &workspace).unwrap();
     register_code_search(&mut registry, &workspace).unwrap();
 
     // SAFETY: the only test in this binary, on a current-thread runtime.
-    unsafe { std::env::set_var("HEY_BEN_API_KEY", "sk-env-leak-canary") };
+    unsafe { std::env::set_var("MRPIP_API_KEY", "sk-env-leak-canary") };
     let bash = call(
         &registry,
         "bash",
-        json!({"command": "env; echo \"[$HEY_BEN_API_KEY]\""}),
+        json!({"command": "env; echo \"[$MRPIP_API_KEY]\""}),
     )
     .await;
     let ToolOutcome::Success { output } = &bash else {
@@ -59,7 +59,7 @@ async fn tools_never_see_the_api_key_and_missing_rg_is_a_clear_error() {
     assert!(output["stdout"].as_str().unwrap().contains("[]"));
 
     // SAFETY: as above.
-    unsafe { std::env::set_var("PATH", "/nonexistent-hey-ben-path") };
+    unsafe { std::env::set_var("PATH", "/nonexistent-mrpip-path") };
     let search = call(&registry, "code_search", json!({"pattern": "x"})).await;
     let _ = std::fs::remove_dir_all(&workspace);
     match search {

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! The terminal prompt itself is covered in tests/bash.rs; here a fake approver
 //! records what was shown and can race a change in while "the user decides".
-use hey_ben::{
+use mr_pip::{
     edit_file::register_edit_file,
     tools::{
         Approval, Cancellation, Confirmation, ToolCall, ToolContext, ToolFuture, ToolOutcome,
@@ -24,7 +24,7 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
-            "hey-ben-edit-{}-{}",
+            "mrpip-edit-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

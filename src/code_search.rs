@@ -65,7 +65,7 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
         return error("pattern must not be empty");
     }
     let mut command = Command::new("rg");
-    command.env_remove("HEY_BEN_API_KEY");
+    command.env_remove("MRPIP_API_KEY");
     command.args([
         "--no-config",
         "--line-number",

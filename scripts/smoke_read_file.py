@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in real hey-ben/OpenCode read_file test in a disposable synthetic workspace."""
+"""Opt-in real mrpip/OpenCode read_file test in a disposable synthetic workspace."""
 import argparse
 import os
 from pathlib import Path
@@ -13,16 +13,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", required=True,
                         help="Allow real inference requests, consuming provider quota.")
-    parser.add_argument("--binary", type=Path, default=Path("target/debug/hey-ben"))
+    parser.add_argument("--binary", type=Path, default=Path("target/debug/mrpip"))
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
         return 1
     env = dict(os.environ)
-    env.pop("HEY_BEN_API_KEY", None)
+    env.pop("MRPIP_API_KEY", None)
     base = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
-    marker = "hey_ben_read_" + secrets.token_hex(16)
+    marker = "mr_pip_read_" + secrets.token_hex(16)
     # The marker appears ONLY in this synthetic file, never in the model prompt.
     prompts = (
         "Use read_file to read fixture.txt in the configured workspace. "
@@ -31,7 +31,7 @@ def main():
         "Reply with only those contents.\n"
     )
     try:
-        with tempfile.TemporaryDirectory(prefix="hey-ben-live-read-", dir=base) as directory:
+        with tempfile.TemporaryDirectory(prefix="mrpip-live-read-", dir=base) as directory:
             workspace = Path(directory)
             (workspace / "fixture.txt").write_text(marker, encoding="utf-8")
             command = [str(binary), "--opencode", "--tools", "--workspace", str(workspace)]

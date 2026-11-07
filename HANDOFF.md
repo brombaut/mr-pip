@@ -1,18 +1,18 @@
 # Handoff
 
-State of `hey-ben` as of 2026-11-04, for the next agent picking this up.
+State of Mr. Pip (`mrpip`) as of 2026-11-04, for the next agent picking this up.
 For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
-[README.md](README.md). Issues are tracked at github.com/brombaut/hey-ben.
+[README.md](README.md). Issues are tracked at github.com/brombaut/mr-pip.
 
 ## What exists
 
-`hey-ben` is a small Rust terminal coding agent: one crate and one binary, built
+Mr. Pip (`mrpip`) is a small Rust terminal coding agent: one crate and one binary, built
 on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
 "an LLM in a loop with a few tools".
 
 - **Config is by wire protocol, not provider** (#34). All four of these are
-  required: `HEY_BEN_API` (`anthropic` or `responses`), `HEY_BEN_BASE_URL`,
-  `HEY_BEN_API_KEY` and `HEY_BEN_MODEL`. There's no provider default (#35 was
+  required: `MRPIP_API` (`anthropic` or `responses`), `MRPIP_BASE_URL`,
+  `MRPIP_API_KEY` and `MRPIP_MODEL`. There's no provider default (#35 was
   decided as option (a)). `--opencode` is only a helper: it fills that same
   config from `opencode api get /api/model/default`. See `src/config.rs` and
   `src/opencode.rs`.
@@ -37,7 +37,7 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   characters show as `�` (#36).
 - **`--verbose`** (`display_event` in `src/terminal.rs`): opt-in raw tool
   inputs/outcomes plus API request/response metadata, as one JSON line each on
-  stderr. `bash` and `rg` children run without `HEY_BEN_API_KEY`
+  stderr. `bash` and `rg` children run without `MRPIP_API_KEY`
   (`tests/tool_env.rs`, a separate binary because it mutates the env).
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
@@ -61,7 +61,7 @@ For a live check, use only a synthetic workspace in a scratch directory, never
 real files:
 
 ```sh
-printf 'Use code_search to find X\n' | ./target/debug/hey-ben --opencode --tools --workspace /tmp/scratch-ws
+printf 'Use code_search to find X\n' | ./target/debug/mrpip --opencode --tools --workspace /tmp/scratch-ws
 ```
 
 The OpenCode route was verified live for chat and for each of the five tools.

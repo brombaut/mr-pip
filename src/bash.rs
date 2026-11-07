@@ -72,7 +72,7 @@ async fn execute(
         .arg("-c")
         .arg(command)
         // The key never reaches tool output (and so never verbose logs or the model).
-        .env_remove("HEY_BEN_API_KEY")
+        .env_remove("MRPIP_API_KEY")
         .current_dir(workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

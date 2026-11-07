@@ -1,8 +1,12 @@
 [package]
-name = "hey-ben"
+name = "mr-pip"
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+[[bin]]
+name = "mrpip"
+path = "src/main.rs"
 
 [dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
