@@ -6,13 +6,12 @@ Written in Rust.
 
 ## Development status
 
-Implemented locally: the typed Anthropic API foundation
-([#1](https://github.com/brombaut/mr-pip/issues/1), tasks #2–#4) and multi-turn
-terminal chat ([#5](https://github.com/brombaut/mr-pip/issues/5), tasks #6–#7).
-Inference is configured by **wire protocol, not provider** ([#34](https://github.com/brombaut/mr-pip/issues/34)).
-**`read_file`, recursive `list_files`, `code_search` (ripgrep), and approval-gated `bash` and `edit_file` are available with `--tools`** on the
-Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only. Each non-blank input sends live
-inference requests; conversation history stays in memory until you exit.
+A working terminal coding agent. Inference is configured by **wire protocol, not
+provider** ([#34](https://github.com/brombaut/mr-pip/issues/34)): OpenAI Responses or
+Anthropic Messages. **`read_file`, recursive `list_files`, `code_search` (ripgrep),
+and approval-gated `bash` and `edit_file` are available with `--tools`** on the
+Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only.
+Every session is saved and can be resumed (see Saved sessions below).
 
 ### Build and verify
 
@@ -237,8 +236,7 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   `max_output_tokens` (which can include reasoning tokens). Truncated replies
   produce a warning. Higher budgets do not extend either client's 120-second
   request timeout and can increase latency/cost; large non-streaming outputs are
-  not validated. Tool/edit output limits and timeout policy remain follow-up work
-  before #16, not a reason to raise the default speculatively.
+  not validated.
 - API failures return to the prompt without automatic retry. Text-only turns enter
   history only after a valid reply. Registry-enabled library turns also retain
   completed call/output rounds if later inference fails; replay sends their results
@@ -250,15 +248,14 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   Terminal control characters in replies and errors are replaced for safe display;
   tool diagnostics use the path/result-only policy above. Original content,
   structured metadata, and other blocks remain intact in history. History is not
-  saved or compacted, so long conversations consume increasing context and can
+  compacted, so long conversations consume increasing context and can
   eventually exceed the model's limit.
 
 The client uses the Messages API directly, sets timeouts, refuses redirects, and
 returns typed errors. Offline tests use local mocks and injected clients to cover
 HTTP handling, complete chat turns, failures, and cancellation without an API key.
-A live two-turn session has been verified on the Responses protocol both via
-`--opencode` and via the same endpoint set through `MRPIP_*` (#34), including
-recall of prior input and clean EOF exit. The Anthropic protocol has not been
+A live two-turn session has been verified on the Responses protocol (OpenCode
+router), including recall of prior input and clean EOF exit. The Anthropic protocol has not been
 live-tested against a real server.
 
 To repeat that test (Python 3 required; **two real requests consume provider quota**):
@@ -463,7 +460,7 @@ jq -s '[.[] | select(.type=="response") | .reply.usage.output_tokens] | add' 202
 
 ### End-to-end smoke (#20)
 
-On 2026-11-04, the actual binary at `ea46630` ran with `--opencode --tools` in a
+On 2026-11-04, the actual binary at `ea46630` ran with `--tools` against the OpenCode router in a
 disposable synthetic git repo, one task per tool. Every call showed up on stderr as
 documented, and both prompts were approved with `y`:
 1. `read_file` read a file and the model reported its value.

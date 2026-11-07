@@ -1,6 +1,6 @@
 # Handoff
 
-State of Mr. Pip (`mrpip`) as of 2026-11-06, for the next agent picking this up.
+State of Mr. Pip (`mrpip`) as of 2026-11-07, for the next agent picking this up.
 For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
 [README.md](README.md). Issues are tracked at github.com/brombaut/mr-pip.
 
@@ -105,6 +105,8 @@ Anthropic client has still never handled a real response. #42 (rename to Mr. Pip
 merged on 2026-11-06, and #38 (installable CLI,
 `~/.mrpip/config`, `--opencode` removed), #41 (saved and resumable sessions),
 #39 (terminal UI and line editing) and #40 (Esc cancels) landed the same day.
+#45 (review pass) landed on 2026-11-07: `src/chat.rs` is now the
+frontend-neutral core and rendering lives in `src/render.rs`.
 
 1. **#44: slash commands.** Needs planning first.
 2. **#31: subagents.** Future work; design notes only.
