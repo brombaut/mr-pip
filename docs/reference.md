@@ -1,0 +1,525 @@
+# Mr. Pip reference
+
+The in-depth docs: setup, configuration, each tool's exact behavior and safety boundary, session logs, and how things were verified. For the overview, see the [README](../README.md).
+
+## Development status
+
+A working terminal coding agent. Inference is configured by **wire protocol, not
+provider** ([#34](https://github.com/brombaut/mr-pip/issues/34)): OpenAI Responses or
+Anthropic Messages. **`read_file`, recursive `list_files`, `code_search` (ripgrep),
+and approval-gated `bash` and `edit_file` are on by default** on the
+Responses protocol, on Linux (kernel 5.6+). `--no-tools`, or `api = anthropic`,
+makes chat text-only.
+Every session is saved and can be resumed (see Saved sessions below).
+
+### Build and verify
+
+1. Install the prerequisites:
+   - The stable [Rust toolchain](https://rustup.rs/), with edition 2024 support.
+   - Linux or macOS for chat (the signal handler uses Unix APIs). Tools need
+     Linux, kernel 5.6+ (openat2); elsewhere pass `--no-tools`.
+   - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on `PATH` for
+     `code_search`, and `bash` for the `bash` tool.
+   - Python 3 for the smoke scripts in `scripts/` only.
+2. Run the offline test suite (no API key required):
+   ```sh
+   cargo test --locked
+   ```
+3. Install the binary into `~/.cargo/bin` (make sure that's on your `PATH`). It
+   doesn't need the repo afterwards:
+   ```sh
+   cargo install --locked --path .
+   ```
+4. Create `~/.mrpip/config`. It holds your API key, so mrpip refuses to start if
+   other users can read or write it (like ssh):
+   ```sh
+   mkdir -m 700 -p ~/.mrpip
+   install -m 600 /dev/null ~/.mrpip/config
+   $EDITOR ~/.mrpip/config
+   ```
+   ```toml
+   # ~/.mrpip/config: `key = value` lines, `#` comments, quotes optional
+   base_url = "https://api.openai.com/v1"
+   api_key = "sk-..."
+   model = "gpt-5"
+   # api = "anthropic"   # default: responses (OpenAI Responses API)
+   # max_tokens = 8192    # default: 4096
+   # sessions = off       # default: on (see "Saved sessions")
+   ```
+   `base_url`, `api_key` and `model` are required; a missing or blank one is named
+   in a clear error with a nonzero exit. To use the local OpenCode router, set
+   `base_url = "http://127.0.0.1:8787/v1"` and `model = "auto"`.
+5. Run `mrpip` from any directory.
+
+Each setting can also come from an env var, which wins over the file:
+`MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
+`MRPIP_SESSIONS`.
+A blank env var is ignored. The key is sent only to `base_url` (never to
+redirects), which must be HTTP(S) without embedded credentials, query, or
+fragment. `.env` files are ignored by Git but are **not** loaded by the
+application. During development, `cargo run --locked -- <flags>` runs the same
+binary from the checkout.
+
+The Responses client replays native output (including reasoning metadata) without
+duplicating displayed text, and rejects unsupported tool calls. Native history is
+bound to that client; it is not portable across protocols. Inference can consume
+your provider quota.
+
+### Tools and the workspace
+
+```sh
+mrpip                                     # tools on, workspace = current directory
+mrpip --workspace /absolute/path/to/project
+mrpip --no-tools                          # text-only chat
+```
+
+Tools are on by default with the Responses protocol (the default
+`api = responses`); with `api = anthropic`, chat is text-only, and passing
+`--tools` there is an error. The workspace defaults to the **startup working
+directory** if `--workspace` is omitted. A relative `--workspace` is resolved from
+that directory; `..` and symlink components (including ancestor components) are
+rejected. The selected directory is validated and pinned before settings are loaded;
+invalid workspaces fail without inference. `--workspace` with `--no-tools` is an
+error. Starting mrpip in a directory gives the model read access to it (and
+approval-gated `bash`/`edit_file`), so start it where you mean to work.
+
+**Selected workspace data is sent to the remote inference provider:** successful
+file reads and directory listings enter tool results and subsequent requests.
+Choose a workspace whose contents you authorize sending, including hidden files
+such as `.env`, credentials, or keys. Reads need no per-call confirmation.
+The directory is a file-tool path boundary, **not a shell sandbox**.
+
+### `bash` and the approval prompt (#14, #15)
+
+Before **every** `bash` call the exact command is shown on stderr:
+
+```text
+confirm:
+  | bash in /path/to/workspace:
+  | cargo test
+approve the 2-line, 38-byte request above? [y/N]
+```
+
+Every line is marked with `  | ` and the answer line gives the exact size, so a
+payload can't hide behind a run of blank lines or padding. Tabs, control
+characters and invisible or direction-changing Unicode (zero-width and bidi
+controls) are shown as `�` (U+FFFD), and the prompt says so (#36).
+
+Only `y` or `yes` typed after the prompt appears runs it. Anything else denies it.
+EOF or an input error also means unavailable. The model gets a recoverable
+`rejected` result and nothing runs. Lines typed before the prompt appeared are
+discarded and reported, so type-ahead can never approve a command. Ctrl-C at the
+prompt runs nothing, and a prompt the tool stopped waiting on can't be answered.
+
+An approved command runs as `bash -c` in the workspace with stdin closed and
+`MRPIP_API_KEY` removed from its environment, in its
+own process group, with a 300-second timeout. stdout and stderr are each capped at
+32768 bytes, and truncation is reported. The model gets `exit_code`, `signal`,
+`stdout` and `stderr` separately: exit 0 is `success`, anything else is `failed`
+(a missing exit code is never reported as 0). On timeout or Ctrl-C the whole
+process group is killed and reaped, and the result is `interrupted` with
+`side_effects_uncertain=true`. After a normal exit, leftover background jobs in
+the group are killed too, so `cmd &` daemons don't survive the call. A descendant
+that leaves the group (`setsid`) can escape; its pipes are abandoned after 2 seconds.
+
+**The workspace is the command's working directory, not a sandbox.** An approved
+command can read or change any path your user can, and reach the network. Review
+each command.
+
+### `edit_file` (#16)
+
+`edit_file(path, old_str, new_str)` replaces `old_str` only when it occurs
+**exactly once** in a UTF-8 file of up to 1 MiB. Zero or multiple matches, or
+identical strings, are errors and change nothing. An empty `old_str` creates a
+missing file only. It never overwrites an existing one, and the parent directory
+must already exist. Paths use the same pinned, symlink-free workspace rules as
+`read_file`.
+
+The checks run before you're asked, so you only approve edits that will apply.
+The prompt shows the path and a line diff of the exact old and new text: every
+old line once as `  ` (unchanged) or `- `, every new line once as `  ` or `+ `.
+A new file shows all its lines as `+ `. On a color terminal, `-` lines are red and
+`+` lines green. After approval:
+- If the file changed while the prompt was open, nothing is written.
+- An edit is written to a temp file next to the target, keeps the original
+  permissions, and is swapped in with one `rename`. That's the only mutation, so
+  the file is never half written. Other hard links keep the old content.
+- A create uses exclusive create, so a file or symlink that appeared meanwhile is
+  never clobbered.
+
+Denial, EOF and Ctrl-C at the prompt change nothing. A writer racing between the
+final check and the rename can still be lost. Editors that write without locking
+can't be fully excluded.
+
+### `code_search` (#18)
+
+`code_search(pattern, path?, file_type?, case_sensitive?)` runs ripgrep (`rg`,
+which must be on `PATH`) over the workspace and returns `path:line:text` lines,
+with paths relative to the workspace. It's read-only and isn't confirmed, like
+`read_file`. It's case-sensitive unless `case_sensitive` is `false`, and
+`file_type` is an rg type such as `rust` or `py`.
+- There's no shell. Each input is its own argument, and the pattern is passed as
+  `--regexp=…`, so a pattern can't become a flag. `--no-config` ignores
+  `RIPGREP_CONFIG_PATH`.
+- rg's working directory is the pinned workspace descriptor. A `path` goes
+  through the same symlink-free checks as `read_file`. rg's own walk skips
+  hidden, `.gitignore`d and binary files and never follows symlinks.
+- Lines are cut at 500 columns. Output is capped at 32 KiB of whole lines, with
+  `truncated` set when it hits the cap. The search times out after 30 seconds.
+- No matches is a success with `match_count: 0`. A bad regex, an unknown type or
+  a missing path is a recoverable error that includes rg's message.
+
+Tool activity is always visible on **stderr**: one `tool:` line per requested call,
+followed by a `result:` or `error:` line. `read_file`/`list_files` show only the
+requested path (JSON-quoted, terminal controls neutralized); success shows a byte
+or entry count, never file contents or listing entries. Other inputs and unknown
+tool names are redacted. Failures/rejections show status with details withheld;
+interruptions distinguish not-executed calls and report uncertain side effects,
+without printing partial output or free-form reasons. This is a path/result-only
+display, **not complete auditing, secret detection, or approval**: paths themselves
+may be sensitive, and ordinary assistant text may quote private data. Intermediate
+assistant text appears on stdout before tool dispatch; the final reply follows as
+usual. Raw tool inputs/results and native metadata are not dumped to the terminal.
+
+To live-test the actual binary safely, using only a fresh synthetic fixture:
+
+```sh
+cargo build --locked
+python3 scripts/smoke_read_file.py --live
+```
+
+The harness uses your configured settings and passes `--tools --workspace` with a disposable directory,
+runs the binary from that directory, and removes it afterward. A random marker
+appears **only in the fixture, never in the prompt**; exact first-turn return
+therefore requires reading it and continuing inference with the native tool result.
+A second turn verifies recall. It fails on wrong/extra/missing replies, unexpected
+stderr (only exact synthetic path/byte-count events are allowed), nonzero exit,
+or a 180-second timeout; captured provider diagnostics are never
+printed. Real requests consume provider quota. Initially verified on 2026-10-30
+with the actual binary built from `40d9847`. Repeated at `95f5704` after the #32
+display change: file-only marker return through native tool continuation,
+second-turn recall, exact path/byte-count-only diagnostics, and clean EOF all passed.
+Native call-ID pairing and reasoning replay are additionally inspected in mocked wire requests;
+this smoke deliberately does not log live credentials, prompts, or native metadata.
+
+### Chat behavior
+
+- Type a message at `You:` and press Enter; replies appear as `Assistant:` text in both inference modes.
+  Blank lines are ignored. Input is one line per turn, without multiline editing.
+- On a terminal (stdin, stdout and stderr all TTYs), mrpip opens with Pip, the
+  orange tabby, next to the version, model, workspace and session id. While a
+  request or tool runs, a spinner on stderr shows what's happening and the elapsed
+  time. Each turn ends with a dim footer: tokens in and out, time, and the session
+  total. Labels are orange and tool lines are dim. `NO_COLOR` (or `TERM=dumb`)
+  drops the colors and swaps Pip for ASCII art. When any stream is piped, output
+  is the plain text shown above, with no banner, spinner or footer (#39). The
+  approval prompt is only styled by tinting edit diff lines red and green.
+- On a terminal the input line is editable: Left/Right (Ctrl-B/F), Home/End
+  (Ctrl-A/E), Backspace/Delete, Ctrl-U to clear, Up/Down (Ctrl-P/N) for this
+  session's earlier messages. Keys typed while a turn runs fill the next message
+  and appear at its prompt; they can never answer an approval prompt, which
+  starts empty. Replies get light markdown styling (headings, bullets, bold,
+  inline code, fenced blocks). The terminal is in raw mode while mrpip runs
+  (Ctrl-C still works) and is restored on exit.
+- **Esc** while a turn runs cancels it (#40): the request is aborted and a running
+  command is killed, using the same path as Ctrl-C, but mrpip keeps running and
+  your message comes back in the input line to edit and resend. The turn is
+  dropped from history, unless `bash` or `edit_file` already ran (or may have):
+  then it stays, with the unfinished parts marked interrupted, so the model knows
+  what changed. Read-only tools don't count. Either way the session log records
+  it as a `cancelled` turn. Esc at an approval prompt denies.
+- **Slash commands** (#44), typed at `You:`, run locally and are never sent to
+  the model:
+
+  | Command | Does |
+  |---|---|
+  | `/help` | list the commands |
+  | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on) |
+  | `/resume [id\|last]` | switch to a saved session, with the same checks as `--resume` |
+  | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
+  | `/model [id]` | show the model, or switch it from the next request on |
+  | `/config` | show the active settings and session id; the key is never among them |
+  | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history. No cost: there's no reliable price source |
+  | `/tools` | each tool with a one-line description, whether it asks first, its limits and this session's calls (ok, failed, denied, interrupted); or why tools are off |
+  | `/exit` (`/quit`) | quit |
+
+  To send a message that starts with `/`, type `//`: one slash is removed. An
+  unknown command or wrong arguments shows an error and sends nothing.
+- Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
+  Unix terminal prompt) also exits. Cancelling locally does not guarantee the
+  provider stops processing or billing a request that already reached its server.
+- The model is the `model` setting. Both protocols default to 4,096 output tokens; set
+  `max_tokens = 8192` (or `MRPIP_MAX_TOKENS=8192`) for an optional per-request override. Values must be
+  positive decimal integers fitting `u32`; blank, zero, signed, non-digit, and
+  overflowing values fail before chat starts. The provider may impose a lower
+  model-specific limit. Anthropic receives `max_tokens`; Responses receives
+  `max_output_tokens` (which can include reasoning tokens). Truncated replies
+  produce a warning. Higher budgets do not extend either client's 120-second
+  request timeout and can increase latency/cost; large non-streaming outputs are
+  not validated.
+- API failures return to the prompt without automatic retry. Text-only turns enter
+  history only after a valid reply. Registry-enabled library turns also retain
+  completed call/output rounds if later inference fails; replay sends their results
+  without re-executing them. A model call with a new ID is a new action, not deduplicated
+  by its arguments. Unsupported or incomplete calls are rejected without execution.
+  Ctrl-C signals cancellation and awaits active tool cleanup before exit; it does
+  not undo side effects. Unstarted calls receive matched interrupted outcomes.
+- All assistant text blocks are displayed, including intermediate tool-call replies.
+  Terminal control characters in replies and errors are replaced for safe display;
+  tool diagnostics use the path/result-only policy above. Original content,
+  structured metadata, and other blocks remain intact in history. History is not
+  compacted, so long conversations consume increasing context and can
+  eventually exceed the model's limit.
+
+The client uses the Messages API directly, sets timeouts, refuses redirects, and
+returns typed errors. Offline tests use local mocks and injected clients to cover
+HTTP handling, complete chat turns, failures, and cancellation without an API key.
+A live two-turn session has been verified on the Responses protocol (OpenCode
+router), including recall of prior input and clean EOF exit. The Anthropic protocol has not been
+live-tested against a real server.
+
+To repeat that test (Python 3 required; **two real requests consume provider quota**):
+
+```sh
+cargo build --locked
+python3 scripts/smoke_chat.py --live
+```
+
+It runs the real binary with your configured settings (`~/.mrpip/config` and any
+`MRPIP_*` overrides). It requires `--live` to acknowledge quota use, uses a fresh
+synthetic marker, verifies exact two-turn recall and clean EOF exit, and fails
+on stderr output or a 180-second harness timeout. The script never reads
+credentials itself or echoes captured binary output, errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
+offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+
+### Tool plumbing
+
+`src/tools.rs` provides schemars schemas, typed input deserialization, duplicate-safe
+registration, and sequential async dispatch with call-ID-matched structured outcomes.
+Cancellation is cooperative: handlers must observe the signal and finish cleanup;
+callers must await finalization rather than drop the dispatch future. Workspace
+configuration and a cancellable confirmation interface are provided, not a sandbox
+or terminal permission UI. Input structs should deny unknown fields; handlers must
+validate semantic constraints.
+
+`Agent::with_tools(ResponsesClient, model, max_tokens, registry, context)` explicitly
+connects a nonempty registry to the native loop. `Agent::new` stays text-only;
+Anthropic never advertises tools. Calls execute sequentially once, and assistant
+calls/results commit together before continuation. Native reasoning and output
+ordering survive replay. Malformed arguments, unknown names, denial/unavailable
+approval, and handler errors return JSON outcomes inside `function_call_output`,
+not success strings. Incomplete/truncated call replies never dispatch.
+
+For library cancellation, call `send_message_with_cancellation` with a fresh token,
+cancel that token, and **await the turn**. The token replaces the context's template
+token; dropping the turn during tool execution is not safe cancellation. Handlers
+must observe cancellation, finalize cleanup, and report partial/uncertain effects.
+The terminal follows this contract and reports interruption without claiming rollback.
+`send_message_with_events` adds a synchronous observer for intermediate text and
+per-call request/outcome events; the final response is still returned normally.
+These library events contain private data: consumers must filter before displaying
+or storing them. The terminal cancels on event-output failure and awaits tool/history
+finalization before returning the IO error.
+
+The binary registers `read_file`, `list_files`, `code_search`, `bash` and `edit_file` unless tools are off (`--no-tools` or `api = anthropic`).
+Actual-binary mock tests exercise recursive listings followed by real file reads,
+recoverable traversal/missing/non-directory errors, optional listing paths,
+exact call-ID pairing, and native reasoning replay in subsequent requests with both
+explicit and default workspaces. Actual-agent OpenCode read-only live acceptance
+also passed with the disposable-fixture harness above. `tests/bash.rs` drives the
+real `bash` tool through the real terminal prompt (approve, deny, type-ahead, EOF,
+Ctrl-C at the prompt). It also checks that Ctrl-C on the actual binary, while an
+approved command and a backgrounded descendant run with stdin open, exits within
+5 seconds and leaves neither alive. A live approved `bash` round trip against the
+configured endpoint passed. `tests/edit_file.rs` covers single, zero and
+multiple matches, create-only semantics, permission preservation, denial and
+cancellation, changes made while the prompt is open, and symlink/traversal escapes.
+A live approved edit plus create round trip passed.
+
+### `read_file` boundary
+
+`read_file::register_read_file(registry, workspace)` pins the selected directory
+at registration. On Linux (kernel 5.6+), `rustix` exposes `openat2` so each lookup
+is resolved beneath that directory with **all symlinks forbidden**, including
+symlinks in the workspace path or its ancestors. Unsupported/blocked `openat2`
+fails closed; there is no canonicalize-then-open fallback. Only nonempty relative
+paths without `.`/`..` segments are accepted. Errors contain no requested or
+resolved filenames. No confirmation is required for this read-only capability.
+
+Only regular UTF-8 files up to **65,536 bytes** are returned. Oversized, binary,
+missing, or unreadable files produce recoverable errors, never partial content.
+The actual read is bounded as well as the metadata check. Linux `O_PATH` pins the
+inode without activating devices or blocking on FIFOs; after verifying its type,
+the tool reopens that still-live descriptor through trusted `/proc/self/fd`.
+Blocking IO runs off the async executor and is awaited on cancellation (kernel IO
+on a stalled filesystem is not guaranteed to stop promptly).
+
+This is a path-lookup boundary, **not a filesystem snapshot or OS sandbox**.
+The pinned workspace remains the same directory if renamed/replaced; context
+path changes do not retarget it. Concurrent writes can change returned content;
+renaming an already-open file cannot revoke that descriptor. Hard links and
+mounted files already reachable inside the workspace are readable. The host's
+mount namespace, `/proc`, and process fd table are trusted. Choose a workspace
+that contains only files you authorize sending to the inference endpoint.
+
+### `list_files` boundary
+
+`list_files::register_list_files(registry, workspace)` reuses `read_file`'s shared
+pinned Linux `openat2` policy in `src/workspace.rs`, including ancestor-symlink
+rejection and fail-closed behavior. Listing is read-only and needs no confirmation.
+The optional `path` defaults to `.` (workspace root). Other paths follow the same
+strict relative-path rules as `read_file`: no absolute paths, empty paths,
+`.`/`..` segments, doubled separators, or trailing separators. The selected path
+must be an accessible directory, never a symlink.
+
+Success returns `{"entries":[...],"truncated":false}`. Entries are relative to the
+**workspace root**, even for a subdirectory selection. The selected directory itself
+is omitted; descendants include empty directories with trailing `/`, hidden files,
+and regular files, sorted lexicographically. To keep root listings useful in built
+projects, `.git/`, `target/`, `node_modules/`, and `.venv/` are listed but their
+descendants are omitted at any depth. Explicitly select one as `path` to inspect it
+under the same limits. Other hidden directories remain recursive. This fixed
+exclusion rule is not gitignore support and does not grant extra authority.
+Symlinks (including internal, dangling, and cyclic links) and special files are
+skipped, never followed. Names must be UTF-8;
+unreadable directories, invalid names, or concurrent lookup failures return sanitized
+recoverable errors with **no partial entries** or external/resolved names.
+
+Work is bounded to **4,096 scanned entries** across all visited directories,
+including skipped symlinks/special files (but not unvisited artifact descendants),
+and **65,536 serialized output bytes**
+(including JSON escaping). Exceeding either limit returns an error with no entries;
+select a smaller subdirectory. There is **no silent truncation or arbitrary
+filesystem-order prefix**. Iterative traversal avoids stack recursion. Blocking IO
+runs off the async executor, checks cancellation between entries/directories, and
+is awaited before returning a read-only interruption with no listing. Stalled
+kernel filesystem IO still cannot be guaranteed to stop promptly. As with reads,
+this is not a snapshot: pinned descriptors survive rename, concurrent directory
+changes may cause errors or different results, and mount namespace/fd-table trust
+and the existing mount/hard-link caveats remain unchanged.
+
+Run the synthetic-only actual-binary list-then-read smoke (consumes provider quota):
+
+```sh
+cargo build --locked
+python3 scripts/smoke_list_files.py --live
+```
+
+The random nested file path and file-only marker are both withheld from the prompt.
+The model must discover the path through listing before it can read the marker;
+a second turn checks recall. The harness uses only a disposable synthetic workspace,
+checks exact replies and synthetic path/count-only stderr events, exit/timeout,
+removes the workspace, and never prints captured provider diagnostics.
+Offline mocks separately inspect native list/read
+call-ID pairing, reasoning replay, and subsequent-turn history. Verified on
+2026-10-30 with the actual binary at `eaa184d`, and repeated after the #33
+artifact-directory fix at `86a6401`: hidden-path discovery, exact file-only marker
+return, second-turn recall, and clean EOF all passed. Repeated at `95f5704` after
+the #32 display change, additionally requiring exact list/read invocation paths
+and entry/byte counts on stderr with no file contents in diagnostics. Both live
+read-only smokes passed; no repository/private files were used. Intermediate text,
+error/interruption privacy, and output-before-execution ordering are verified by
+offline tests, not these exact-marker live prompts. This does not test shell
+descendants, mutation, or real permission UI.
+
+### `--verbose` (#19)
+
+`--verbose` is an explicit opt-in that lifts the redacted display above. Each
+inference request logs its history length, and each reply logs `stop_reason`,
+token usage and block count. Every tool call's raw arguments and full outcome are
+logged as one JSON line (`verbose: tool input …` / `verbose: tool output …`).
+That means bash commands and output, file contents, edit text and search results
+**are printed** to stderr. Control characters show as `�`. The normal `tool:` and
+`result:` lines still appear.
+
+The API key is never logged. It only lives in the HTTP client, and `bash` and
+`code_search` run without `MRPIP_API_KEY` in their environment, so an approved
+`env` can't print it. Workspace files that hold secrets are a different matter:
+verbose prints whatever a tool reads.
+
+### Saved sessions (#41)
+
+Every session is written live to `~/.mrpip/sessions/<id>.jsonl`, where the id is
+the UTC start time plus the process id (`20261106-115045-1e721f`). Each event is
+appended as one JSON line the moment it happens, so a crash or Ctrl-C still
+leaves a complete log up to that point. On exit, mrpip prints
+`session saved: mrpip --resume <id>`.
+
+**The logs hold everything the model saw**: your messages, file contents, command
+output, edit text and search results. They never hold the API key or any auth
+header (a test checks this). The folder is created `0700` and each file `0600`;
+mrpip refuses to use a sessions folder other users can access. Set
+`sessions = off` (or `MRPIP_SESSIONS=off`) to save nothing.
+
+Every line has `ts` (Unix milliseconds) and `type`:
+
+| `type` | Fields |
+|---|---|
+| `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `tools`, `workspace` |
+| `user` | `text` |
+| `request` | `history_messages` (pair with the next `response` for latency) |
+| `response` | `reply`: the full reply, with `id`, `stop_reason`, `usage` and content |
+| `assistant_text` | `text` shown between tool rounds |
+| `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
+| `command` | `text`: the slash command as typed (#44); `/new` and `/resume` then switch to another file |
+| `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`) |
+| `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
+| `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `messages`: the history this turn committed |
+
+`mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
+every `turn`'s `messages` as history, so failed turns are logged but never
+resent. The saved `api` must match: native history is bound to one protocol. A
+session that used tools can't be resumed with `--no-tools`. The model may change.
+
+For analysis, `jq` works directly:
+
+```sh
+cd ~/.mrpip/sessions
+jq -c 'select(.type=="tool_result") | [.name, .outcome.status]' *.jsonl | sort | uniq -c
+jq -s '[.[] | select(.type=="response") | .reply.usage.output_tokens] | add' 20261106-*.jsonl
+```
+
+### End-to-end smoke (#20)
+
+On 2026-11-04, the actual binary at `ea46630` ran with `--tools` against the OpenCode router in a
+disposable synthetic git repo, one task per tool. Every call showed up on stderr as
+documented, and both prompts were approved with `y`:
+1. `read_file` read a file and the model reported its value.
+2. `bash` ran `git status --short` (exit 0).
+3. `edit_file` replaced one line in a test file. The file on disk changed.
+4. `code_search` found the file that defines a function.
+
+Ctrl-D then exited cleanly. To repeat it, drive the binary through a pty, because
+approvals ignore type-ahead and piped `y` lines are discarded.
+
+### Safety at this milestone
+
+Tools are on by default (`--no-tools` turns them off). File reads and searches are workspace-confined and unconfirmed.
+Every `bash` command and every `edit_file` change needs your explicit `y`
+([tool policy](../PLAN.md#planned-tools-and-safety-boundary)). `bash` is **not
+sandboxed** beyond its working directory.
+
+## Project direction
+
+The starting point is [Geoffrey Huntley's workshop](https://ghuntley.com/agent/).
+The design constraint is **an LLM in a loop with a few tools; about 300 lines;
+no framework, nothing clever**. This is not a hard LOC cap: use the smallest
+implementation that meets the approved behavior, safety requirements, and tests.
+[PLAN.md](../PLAN.md) records the #29 option (b) decision alongside the unchanged
+OpenCode-first tool target and workspace/confirmation/cancellation/history gates.
+Add complexity only for a concrete need in the current milestone.
+
+## Next up
+
+After reading through the first blog post, have a look at [firstmate](https://github.com/kunchenguid/firstmate). It looks really cool, and it's closer to what I'd actually like this harness to look like than a single agent.
+
+### Later: model routing
+
+Building on the firstmate idea: the first mate should decide which model each task goes to. It could spin up workers that run on different models, so every task gets a model that suits it.
+
+This is pretty advanced, so it waits until the project is already well along.
+
+## Helpful repos for later
+
+- [system-prompts-and-models-of-ai-tools](https://github.com/x1xhlol/system-prompts-and-models-of-ai-tools): a large collection of system prompts, internal tool definitions and model details from AI products such as Cursor, Windsurf, Devin, Claude Code, v0, Lovable, Manus and Perplexity. Useful as a reference for how real harnesses word their prompts and define their tools.
+- [how-to-build-a-coding-agent](https://github.com/ghuntley/how-to-build-a-coding-agent): ghuntley's hands-on workshop that goes with the article. It's written in Go and builds the agent step by step, one file per capability: chat, read file, list files, bash, edit and code search. Good for the overall shape, but as noted above, we won't follow it line by line.

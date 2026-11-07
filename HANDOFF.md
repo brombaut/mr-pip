@@ -2,7 +2,7 @@
 
 State of Mr. Pip (`mrpip`) as of 2026-11-07, for the next agent picking this up.
 For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
-[README.md](README.md). Issues are tracked at github.com/brombaut/mr-pip.
+[docs/reference.md](docs/reference.md). Issues are tracked at github.com/brombaut/mr-pip.
 
 The project was renamed from hey-ben on 2026-11-06 (#42): crate `mr-pip`, command
 `mrpip`, env vars `MRPIP_*`, home directory `~/.mrpip/`.
