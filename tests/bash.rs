@@ -2,6 +2,7 @@
 use mr_pip::{
     agent::Agent,
     bash::register_bash,
+    line_editor::{Input, Key},
     responses::ResponsesClient,
     terminal::{Style, TerminalConfirmation, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
@@ -99,12 +100,33 @@ enum Answer {
     CtrlC,
 }
 
+/// Each line as whole-line input, or (`tty`) as keystrokes ending in Enter.
+async fn send(lines: &mpsc::Sender<io::Result<Input>>, text: &str, tty: bool) {
+    if !tty {
+        return lines.send(Ok(text.into())).await.unwrap();
+    }
+    for c in text.chars() {
+        lines.send(Ok(Input::Key(Key::Char(c)))).await.unwrap();
+    }
+    lines.send(Ok(Input::Key(Key::Enter))).await.unwrap();
+}
+
 /// Queue `typed_ahead` with the chat line, then answer only after the prompt shows.
 async fn session(
     workspace: &Path,
     command: &str,
     typed_ahead: &[&str],
     answer: Answer,
+) -> (MockServer, String) {
+    session_in(workspace, command, typed_ahead, answer, false).await
+}
+
+async fn session_in(
+    workspace: &Path,
+    command: &str,
+    typed_ahead: &[&str],
+    answer: Answer,
+    tty: bool,
 ) -> (MockServer, String) {
     let server = server(command).await;
     let (confirmation, mut prompts) = TerminalConfirmation::new();
@@ -117,10 +139,10 @@ async fn session(
     };
     let client = ResponsesClient::new("fake-key", &server.uri()).unwrap();
     let mut agent = Agent::with_tools(client, "test", 256, registry, context).unwrap();
-    let (lines, mut input) = mpsc::channel(8);
-    lines.send(Ok("please run it".into())).await.unwrap();
+    let (lines, mut input) = mpsc::channel(256);
+    send(&lines, "please run it", tty).await;
     for line in typed_ahead {
-        lines.send(Ok((*line).into())).await.unwrap();
+        send(&lines, line, tty).await;
     }
     let (ctrl_c, shutdown) = oneshot::channel::<()>();
     let (errors, mut output) = (Shared::default(), Vec::new());
@@ -137,14 +159,17 @@ async fn session(
                 std::future::pending::<()>().await;
             }
         },
-        Style::default(),
+        Style {
+            tty,
+            ..Style::default()
+        },
         None,
     );
     let driver = async move {
         watched.wait_for("request above? [y/N] ").await;
         match answer {
             Answer::Line(line) => {
-                lines.send(Ok(line.into())).await.unwrap();
+                send(&lines, line, tty).await;
                 drop(lines);
             }
             Answer::Eof => drop(lines),
@@ -223,6 +248,24 @@ async fn type_ahead_cannot_approve_and_eof_is_unavailable() {
             .unwrap()
             .contains("no confirmation available")
     );
+}
+
+#[tokio::test]
+async fn keystroke_input_approves_only_keys_typed_after_the_prompt() {
+    // Keys typed mid-turn go to the next message, never to the prompt.
+    let dir = workspace("keys-typeahead");
+    let (server, errors) = session_in(&dir, "touch ran", &["y"], Answer::Eof, true).await;
+    assert!(errors.contains("not approved"));
+    assert!(!dir.join("ran").exists());
+    assert_eq!(bash_outcome(&server).await.unwrap()["status"], "rejected");
+    // Typed after it, `y` + Enter approves (and is echoed on the prompt line).
+    let dir = workspace("keys-approve");
+    let (_, errors) = session_in(&dir, "touch ran", &[], Answer::Line("y"), true).await;
+    assert!(errors.contains("[y/N] y\x1b[K\n"), "{errors:?}");
+    assert!(dir.join("ran").exists());
+    let dir = workspace("keys-deny");
+    session_in(&dir, "touch ran", &[], Answer::Line("yy"), true).await;
+    assert!(!dir.join("ran").exists());
 }
 
 #[tokio::test]

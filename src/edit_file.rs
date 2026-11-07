@@ -53,6 +53,52 @@ pub fn register_edit_file(
     )
 }
 
+/// Line diff for the approval prompt (#39). Every old line appears once, as
+/// `  ` (kept) or `- `, and every new line once, as `  ` or `+ `, so the prompt
+/// still shows both exact texts. A trailing newline shows as a final empty line.
+fn diff(old: &str, new: &str) -> String {
+    fn split(text: &str) -> Vec<&str> {
+        if text.is_empty() {
+            Vec::new()
+        } else {
+            text.split('\n').collect()
+        }
+    }
+    let (a, b) = (split(old), split(new));
+    let mut lines = Vec::new();
+    // ponytail: O(n·m) LCS table; past 1M cells, show all-removed then all-added.
+    if a.len() * b.len() > 1_000_000 {
+        lines.extend(a.iter().map(|line| format!("- {line}")));
+        lines.extend(b.iter().map(|line| format!("+ {line}")));
+    } else {
+        // common[i][j]: longest common subsequence of a[i..] and b[j..].
+        let mut common = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+        for i in (0..a.len()).rev() {
+            for j in (0..b.len()).rev() {
+                common[i][j] = if a[i] == b[j] {
+                    common[i + 1][j + 1] + 1
+                } else {
+                    common[i + 1][j].max(common[i][j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() || j < b.len() {
+            if i < a.len() && j < b.len() && a[i] == b[j] {
+                lines.push(format!("  {}", a[i]));
+                (i, j) = (i + 1, j + 1);
+            } else if j == b.len() || (i < a.len() && common[i + 1][j] >= common[i][j + 1]) {
+                lines.push(format!("- {}", a[i]));
+                i += 1;
+            } else {
+                lines.push(format!("+ {}", b[j]));
+                j += 1;
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcome {
     let input = Arc::new(input);
     let (r, i) = (root.clone(), input.clone());
@@ -62,10 +108,15 @@ async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcom
         Err(_) => return error("cannot read workspace file"),
     };
     let action = match plan {
-        Plan::Create => format!("edit_file create {}:\n{}", input.path, input.new_str),
+        Plan::Create => format!(
+            "edit_file create {}:\n{}",
+            input.path,
+            diff("", &input.new_str)
+        ),
         Plan::Replace { .. } => format!(
-            "edit_file {}:\n--- replace\n{}\n+++ with\n{}",
-            input.path, input.old_str, input.new_str
+            "edit_file {}:\n{}",
+            input.path,
+            diff(&input.old_str, &input.new_str)
         ),
     };
     match context.confirm(action).await {

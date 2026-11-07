@@ -134,8 +134,10 @@ must already exist. Paths use the same pinned, symlink-free workspace rules as
 `read_file`.
 
 The checks run before you're asked, so you only approve edits that will apply.
-The prompt shows the path and the exact old and new text (`--- replace` /
-`+++ with`), or the full content for a new file. After approval:
+The prompt shows the path and a line diff of the exact old and new text: every
+old line once as `  ` (unchanged) or `- `, every new line once as `  ` or `+ `.
+A new file shows all its lines as `+ `. On a color terminal, `-` lines are red and
+`+` lines green. After approval:
 - If the file changed while the prompt was open, nothing is written.
 - An edit is written to a temp file next to the target, keeps the original
   permissions, and is swapped in with one `rename`. That's the only mutation, so
@@ -209,7 +211,14 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   total. Labels are orange and tool lines are dim. `NO_COLOR` (or `TERM=dumb`)
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output
   is the plain text shown above, with no banner, spinner or footer (#39). The
-  approval prompt is never styled.
+  approval prompt is only styled by tinting edit diff lines red and green.
+- On a terminal the input line is editable: Left/Right (Ctrl-B/F), Home/End
+  (Ctrl-A/E), Backspace/Delete, Ctrl-U to clear, Up/Down (Ctrl-P/N) for this
+  session's earlier messages. Keys typed while a turn runs fill the next message
+  and appear at its prompt; they can never answer an approval prompt, which
+  starts empty. Replies get light markdown styling (headings, bullets, bold,
+  inline code, fenced blocks). The terminal is in raw mode while mrpip runs
+  (Ctrl-C still works) and is restored on exit.
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.

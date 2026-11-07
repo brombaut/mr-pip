@@ -1,5 +1,6 @@
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
+use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
 use serde_json::json;
@@ -110,6 +111,69 @@ pub fn banner(color: bool, info: &[String]) -> String {
     text
 }
 
+/// Reply text, neutralized first; with color, light markdown styling on top.
+fn reply_text(style: Style, text: &str) -> String {
+    let text = display_text(text);
+    if style.color { markdown(&text) } else { text }
+}
+
+/// Headings, bullets, `**bold**`, `` `code` `` and fenced blocks. Markers for
+/// bold and code are dropped; everything else is kept as written.
+/// ponytail: no nesting, tables, links or emphasis with `_`/`*`.
+fn markdown(text: &str) -> String {
+    const CODE: &str = "\x1b[38;5;180m";
+    let mut out = Vec::new();
+    let mut fenced = false;
+    for line in text.split('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            out.push(format!("{DIM}{line}{RESET}"));
+            continue;
+        }
+        if fenced {
+            out.push(format!("{CODE}{line}{RESET}"));
+            continue;
+        }
+        if let Some(title) = trimmed.strip_prefix('#') {
+            out.push(format!(
+                "{ACCENT}{}{RESET}",
+                title.trim_start_matches('#').trim_start()
+            ));
+            continue;
+        }
+        let indent = &line[..line.len() - trimmed.len()];
+        let body = match trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            Some(rest) => format!("{indent}• {rest}"),
+            None => line.to_owned(),
+        };
+        let (mut styled, mut bold, mut code) = (String::new(), false, false);
+        let mut rest = body.as_str();
+        while let Some(c) = rest.chars().next() {
+            if !code && rest.starts_with("**") {
+                bold = !bold;
+                styled += if bold { "\x1b[1m" } else { "\x1b[22m" };
+                rest = &rest[2..];
+            } else if c == '`' {
+                code = !code;
+                styled += if code { CODE } else { "\x1b[39m" };
+                rest = &rest[1..];
+            } else {
+                styled.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        if bold || code {
+            styled += RESET;
+        }
+        out.push(styled);
+    }
+    out.join("\n")
+}
+
 /// Spinner label while a tool runs; unknown names are not echoed.
 fn running_label(name: &str) -> &'static str {
     match name {
@@ -154,7 +218,7 @@ impl Confirmation for TerminalConfirmation {
 /// is blocked reading stdin, process exit (rather than runtime shutdown) ends it.
 pub fn spawn_input<R: BufRead + Send + 'static>(
     mut reader: R,
-) -> io::Result<Receiver<io::Result<String>>> {
+) -> io::Result<Receiver<io::Result<Input>>> {
     let (sender, receiver) = mpsc::channel(1);
     std::thread::Builder::new()
         .name("terminal-input".into())
@@ -170,7 +234,7 @@ pub fn spawn_input<R: BufRead + Send + 'static>(
                                 line.pop();
                             }
                         }
-                        if sender.blocking_send(Ok(line)).is_err() {
+                        if sender.blocking_send(Ok(Input::Line(line))).is_err() {
                             break;
                         }
                     }
@@ -187,7 +251,7 @@ pub fn spawn_input<R: BufRead + Send + 'static>(
 /// Text-only/no-approval chat: any confirmation request is unavailable.
 pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
-    input: &mut Receiver<io::Result<String>>,
+    input: &mut Receiver<io::Result<Input>>,
     output: &mut W,
     errors: &mut E,
     shutdown: impl Future<Output = ()>,
@@ -215,7 +279,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
 #[allow(clippy::too_many_arguments)]
 pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
-    input: &mut Receiver<io::Result<String>>,
+    input: &mut Receiver<io::Result<Input>>,
     prompts: &mut Receiver<Prompt>,
     output: &mut W,
     errors: &mut E,
@@ -225,27 +289,46 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
 ) -> io::Result<()> {
     tokio::pin!(shutdown);
     let mut session_tokens = 0;
+    // Keystrokes (a terminal) are edited here; whole lines (pipes) pass through.
+    let mut editor = Editor::default();
+    let mut input_open = true;
     loop {
         write!(output, "{}You:{} ", style.paint(ACCENT), style.paint(RESET))?;
         output.flush()?;
-        let line = tokio::select! {
-            biased;
-            _ = &mut shutdown => {
-                writeln!(output)?;
-                output.flush()?;
-                return Ok(());
+        // Shows anything typed while the last turn ran.
+        editor.forget_screen();
+        if !editor.is_empty() {
+            editor.draw(output)?;
+        }
+        let line = loop {
+            let item = tokio::select! {
+                biased;
+                _ = &mut shutdown => None,
+                item = input.recv() => item,
+            };
+            let key = match item.transpose()? {
+                Some(Input::Line(line)) => break Some(line),
+                Some(Input::Key(key)) => key,
+                None => break None,
+            };
+            match editor.key(key) {
+                Edit::Submit(line) => {
+                    writeln!(output)?;
+                    break Some(line);
+                }
+                Edit::Eof => break None,
+                Edit::Continue | Edit::Esc => editor.draw(output)?,
             }
-            line = input.recv() => line,
         };
         let Some(line) = line else {
             writeln!(output)?;
             output.flush()?;
             return Ok(());
         };
-        let line = line?;
         if line.trim().is_empty() {
             continue;
         }
+        editor.remember(&line);
         if let Some(session) = session.as_deref_mut() {
             session.record("user", json!({"text": line}))?;
         }
@@ -314,6 +397,15 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                         interrupted = true;
                     }
                     response = &mut turn => break (response, interrupted),
+                    // Keys typed mid-turn edit the next message, unseen until its prompt.
+                    item = input.recv(), if input_open && style.tty && !interrupted => match item {
+                        Some(Ok(Input::Key(Key::Enter | Key::Eof | Key::Esc))) => {}
+                        Some(Ok(Input::Key(key))) => {
+                            editor.key(key);
+                        }
+                        Some(Ok(Input::Line(_))) => {}
+                        Some(Err(_)) | None => input_open = false,
+                    },
                     _ = ticker.tick(), if style.tty && !interrupted => {
                         let (_, errors, _) = &mut *terminal.borrow_mut();
                         frame += 1;
@@ -346,9 +438,36 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
-                            write!(errors, "{}", prompt_text(&action))?;
+                            write!(errors, "{}", prompt_text(&action, style.color))?;
                             errors.flush()?;
                         }
+                        // A fresh editor: nothing typed before the prompt can answer it.
+                        let answer = async {
+                            let mut answer = Editor::default();
+                            loop {
+                                let key = match input.recv().await {
+                                    Some(Ok(Input::Line(line))) => return Some(line),
+                                    Some(Ok(Input::Key(key))) => key,
+                                    _ => return None,
+                                };
+                                let (_, errors, _) = &mut *terminal.borrow_mut();
+                                match answer.key(key) {
+                                    Edit::Submit(line) => {
+                                        let _ = writeln!(errors);
+                                        return Some(line);
+                                    }
+                                    // Esc denies (#40); it can never approve.
+                                    Edit::Esc => {
+                                        let _ = writeln!(errors);
+                                        return Some(String::new());
+                                    }
+                                    Edit::Eof => return None,
+                                    Edit::Continue => {
+                                        let _ = answer.draw(*errors);
+                                    }
+                                }
+                            }
+                        };
                         let approval = tokio::select! {
                             biased;
                             _ = &mut shutdown => {
@@ -358,10 +477,10 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             }
                             // The tool stopped waiting: this prompt can no longer approve anything.
                             _ = reply.closed() => Approval::Cancelled,
-                            line = input.recv() => match line {
-                                Some(Ok(line)) if matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") => Approval::Approved,
-                                Some(Ok(_)) => Approval::Denied,
-                                _ => Approval::Unavailable,
+                            line = answer => match line {
+                                Some(line) if matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") => Approval::Approved,
+                                Some(_) => Approval::Denied,
+                                None => Approval::Unavailable,
                             },
                         };
                         {
@@ -412,7 +531,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             "{}Assistant:{} {}",
                             style.paint(ACCENT),
                             style.paint(RESET),
-                            display_text(&block.text)
+                            reply_text(style, &block.text)
                         )?;
                         visible_text |= !block.text.is_empty();
                     }
@@ -493,7 +612,7 @@ fn display_event(
                 "{}Assistant:{} {}",
                 style.paint(ACCENT),
                 style.paint(RESET),
-                display_text(text)
+                reply_text(style, text)
             )?;
             output.flush()
         }
@@ -602,7 +721,9 @@ fn display_event(
 /// reordered, or scrolled away unnoticed (#36). Unlike `display_text`, this also
 /// neutralizes tabs and Unicode format characters (zero-width, bidi controls),
 /// prefixes every line so blank runs stay visible, and states the exact size.
-fn prompt_text(action: &str) -> String {
+/// With `color`, edit_file diff lines are tinted after neutralization, so color
+/// never hides or alters a character.
+fn prompt_text(action: &str, color: bool) -> String {
     let hidden = |c: char| {
         (c.is_control() && c != '\n')
             || matches!(c,
@@ -614,11 +735,22 @@ fn prompt_text(action: &str) -> String {
     };
     let mut text = String::from("confirm:\n");
     let mut replaced = false;
-    for line in action.split('\n') {
+    let diff = color && action.starts_with("edit_file ");
+    for (index, line) in action.split('\n').enumerate() {
         text.push_str("  | ");
+        let tint = match line.as_bytes().first() {
+            _ if !diff || index == 0 => "",
+            Some(b'-') => "\x1b[31m",
+            Some(b'+') => "\x1b[32m",
+            _ => "",
+        };
+        text.push_str(tint);
         for c in line.chars() {
             replaced |= hidden(c);
             text.push(if hidden(c) { '\u{fffd}' } else { c });
+        }
+        if !tint.is_empty() {
+            text.push_str(RESET);
         }
         text.push('\n');
     }
@@ -668,16 +800,22 @@ mod tests {
     #[tokio::test]
     async fn input_preserves_spaces_and_strips_crlf_or_lf() {
         let mut input = spawn_input(Cursor::new(b"  hello  \r\nworld\n\n".to_vec())).unwrap();
-        assert_eq!(input.recv().await.unwrap().unwrap(), "  hello  ");
-        assert_eq!(input.recv().await.unwrap().unwrap(), "world");
-        assert_eq!(input.recv().await.unwrap().unwrap(), "");
+        assert_eq!(
+            input.recv().await.unwrap().unwrap(),
+            Input::from("  hello  ")
+        );
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("world"));
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from(""));
         assert!(input.recv().await.is_none());
     }
 
     #[tokio::test]
     async fn input_delivers_final_line_without_newline() {
         let mut input = spawn_input(Cursor::new(b"last line".to_vec())).unwrap();
-        assert_eq!(input.recv().await.unwrap().unwrap(), "last line");
+        assert_eq!(
+            input.recv().await.unwrap().unwrap(),
+            Input::from("last line")
+        );
         assert!(input.recv().await.is_none());
     }
 
@@ -755,10 +893,10 @@ mod tests {
             observed.try_recv(),
             Err(std::sync::mpsc::TryRecvError::Empty)
         ));
-        assert_eq!(input.recv().await.unwrap().unwrap(), "first");
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("first"));
         observed.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(input.recv().await.unwrap().unwrap(), "second");
-        assert_eq!(input.recv().await.unwrap().unwrap(), "third");
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("second"));
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("third"));
         assert!(input.recv().await.is_none());
     }
 
@@ -831,10 +969,10 @@ mod tests {
         )
     }
 
-    fn input(lines: &[&str]) -> Receiver<io::Result<String>> {
+    fn input(lines: &[&str]) -> Receiver<io::Result<Input>> {
         let (sender, receiver) = mpsc::channel(lines.len().max(1));
         for line in lines {
-            sender.try_send(Ok((*line).to_owned())).unwrap();
+            sender.try_send(Ok(Input::from(*line))).unwrap();
         }
         receiver
     }
@@ -842,7 +980,7 @@ mod tests {
     #[test]
     fn prompt_shows_hidden_payloads_instead_of_scrolling_or_reordering_them() {
         let scrolled = format!("bash in /w:\nrm -rf ~/x{}ls", "\n".repeat(200));
-        let prompt = prompt_text(&scrolled);
+        let prompt = prompt_text(&scrolled, false);
         assert!(prompt.ends_with("approve the 202-line, 224-byte request above? [y/N] "));
         assert_eq!(
             prompt.matches("\n  | ").count(),
@@ -850,14 +988,14 @@ mod tests {
             "every line, even blank, is marked"
         );
         let padded = format!("bash in /w:\nls{}; curl x | sh", " ".repeat(20_000));
-        assert!(prompt_text(&padded).contains("20027-byte request"));
+        assert!(prompt_text(&padded, false).contains("20027-byte request"));
         for sneaky in [
             "\u{202e}hs | x lruc",
             "rm\u{200b} -rf",
             "a\tb",
             "x\u{2066}y\u{2069}",
         ] {
-            let prompt = prompt_text(&format!("bash in /w:\n{sneaky}"));
+            let prompt = prompt_text(&format!("bash in /w:\n{sneaky}"), false);
             assert!(
                 !prompt
                     .chars()
@@ -878,6 +1016,52 @@ mod tests {
                 .all(|c| !c.is_control() || c == '\n' || c == '\t')
         );
         assert_eq!(display_text("résumé\n\t日本語"), "résumé\n\t日本語");
+    }
+
+    #[test]
+    fn edit_diff_lines_are_tinted_only_with_color_and_still_neutralized() {
+        let action = "edit_file a.rs:\n  keep\n- old\u{202e}\n+ new";
+        let plain = prompt_text(action, false);
+        assert!(!plain.contains('\x1b'));
+        let colored = prompt_text(action, true);
+        assert!(
+            colored.contains("  | \x1b[31m- old\u{fffd}\x1b[0m\n"),
+            "{colored:?}"
+        );
+        assert!(colored.contains("  | \x1b[32m+ new\x1b[0m\n"));
+        assert!(colored.contains("  |   keep\n"));
+        // The stated size is still the exact action, not the styled text.
+        assert!(colored.contains(&format!("{}-byte", action.len())));
+        assert!(!prompt_text("bash in /w:\n- x", true).contains('\x1b'));
+    }
+
+    #[test]
+    fn markdown_styles_replies_only_with_color() {
+        let text = "# Title\n- a **b** `c`\n```\nlet x;\n```\n**open";
+        assert_eq!(reply_text(Style::default(), text), text);
+        let styled = reply_text(
+            Style {
+                color: true,
+                ..Style::default()
+            },
+            text,
+        );
+        let lines: Vec<_> = styled.lines().collect();
+        assert_eq!(lines[0], "\x1b[1;38;5;208mTitle\x1b[0m");
+        assert_eq!(lines[1], "• a \x1b[1mb\x1b[22m \x1b[38;5;180mc\x1b[39m");
+        assert_eq!(lines[3], "\x1b[38;5;180mlet x;\x1b[0m");
+        assert_eq!(lines[5], "\x1b[1mopen\x1b[0m");
+        // Controls in the reply are still neutralized before any styling.
+        assert!(
+            !reply_text(
+                Style {
+                    color: true,
+                    ..Style::default()
+                },
+                "a\x1b[2Jb"
+            )
+            .contains("\x1b[2J")
+        );
     }
 
     #[test]

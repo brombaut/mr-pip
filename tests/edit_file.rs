@@ -127,10 +127,7 @@ async fn replaces_the_single_match_after_showing_it_and_keeps_permissions() {
             output: json!({"path": "a.rs", "created": false})
         }
     );
-    assert_eq!(
-        shown,
-        ["edit_file a.rs:\n--- replace\n    old();\n+++ with\n    new();"]
-    );
+    assert_eq!(shown, ["edit_file a.rs:\n-     old();\n+     new();"]);
     assert_eq!(
         fs::read_to_string(fixture.file("a.rs")).unwrap(),
         "fn main() {\n    new();\n}\n"
@@ -141,6 +138,27 @@ async fn replaces_the_single_match_after_showing_it_and_keeps_permissions() {
         .mode();
     assert_eq!(mode & 0o7777, 0o751);
     assert_eq!(fixture.names(), ["a.rs"], "no temporary file left behind");
+}
+
+#[tokio::test]
+async fn approval_shows_a_line_diff_with_unchanged_context() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.file("a.rs"),
+        "fn a() {\n    one();\n    two();\n}\n",
+    )
+    .unwrap();
+    let (_, shown) = edit(
+        &fixture,
+        "a.rs",
+        "fn a() {\n    one();\n    two();\n}",
+        "fn a() {\n    two();\n    three();\n}",
+    )
+    .await;
+    assert_eq!(
+        shown,
+        ["edit_file a.rs:\n  fn a() {\n-     one();\n      two();\n+     three();\n  }"]
+    );
 }
 
 #[tokio::test]
@@ -168,7 +186,7 @@ async fn empty_old_str_creates_only_missing_files() {
             output: json!({"path": "src/new.rs", "created": true})
         }
     );
-    assert_eq!(shown, ["edit_file create src/new.rs:\nhello\n"]);
+    assert_eq!(shown, ["edit_file create src/new.rs:\n+ hello\n+ "]);
     assert_eq!(
         fs::read_to_string(fixture.file("src/new.rs")).unwrap(),
         "hello\n"

@@ -48,11 +48,16 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   JSON event per line, recorded from `run_chat_with_prompts`. `turn` lines carry
   committed history; `--resume ID|last` replays them. `sessions = off` disables
   it. Tests that don't cover sessions set `MRPIP_SESSIONS=off`.
-- **Terminal UI** (#39, first slice; `Style` and `banner` in `src/terminal.rs`):
+- **Terminal UI** (#39; `Style`, `banner`, `markdown` in `src/terminal.rs`):
   Pip start screen (half-block art, ASCII without color), spinner with elapsed
-  time, colored labels, and a token footer per turn. Only when all three
-  streams are TTYs; `NO_COLOR` removes color. Plain output is byte-for-byte
-  unchanged, so the existing exact-output tests still apply.
+  time, colored labels, a token footer per turn, markdown styling, and a line
+  diff in the edit_file prompt (`diff` in `src/edit_file.rs`). Only when all
+  three streams are TTYs; `NO_COLOR` removes color. Plain output is
+  byte-for-byte unchanged, so the existing exact-output tests still apply.
+- **Line editing** (`src/line_editor.rs`): on a TTY, `RawMode` (ICANON/ECHO off,
+  ISIG kept, restored on drop) plus `spawn_keys` deliver `Input::Key`s; the chat
+  loop owns an `Editor` and draws it. Pipes and tests send `Input::Line`. Keys
+  typed mid-turn edit the next message; approvals use a fresh editor.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that
@@ -92,11 +97,10 @@ merged on 2026-11-06, and #38 (installable CLI,
 `~/.mrpip/config`, `--opencode` removed) and #41 (saved and resumable sessions)
 landed the same day.
 
-1. **#39: polished TUI.** The first slice landed (spinner, Pip, colors, token
-   footer). Still open: diff view at the edit approval, collapsible tool output,
-   markdown rendering, line editing and history (with #40's raw mode), and cost.
-2. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
+1. **#40: Esc cancels the in-flight turn.** The raw-mode input from #39 is in
+   place: `Key::Esc` mid-turn is currently ignored in `run_chat_with_prompts`.
    Log it as a `turn` with `status: "cancelled"` and no committed messages.
+2. **#44: slash commands.** Needs planning first.
 3. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas

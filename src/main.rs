@@ -5,6 +5,7 @@ use mr_pip::{
     code_search::register_code_search,
     config::{Api, Config, ConfigFile, max_tokens, sessions_enabled},
     edit_file::register_edit_file,
+    line_editor::{RawMode, spawn_keys},
     list_files::register_list_files,
     read_file::register_read_file,
     responses::ResponsesClient,
@@ -225,7 +226,13 @@ async fn chat<C: MessagesClient>(
     let shutdown = async move {
         interrupt.recv().await;
     };
-    let mut input = spawn_input(io::BufReader::new(io::stdin()))?;
+    // On a terminal, keystrokes are read raw and edited by the chat loop; the
+    // guard restores the terminal on every return path, including errors.
+    let (_raw, mut input) = if style.tty {
+        (Some(RawMode::enable()?), spawn_keys()?)
+    } else {
+        (None, spawn_input(io::BufReader::new(io::stdin()))?)
+    };
     run_chat_with_prompts(
         &mut agent,
         &mut input,
