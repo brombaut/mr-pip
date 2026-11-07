@@ -58,6 +58,10 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   ISIG kept, restored on drop) plus `spawn_keys` deliver `Input::Key`s; the chat
   loop owns an `Editor` and draws it. Pipes and tests send `Input::Line`. Keys
   typed mid-turn edit the next message; approvals use a fresh editor.
+- **Esc** (#40): mid-turn `Key::Esc` cancels via the turn's `Cancellation`. If no
+  bash/edit_file side effect happened (`changed` in `run_chat_with_prompts`),
+  `Agent::truncate_history` drops the turn and the message goes back in the
+  editor; the session log gets a `cancelled` turn.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that
@@ -94,14 +98,11 @@ Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
 not planned: there's no key, and the OpenCode router has no `/v1/messages`. The
 Anthropic client has still never handled a real response. #42 (rename to Mr. Pip)
 merged on 2026-11-06, and #38 (installable CLI,
-`~/.mrpip/config`, `--opencode` removed) and #41 (saved and resumable sessions)
-landed the same day.
+`~/.mrpip/config`, `--opencode` removed), #41 (saved and resumable sessions),
+#39 (terminal UI and line editing) and #40 (Esc cancels) landed the same day.
 
-1. **#40: Esc cancels the in-flight turn.** The raw-mode input from #39 is in
-   place: `Key::Esc` mid-turn is currently ignored in `run_chat_with_prompts`.
-   Log it as a `turn` with `status: "cancelled"` and no committed messages.
-2. **#44: slash commands.** Needs planning first.
-3. **#31: subagents.** Future work; design notes only.
+1. **#44: slash commands.** Needs planning first.
+2. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas
 
