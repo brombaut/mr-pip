@@ -3,7 +3,7 @@
 //! loop edits and draws the line itself, so it always knows what is typed and
 //! can react to Esc mid-turn (#40). Signals stay on: Ctrl-C is still SIGINT.
 use rustix::termios::{self, LocalModes, OptionalActions, SpecialCodeIndex, Termios};
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::os::fd::AsFd;
 use tokio::sync::mpsc::{self, Receiver};
 
@@ -302,10 +302,154 @@ impl Editor {
     }
 }
 
+/// Read blocking terminal input without making Tokio wait for stdin at shutdown.
+/// The detached thread exits on EOF, an input error, or a closed receiver. If it
+/// is blocked reading stdin, process exit (rather than runtime shutdown) ends it.
+pub fn spawn_input<R: BufRead + Send + 'static>(
+    mut reader: R,
+) -> io::Result<Receiver<io::Result<Input>>> {
+    let (sender, receiver) = mpsc::channel(1);
+    std::thread::Builder::new()
+        .name("terminal-input".into())
+        .spawn(move || {
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if line.ends_with('\n') {
+                            line.pop();
+                            if line.ends_with('\r') {
+                                line.pop();
+                            }
+                        }
+                        if sender.blocking_send(Ok(Input::Line(line))).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = sender.blocking_send(Err(error));
+                        break;
+                    }
+                }
+            }
+        })?;
+    Ok(receiver)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::io::{Cursor, Read};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn input_preserves_spaces_and_strips_crlf_or_lf() {
+        let mut input = spawn_input(Cursor::new(b"  hello  \r\nworld\n\n".to_vec())).unwrap();
+        assert_eq!(
+            input.recv().await.unwrap().unwrap(),
+            Input::from("  hello  ")
+        );
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("world"));
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from(""));
+        assert!(input.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn input_delivers_final_line_without_newline() {
+        let mut input = spawn_input(Cursor::new(b"last line".to_vec())).unwrap();
+        assert_eq!(
+            input.recv().await.unwrap().unwrap(),
+            Input::from("last line")
+        );
+        assert!(input.recv().await.is_none());
+    }
+
+    struct BrokenReader(Arc<AtomicUsize>);
+
+    impl Read for BrokenReader {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            unreachable!()
+        }
+    }
+
+    impl BufRead for BrokenReader {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(io::Error::other("input failed"))
+        }
+
+        fn consume(&mut self, _: usize) {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn input_sends_one_error_then_closes() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut input = spawn_input(BrokenReader(reads.clone())).unwrap();
+        assert_eq!(
+            input.recv().await.unwrap().unwrap_err().to_string(),
+            "input failed"
+        );
+        assert!(input.recv().await.is_none());
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+
+    struct ObservedReader {
+        data: Cursor<Vec<u8>>,
+        reads: std::sync::mpsc::Sender<()>,
+    }
+
+    impl Read for ObservedReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.data.read(buffer)
+        }
+    }
+
+    impl BufRead for ObservedReader {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            self.data.fill_buf()
+        }
+
+        fn consume(&mut self, amount: usize) {
+            self.data.consume(amount);
+        }
+
+        fn read_line(&mut self, line: &mut String) -> io::Result<usize> {
+            let result = self.data.read_line(line);
+            let _ = self.reads.send(());
+            result
+        }
+    }
+
+    #[tokio::test]
+    async fn input_queue_has_one_slot_and_applies_backpressure() {
+        let (reads, observed) = std::sync::mpsc::channel();
+        let mut input = spawn_input(ObservedReader {
+            data: Cursor::new(b"first\nsecond\nthird\n".to_vec()),
+            reads,
+        })
+        .unwrap();
+        assert_eq!(input.max_capacity(), 1);
+        observed.recv_timeout(Duration::from_secs(2)).unwrap();
+        observed.recv_timeout(Duration::from_secs(2)).unwrap();
+        // One queued line and one local line blocked in blocking_send: no third read.
+        assert!(matches!(
+            observed.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("first"));
+        observed.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("second"));
+        assert_eq!(input.recv().await.unwrap().unwrap(), Input::from("third"));
+        assert!(input.recv().await.is_none());
+    }
 
     fn keys(bytes: &[u8]) -> Vec<Key> {
         let bytes = RefCell::new(bytes.iter().copied());

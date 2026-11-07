@@ -35,11 +35,11 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   - `edit_file` (`src/edit_file.rs`): needs approval. `old_str` must match
     exactly once, or an empty `old_str` creates a new file. The file is re-checked
     after approval, then written with a temp file and a single rename.
-- **Approval prompt** (`src/terminal.rs`, `TerminalConfirmation` and
-  `prompt_text`): only `y`/`yes` approves. Type-ahead is discarded and EOF
-  denies. Every payload line is prefixed with `  | `, and control and bidi
-  characters show as `�` (#36).
-- **`--verbose`** (`display_event` in `src/terminal.rs`): opt-in raw tool
+- **Approval prompt** (`TerminalConfirmation` in `src/terminal.rs`,
+  `prompt_text` in `src/render.rs`): only `y`/`yes` approves. Type-ahead is
+  discarded and EOF denies. Every payload line is prefixed with `  | `, and
+  control and bidi characters show as `�` (#36).
+- **`--verbose`** (`display_event` in `src/render.rs`): opt-in raw tool
   inputs/outcomes plus API request/response metadata, as one JSON line each on
   stderr. `bash` and `rg` children run without `MRPIP_API_KEY`
   (`tests/tool_env.rs`, a separate binary because it mutates the env).
@@ -48,7 +48,7 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   JSON event per line, recorded from `run_chat_with_prompts`. `turn` lines carry
   committed history; `--resume ID|last` replays them. `sessions = off` disables
   it. Tests that don't cover sessions set `MRPIP_SESSIONS=off`.
-- **Terminal UI** (#39; `Style`, `banner`, `markdown` in `src/terminal.rs`):
+- **Terminal UI** (#39; `Style`, `banner`, `markdown` in `src/render.rs`):
   Pip start screen (half-block art, ASCII without color), spinner with elapsed
   time, colored labels, a token footer per turn, markdown styling, and a line
   diff in the edit_file prompt (`diff` in `src/edit_file.rs`). Only when all
@@ -120,6 +120,6 @@ merged on 2026-11-06, and #38 (installable CLI,
   - Every safety-relevant branch has a test. The adversarial tests (symlinks,
     traversal, prompt spoofing, Ctrl-C) are the point; don't weaken them.
 - **Tool count**: adding a tool means updating the declared-tool assertions in
-  `tests/binary.rs` (currently 5), the name list in `terminal.rs`'s
-  `display_event`, and the usage text in `src/main.rs`.
+  `tests/binary.rs` (currently 5), the `TOOLS` list in `src/render.rs`, and
+  the usage text in `src/main.rs`.
 - **Credentials**: never print, echo or log them.

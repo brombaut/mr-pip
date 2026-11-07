@@ -1,8 +1,4 @@
-use mr_pip::{
-    agent::Agent,
-    api::AnthropicClient,
-    terminal::{run_chat, spawn_input},
-};
+use mr_pip::{agent::Agent, api::AnthropicClient, line_editor::spawn_input, terminal::run_chat};
 use serde_json::json;
 use std::{future::pending, io::Cursor};
 use wiremock::{
@@ -85,7 +81,8 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
 
 #[tokio::test]
 async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_text() {
-    use mr_pip::terminal::{Style, run_chat_with_prompts};
+    use mr_pip::render::Style;
+    use mr_pip::terminal::run_chat_with_prompts;
     use std::time::Duration;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -139,7 +136,8 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
 #[tokio::test]
 async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
     use mr_pip::line_editor::{Input, Key};
-    use mr_pip::terminal::{Style, run_chat_with_prompts};
+    use mr_pip::render::Style;
+    use mr_pip::terminal::run_chat_with_prompts;
     use std::time::{Duration, Instant};
     let server = MockServer::start().await;
     Mock::given(method("POST"))

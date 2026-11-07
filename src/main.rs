@@ -5,12 +5,13 @@ use mr_pip::{
     code_search::register_code_search,
     config::{Api, Config, ConfigFile, max_tokens, sessions_enabled},
     edit_file::register_edit_file,
-    line_editor::{RawMode, spawn_keys},
+    line_editor::{RawMode, spawn_input, spawn_keys},
     list_files::register_list_files,
     read_file::register_read_file,
+    render::{Style, banner},
     responses::ResponsesClient,
     session::Session,
-    terminal::{Prompt, Style, TerminalConfirmation, banner, run_chat_with_prompts, spawn_input},
+    terminal::{Prompt, TerminalConfirmation, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
 use serde_json::json;

@@ -7,6 +7,7 @@ pub mod edit_file;
 pub mod line_editor;
 pub mod list_files;
 pub mod read_file;
+pub mod render;
 pub mod responses;
 pub mod session;
 pub mod terminal;

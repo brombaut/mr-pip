@@ -3,8 +3,9 @@ use mr_pip::{
     agent::Agent,
     bash::register_bash,
     line_editor::{Input, Key},
+    render::Style,
     responses::ResponsesClient,
-    terminal::{Style, TerminalConfirmation, run_chat_with_prompts},
+    terminal::{TerminalConfirmation, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
 use serde_json::{Value, json};

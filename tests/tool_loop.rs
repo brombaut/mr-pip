@@ -2,8 +2,9 @@
 use mr_pip::{
     agent::{Agent, MessagesClient},
     api::{ApiError, ContentBlock, Message, MessagesRequest, Role},
+    line_editor::spawn_input,
     responses::{ResponsesClient, function_tool_declarations},
-    terminal::{run_chat, spawn_input},
+    terminal::run_chat,
     tools::{
         Approval, Cancellation, Confirmation, ToolContext, ToolFuture, ToolOutcome, ToolRegistry,
     },

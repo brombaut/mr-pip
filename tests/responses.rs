@@ -1,8 +1,9 @@
 use mr_pip::{
     agent::Agent,
     api::{ApiError, ContentBlock, Message, MessagesRequest, Role, TextBlock},
+    line_editor::spawn_input,
     responses::ResponsesClient,
-    terminal::{run_chat, spawn_input},
+    terminal::run_chat,
 };
 use serde_json::{Map, Value, json};
 use std::net::TcpListener;
