@@ -37,7 +37,7 @@ pub fn register_code_search(
     let root = pin(workspace)?;
     registry.register::<Input, _, _>(
         "code_search",
-        "Search file contents in the workspace with ripgrep. Returns matching lines as `path:line:text`, paths relative to the workspace. Skips hidden, .gitignored, and binary files and does not follow symlinks. Lines are cut at 500 columns and output at 32768 bytes (truncation is reported). No matches is a success with match_count 0.",
+        include_str!("../prompts/tools/code_search.md").trim_end(),
         move |input: Input, context: ToolContext| search(root.clone(), input, context),
     )
 }

@@ -70,7 +70,7 @@ pub fn register_read_file(
 ) -> Result<(), &'static str> {
     let root = pin(workspace)?;
     registry.register::<Input, _, _>("read_file",
-        "Read a UTF-8 regular file inside the configured workspace, without confirmation. Supply a nonempty relative path, no '.'/'..' or symlinks. Maximum 65536 bytes; larger/non-UTF-8 files return an error, never partial content.",
+        include_str!("../prompts/tools/read_file.md").trim_end(),
         move |input, context: ToolContext| {
             let root = root.clone();
             async move { blocking(&context, move || read(&root, &input.path)).await }

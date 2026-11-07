@@ -48,7 +48,7 @@ pub fn register_edit_file(
     let root = pin(workspace)?;
     registry.register::<Input, _, _>(
         "edit_file",
-        "Edit a UTF-8 file in the workspace after the user approves the change: replace old_str with new_str, where old_str must occur exactly once (include surrounding lines to make it unique). With an empty old_str, create a new file containing new_str; existing files are never overwritten that way. Parent directories must already exist. Files up to 1048576 bytes. The user may deny a change.",
+        include_str!("../prompts/tools/edit_file.md").trim_end(),
         move |input: Input, context: ToolContext| edit(root.clone(), input, context),
     )
 }

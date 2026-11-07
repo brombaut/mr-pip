@@ -1,0 +1,1 @@
+Run a shell command with `bash -c` in the workspace, only after the user approves it. stdin is closed; 300 second timeout; stdout and stderr are each capped at 32768 bytes (truncation is reported). Returns exit_code, signal, stdout and stderr separately; a nonzero exit returns status "failed". The user may deny a command.

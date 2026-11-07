@@ -355,17 +355,9 @@ pub enum Ask<'a> {
     Compact,
 }
 
-const COMPACT_PROMPT: &str = "\
-Summarize this conversation so far so that it can continue from your summary alone; \
-the earlier messages will be removed. Do not call any tools. Include: the user's goals \
-and requests, decisions made, the current state of the work and what is left to do. \
-List every file created or edited and every command run that changed something \
-(bash or edit_file), with what it changed, since that record will otherwise be lost. \
-Keep exact names, paths, identifiers and error messages.";
+const COMPACT_PROMPT: &str = include_str!("../prompts/compact.md").trim_ascii_end();
 
-const COMPACT_NOTE: &str = "\
-The earlier conversation was compacted with /compact. Your next message is your summary \
-of it; continue from there.";
+const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md").trim_ascii_end();
 
 /// Run one user turn. Every event goes to the session log, then `on_event`.
 /// The first failed write cancels the turn; `finish` reports it.

@@ -175,7 +175,7 @@ pub fn register_list_files(
 ) -> Result<(), &'static str> {
     let root = pin(workspace)?;
     registry.register::<Input, _, _>("list_files",
-        "Recursively list workspace-relative regular files and directories (trailing '/'), sorted lexicographically, without confirmation. Optional path defaults to '.' (workspace root); otherwise no absolute paths or '.'/'..' segments. Never follow symlinks; skip symlinks and special files. List .git/, target/, node_modules/ and .venv/ but skip their descendants unless explicitly selected as path. At most 4096 scanned entries and 65536 output bytes; overflow returns an error with no partial entries, so select a smaller subdirectory. No truncation.",
+        include_str!("../prompts/tools/list_files.md").trim_end(),
         move |input, context: ToolContext| {
             let root = root.clone();
             async move {
