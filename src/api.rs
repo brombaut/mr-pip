@@ -104,7 +104,7 @@ pub struct MessagesRequest {
     pub messages: Vec<Message>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessagesResponse {
     pub id: String,
     #[serde(rename = "type")]
@@ -116,7 +116,7 @@ pub struct MessagesResponse {
     pub usage: Usage,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,

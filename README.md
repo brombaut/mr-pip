@@ -46,6 +46,7 @@ inference requests; conversation history stays in memory until you exit.
    model = "gpt-5"
    # api = "anthropic"   # default: responses (OpenAI Responses API)
    # max_tokens = 8192    # default: 4096
+   # sessions = off       # default: on (see "Saved sessions")
    ```
    `base_url`, `api_key` and `model` are required; a missing or blank one is named
    in a clear error with a nonzero exit. To use the local OpenCode router, set
@@ -53,7 +54,8 @@ inference requests; conversation history stays in memory until you exit.
 5. Run `mrpip` from any directory.
 
 Each setting can also come from an env var, which wins over the file:
-`MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`.
+`MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
+`MRPIP_SESSIONS`.
 A blank env var is ignored. The key is sent only to `base_url` (never to
 redirects), which must be HTTP(S) without embedded credentials, query, or
 fragment. `.env` files are ignored by Git but are **not** loaded by the
@@ -393,6 +395,47 @@ The API key is never logged. It only lives in the HTTP client, and `bash` and
 `code_search` run without `MRPIP_API_KEY` in their environment, so an approved
 `env` can't print it. Workspace files that hold secrets are a different matter:
 verbose prints whatever a tool reads.
+
+### Saved sessions (#41)
+
+Every session is written live to `~/.mrpip/sessions/<id>.jsonl`, where the id is
+the UTC start time plus the process id (`20261106-115045-1e721f`). Each event is
+appended as one JSON line the moment it happens, so a crash or Ctrl-C still
+leaves a complete log up to that point. On exit, mrpip prints
+`session saved: mrpip --resume <id>`.
+
+**The logs hold everything the model saw**: your messages, file contents, command
+output, edit text and search results. They never hold the API key or any auth
+header (a test checks this). The folder is created `0700` and each file `0600`;
+mrpip refuses to use a sessions folder other users can access. Set
+`sessions = off` (or `MRPIP_SESSIONS=off`) to save nothing.
+
+Every line has `ts` (Unix milliseconds) and `type`:
+
+| `type` | Fields |
+|---|---|
+| `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `tools`, `workspace` |
+| `user` | `text` |
+| `request` | `history_messages` (pair with the next `response` for latency) |
+| `response` | `reply`: the full reply, with `id`, `stop_reason`, `usage` and content |
+| `assistant_text` | `text` shown between tool rounds |
+| `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
+| `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`) |
+| `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
+| `turn` | `status` (`ok`, `error`, `interrupted`), `error`, and `messages`: the history this turn committed |
+
+`mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
+every `turn`'s `messages` as history, so failed turns are logged but never
+resent. The saved `api` must match: native history is bound to one protocol. A
+session that used `--tools` must be resumed with `--tools`. The model may change.
+
+For analysis, `jq` works directly:
+
+```sh
+cd ~/.mrpip/sessions
+jq -c 'select(.type=="tool_result") | [.name, .outcome.status]' *.jsonl | sort | uniq -c
+jq -s '[.[] | select(.type=="response") | .reply.usage.output_tokens] | add' 20261106-*.jsonl
+```
 
 ### End-to-end smoke (#20)
 

@@ -1,0 +1,271 @@
+//! Every chat is appended live to `~/.mrpip/sessions/<id>.jsonl` (#41): one JSON
+//! object per line, written with a single append as each event happens, so a
+//! crash still leaves a usable log. Every line has `ts` (Unix ms) and `type`:
+//! `session_start`/`resume` (settings, never the key), `user`, `request`,
+//! `response` (the full reply), `assistant_text`, `tool_call`, `approval`,
+//! `tool_result`, and `turn`. A `turn` line ends each user turn with its status
+//! and the history messages it committed; `--resume` replays exactly those.
+use crate::{
+    agent::AgentEvent,
+    api::Message,
+    tools::{Approval, ToolEvent},
+};
+use serde_json::{Value, json};
+use std::{
+    fmt, fs,
+    io::{self, Read, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const SESSIONS_PATH: &str = "~/.mrpip/sessions";
+
+pub struct Session {
+    file: fs::File,
+    pub id: String,
+}
+
+/// What a resumed session needs: its first line and the committed history.
+pub struct Resumed {
+    pub session: Session,
+    pub start: Value,
+    pub history: Vec<Message>,
+}
+
+impl Session {
+    /// Creates a new `0600` file (never reusing or following an existing one).
+    pub fn create(start: Value) -> Result<Self, SessionError> {
+        let dir = sessions_dir()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let id = format!("{}-{:x}", utc_stamp(now.as_secs()), std::process::id());
+        let file = fs::OpenOptions::new()
+            .append(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(format!("{id}.jsonl")))
+            .map_err(|_| SessionError::Unwritable)?;
+        let mut session = Self { file, id };
+        session
+            .record("session_start", start)
+            .map_err(|_| SessionError::Unwritable)?;
+        Ok(session)
+    }
+
+    /// `id` is a file stem from `~/.mrpip/sessions`, or `last` for the newest.
+    pub fn resume(id: &str) -> Result<Resumed, SessionError> {
+        let dir = sessions_dir()?;
+        let id = if id == "last" {
+            let mut ids: Vec<String> = fs::read_dir(&dir)
+                .map_err(|_| SessionError::Unreadable)?
+                .filter_map(|entry| {
+                    let name = entry.ok()?.file_name().into_string().ok()?;
+                    name.strip_suffix(".jsonl").map(str::to_owned)
+                })
+                .collect();
+            // Stems start with a UTC timestamp, so they sort by start time.
+            ids.sort();
+            ids.pop().ok_or(SessionError::NotFound)?
+        } else if id.is_empty() || id.starts_with('.') || id.contains('/') {
+            return Err(SessionError::NotFound);
+        } else {
+            id.to_owned()
+        };
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(dir.join(format!("{id}.jsonl")))
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => SessionError::NotFound,
+                _ => SessionError::Unreadable,
+            })?;
+        let metadata = file.metadata().map_err(|_| SessionError::Unreadable)?;
+        if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
+            return Err(SessionError::Permissions);
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text)
+            .map_err(|_| SessionError::Unreadable)?;
+        let (start, history) = parse(&text)?;
+        // A crash can leave a partial last line; don't glue the next record onto it.
+        if !text.is_empty() && !text.ends_with('\n') {
+            file.write_all(b"\n")
+                .map_err(|_| SessionError::Unwritable)?;
+        }
+        Ok(Resumed {
+            session: Self { file, id },
+            start,
+            history,
+        })
+    }
+
+    /// One `write` per line on an `O_APPEND` file: a line is never interleaved.
+    pub fn record(&mut self, kind: &str, fields: Value) -> io::Result<()> {
+        let mut line = json!({
+            "ts": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64,
+            "type": kind,
+        });
+        if let (Value::Object(line), Value::Object(fields)) = (&mut line, fields) {
+            line.extend(fields);
+        }
+        let mut line = line.to_string();
+        line.push('\n');
+        self.file.write_all(line.as_bytes())
+    }
+
+    pub fn record_event(&mut self, event: &AgentEvent<'_>) -> io::Result<()> {
+        match event {
+            AgentEvent::AssistantText(text) => self.record("assistant_text", json!({"text": text})),
+            AgentEvent::Request(messages) => {
+                self.record("request", json!({"history_messages": messages}))
+            }
+            AgentEvent::Response(reply) => self.record("response", json!({"reply": reply})),
+            AgentEvent::Tool(ToolEvent::Requested(call)) => self.record(
+                "tool_call",
+                json!({"name": call.name, "call_id": call.call_id, "arguments": call.arguments}),
+            ),
+            AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => self.record(
+                "tool_result",
+                json!({"name": call.name, "call_id": call.call_id, "outcome": outcome}),
+            ),
+        }
+    }
+
+    pub fn record_approval(&mut self, action: &str, approval: Approval) -> io::Result<()> {
+        let decision = format!("{approval:?}").to_ascii_lowercase();
+        self.record("approval", json!({"action": action, "decision": decision}))
+    }
+}
+
+/// First line must be `session_start`; history is every `turn`'s messages in
+/// order. Only an unterminated last line (a crash mid-write) may be malformed.
+fn parse(text: &str) -> Result<(Value, Vec<Message>), SessionError> {
+    let mut lines = text.split_terminator('\n').peekable();
+    let mut start = None;
+    let mut history = Vec::new();
+    while let Some(line) = lines.next() {
+        let last_partial = lines.peek().is_none() && !text.ends_with('\n');
+        let value: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(_) if last_partial => break,
+            Err(_) => return Err(SessionError::Corrupt),
+        };
+        match (value["type"].as_str(), &start) {
+            (Some("session_start"), None) => start = Some(value),
+            (_, None) => return Err(SessionError::Corrupt),
+            (Some("turn"), Some(_)) => {
+                let messages = serde_json::from_value::<Vec<Message>>(value["messages"].clone())
+                    .map_err(|_| SessionError::Corrupt)?;
+                history.extend(messages);
+            }
+            _ => {}
+        }
+    }
+    Ok((start.ok_or(SessionError::Corrupt)?, history))
+}
+
+/// `~/.mrpip/sessions`, created `0700`; refused if other users can access it.
+fn sessions_dir() -> Result<PathBuf, SessionError> {
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .ok_or(SessionError::NoHome)?;
+    let dir = PathBuf::from(home).join(".mrpip/sessions");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|_| SessionError::Unwritable)?;
+    let metadata = fs::symlink_metadata(&dir).map_err(|_| SessionError::Unwritable)?;
+    if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err(SessionError::Permissions);
+    }
+    Ok(dir)
+}
+
+/// `YYYYMMDD-HHMMSS` in UTC (Hinnant's civil-from-days), so ids sort by time.
+fn utc_stamp(secs: u64) -> String {
+    let (days, rem) = ((secs / 86400) as i64, secs % 86400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SessionError {
+    NoHome,
+    Unwritable,
+    Unreadable,
+    Permissions,
+    NotFound,
+    Corrupt,
+}
+
+impl fmt::Display for SessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let off = "(or set `sessions = off` in ~/.mrpip/config)";
+        match self {
+            Self::NoHome => write!(f, "cannot save the session: HOME is not set {off}"),
+            Self::Unwritable => write!(f, "cannot write to {SESSIONS_PATH} {off}"),
+            Self::Unreadable => write!(f, "cannot read the session in {SESSIONS_PATH}"),
+            Self::Permissions => write!(
+                f,
+                "{SESSIONS_PATH} holds conversation logs but other users can access it; run `chmod -R go= {SESSIONS_PATH}`"
+            ),
+            Self::NotFound => write!(
+                f,
+                "no such session; ids are the file names in {SESSIONS_PATH} without .jsonl, or `last`"
+            ),
+            Self::Corrupt => write!(f, "the saved session is malformed and cannot be resumed"),
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_stamp_matches_known_dates() {
+        assert_eq!(utc_stamp(0), "19700101-000000");
+        assert_eq!(utc_stamp(951_782_400), "20000229-000000");
+        assert_eq!(utc_stamp(1_793_965_845), "20261106-115045");
+    }
+
+    #[test]
+    fn parse_replays_turns_and_tolerates_only_a_partial_last_line() {
+        let start = r#"{"type":"session_start","api":"responses"}"#;
+        let turn = r#"{"type":"turn","status":"ok","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}"#;
+        let text = format!(
+            "{start}\n{{\"type\":\"user\",\"text\":\"hi\"}}\n{turn}\n{turn}\n{{\"type\":\"tu"
+        );
+        let (value, history) = parse(&text).unwrap();
+        assert_eq!(value["api"], "responses");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0], Message::user("hi"));
+        // The same garbage anywhere else, or a missing start line, is refused.
+        assert_eq!(
+            parse(&format!("{start}\n{{\"type\":\"tu\n{turn}\n")).err(),
+            Some(SessionError::Corrupt)
+        );
+        assert_eq!(
+            parse(&format!("{turn}\n")).err(),
+            Some(SessionError::Corrupt)
+        );
+        assert_eq!(parse("").err(), Some(SessionError::Corrupt));
+    }
+}

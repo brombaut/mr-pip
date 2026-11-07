@@ -138,6 +138,7 @@ async fn session(
             }
         },
         false,
+        None,
     );
     let driver = async move {
         watched.wait_for("request above? [y/N] ").await;

@@ -93,6 +93,11 @@ impl<C: MessagesClient> Agent<C> {
         &self.request.messages
     }
 
+    /// Continue a saved session (#41). History is native to one wire protocol.
+    pub fn set_history(&mut self, messages: Vec<Message>) {
+        self.request.messages = messages;
+    }
+
     pub async fn send_message(
         &mut self,
         text: impl Into<String>,

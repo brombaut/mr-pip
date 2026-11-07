@@ -43,6 +43,11 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   inputs/outcomes plus API request/response metadata, as one JSON line each on
   stderr. `bash` and `rg` children run without `MRPIP_API_KEY`
   (`tests/tool_env.rs`, a separate binary because it mutates the env).
+- **Saved sessions** (#41, `src/session.rs`): every chat is appended live to
+  `~/.mrpip/sessions/<id>.jsonl` (dir `0700`, files `0600`, never the key), one
+  JSON event per line, recorded from `run_chat_with_prompts`. `turn` lines carry
+  committed history; `--resume ID|last` replays them. `sessions = off` disables
+  it. Tests that don't cover sessions set `MRPIP_SESSIONS=off`.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that
@@ -79,14 +84,14 @@ Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
 not planned: there's no key, and the OpenCode router has no `/v1/messages`. The
 Anthropic client has still never handled a real response. #42 (rename to Mr. Pip)
 merged on 2026-11-06, and #38 (installable CLI,
-`~/.mrpip/config`, `--opencode` removed) landed the same day.
+`~/.mrpip/config`, `--opencode` removed) and #41 (saved and resumable sessions)
+landed the same day.
 
-1. **#41: save sessions** as JSONL under `~/.mrpip/sessions/` (`0700`/`0600`,
-   never the key). Tee from `display_event` in `src/terminal.rs`.
-2. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
+1. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
    small (styled stderr) before reaching for ratatui; stay pipe-friendly.
-3. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
-4. **#31: subagents.** Future work; design notes only.
+2. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
+   Log it as a `turn` with `status: "cancelled"` and no committed messages.
+3. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas
 

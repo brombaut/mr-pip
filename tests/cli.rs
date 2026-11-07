@@ -8,6 +8,7 @@ fn command() -> Command {
         .env("MRPIP_API_KEY", "offline-test-key")
         .env("MRPIP_MODEL", "test-model")
         .env_remove("MRPIP_MAX_TOKENS")
+        .env("MRPIP_SESSIONS", "off")
         .env("HOME", "/nonexistent-mrpip-home");
     command
 }
@@ -54,6 +55,18 @@ fn valid_output_budget_reaches_anthropic_chat_without_an_api_call() {
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     assert_eq!(output.stdout, b"You: \n");
+}
+
+#[test]
+fn sessions_setting_is_validated_and_resume_needs_it_on() {
+    let output = command().env("MRPIP_SESSIONS", "maybe").output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("must be `on` or `off`"));
+    let output = command().args(["--resume", "last"]).output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("sessions = on"));
+    let output = command().arg("--resume").output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--resume requires"));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
+use crate::session::Session;
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
 use serde_json::json;
 use std::cell::RefCell;
@@ -81,13 +82,26 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let (_, mut prompts) = mpsc::channel(1);
-    run_chat_with_prompts(agent, input, &mut prompts, output, errors, shutdown, false).await
+    run_chat_with_prompts(
+        agent,
+        input,
+        &mut prompts,
+        output,
+        errors,
+        shutdown,
+        false,
+        None,
+    )
+    .await
 }
 
 /// Cancel input/inference promptly, but await active tool finalization before
 /// shutdown. Never drop dispatch: cancellation does not roll back side effects.
 /// Approval prompts read the same input, so only `y`/`yes` typed AFTER the prompt
 /// appears approves; earlier type-ahead is discarded, never taken as an answer.
+/// With a session, every event is also appended to its log as it happens (#41);
+/// a failed log write stops the chat like a failed display write.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
     input: &mut Receiver<io::Result<String>>,
@@ -96,6 +110,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     errors: &mut E,
     shutdown: impl Future<Output = ()>,
     verbose: bool,
+    mut session: Option<&mut Session>,
 ) -> io::Result<()> {
     tokio::pin!(shutdown);
     loop {
@@ -119,16 +134,25 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
         if line.trim().is_empty() {
             continue;
         }
+        if let Some(session) = session.as_deref_mut() {
+            session.record("user", json!({"text": line}))?;
+        }
+        let committed = agent.history().len();
         let cancellation = Cancellation::default();
         let mut display_error = None;
         let (response, interrupted) = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
-            let terminal = RefCell::new((&mut *output, &mut *errors));
+            let terminal = RefCell::new((&mut *output, &mut *errors, session.as_deref_mut()));
             let mut events = |event: AgentEvent<'_>| {
-                let (output, errors) = &mut *terminal.borrow_mut();
+                let (output, errors, session) = &mut *terminal.borrow_mut();
+                let logged = match session {
+                    Some(session) => session.record_event(&event),
+                    None => Ok(()),
+                };
                 if display_error.is_none()
-                    && let Err(error) = display_event(event, verbose, *output, *errors)
+                    && let Err(error) =
+                        logged.and_then(|()| display_event(event, verbose, *output, *errors))
                 {
                     display_error = Some(error);
                     cancellation.cancel();
@@ -155,7 +179,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             discarded += 1;
                         }
                         {
-                            let (_, errors) = &mut *terminal.borrow_mut();
+                            let (_, errors, _) = &mut *terminal.borrow_mut();
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
@@ -177,15 +201,31 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                                 _ => Approval::Unavailable,
                             },
                         };
-                        if approval != Approval::Approved {
-                            let (_, errors) = &mut *terminal.borrow_mut();
-                            writeln!(errors, "not approved")?;
+                        {
+                            let (_, errors, session) = &mut *terminal.borrow_mut();
+                            if let Some(session) = session {
+                                session.record_approval(&action, approval)?;
+                            }
+                            if approval != Approval::Approved {
+                                writeln!(errors, "not approved")?;
+                            }
                         }
                         let _ = reply.send(approval);
                     }
                 }
             }
         };
+        if let Some(session) = session.as_deref_mut() {
+            let (status, error) = match (&response, interrupted) {
+                (_, true) => ("interrupted", None),
+                (Ok(_), false) => ("ok", None),
+                (Err(error), false) => ("error", Some(error.to_string())),
+            };
+            session.record(
+                "turn",
+                json!({"status": status, "error": error, "messages": &agent.history()[committed..]}),
+            )?;
+        }
         if let Some(error) = display_error {
             return Err(error);
         }

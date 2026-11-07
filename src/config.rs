@@ -5,12 +5,13 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
 
 /// (file key, env var) for every setting the config file may hold.
-const SETTINGS: [(&str, &str); 5] = [
+const SETTINGS: [(&str, &str); 6] = [
     ("api", "MRPIP_API"),
     ("base_url", "MRPIP_BASE_URL"),
     ("api_key", "MRPIP_API_KEY"),
     ("model", "MRPIP_MODEL"),
     ("max_tokens", "MRPIP_MAX_TOKENS"),
+    ("sessions", "MRPIP_SESSIONS"),
 ];
 
 /// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
@@ -92,6 +93,15 @@ pub fn max_tokens(file: &ConfigFile) -> Result<u32, ConfigError> {
     }
 }
 
+/// Whether to save sessions under ~/.mrpip/sessions: `on` (default) or `off`.
+pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
+    match lookup(&|name| env::var(name).ok(), file, "sessions").as_deref() {
+        Some("on") | None => Ok(true),
+        Some("off") => Ok(false),
+        Some(_) => Err(ConfigError::InvalidSessions),
+    }
+}
+
 fn parse_max_tokens(value: Option<&str>) -> Result<u32, ConfigError> {
     let Some(value) = value else {
         return Ok(DEFAULT_MAX_TOKENS);
@@ -159,6 +169,7 @@ pub enum ConfigError {
     InvalidApi,
     InvalidModel,
     InvalidMaxTokens,
+    InvalidSessions,
     FileUnreadable,
     FilePermissions,
     FileSyntax(usize),
@@ -187,6 +198,10 @@ impl fmt::Display for ConfigError {
                 f,
                 "MRPIP_MAX_TOKENS (or max_tokens in {CONFIG_PATH}) must be an integer from 1 to 4294967295 (digits only); the provider may impose a lower limit"
             ),
+            Self::InvalidSessions => write!(
+                f,
+                "sessions (MRPIP_SESSIONS or {CONFIG_PATH}) must be `on` or `off`"
+            ),
             Self::FileUnreadable => write!(f, "cannot read {CONFIG_PATH}"),
             Self::FilePermissions => write!(
                 f,
@@ -197,7 +212,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model or max_tokens"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, max_tokens or sessions"
             ),
         }
     }

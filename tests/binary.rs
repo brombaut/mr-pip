@@ -39,7 +39,8 @@ impl Scratch {
             .env("MRPIP_BASE_URL", &self.1)
             .env("MRPIP_API_KEY", "test-key")
             .env("MRPIP_MODEL", "auto")
-            .env_remove("MRPIP_MAX_TOKENS");
+            .env_remove("MRPIP_MAX_TOKENS")
+            .env("MRPIP_SESSIONS", "off");
         command
     }
 }
@@ -423,4 +424,134 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         };
         assert!(String::from_utf8_lossy(message).contains("mrpip [--verbose]"));
     }
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn sessions_are_logged_live_privately_without_the_key_and_resume_replays_history() {
+    use serde_json::{Value, json};
+    use std::{
+        io::Write,
+        os::unix::fs::PermissionsExt,
+        process::Stdio,
+        sync::{Arc, atomic::AtomicUsize},
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    let call = json!({"type":"function_call", "id":"fc_1", "call_id":"c1", "name":"read_file", "arguments":json!({"path":"fixture.txt"}).to_string()});
+    let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"SESSION_OK"}]});
+    let count = Arc::new(AtomicUsize::new(0));
+    let index = count.clone();
+    Mock::given(method("POST")).respond_with(move |_: &wiremock::Request| {
+        let output = if index.fetch_add(1, Ordering::SeqCst) == 0 { call.clone() } else { text.clone() };
+        ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":[output], "usage":{"input_tokens":1,"output_tokens":1}}))
+    }).mount(&server).await;
+    let scratch = Arc::new(Scratch::new(&server.uri()));
+    let workspace = scratch.0.join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("fixture.txt"), "synthetic-marker").unwrap();
+    let run = |args: &'static [&'static str], input: &'static [u8]| {
+        let (scratch, workspace) = (scratch.clone(), workspace.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut child = scratch
+                .command()
+                .env("MRPIP_SESSIONS", "on")
+                .args(args)
+                .current_dir(&workspace)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(input).unwrap();
+            child.wait_with_output().unwrap()
+        })
+    };
+    let output = run(&["--tools"], b"Read fixture\n").await.unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let id = stderr
+        .lines()
+        .last()
+        .and_then(|line| line.strip_prefix("session saved: mrpip --resume "))
+        .unwrap()
+        .to_owned();
+    let dir = scratch.0.join(".mrpip/sessions");
+    let file = dir.join(format!("{id}.jsonl"));
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let log = fs::read_to_string(&file).unwrap();
+    assert!(
+        !log.contains("test-key"),
+        "the API key must never be logged"
+    );
+    assert!(!log.to_ascii_lowercase().contains("authorization"));
+    let lines: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let types: Vec<&str> = lines
+        .iter()
+        .map(|line| line["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "session_start",
+            "user",
+            "request",
+            "response",
+            "tool_call",
+            "tool_result",
+            "request",
+            "response",
+            "turn"
+        ]
+    );
+    assert!(lines.iter().all(|line| line["ts"].is_u64()));
+    assert_eq!(lines[0]["api"], "responses");
+    assert_eq!(lines[0]["tools"], true);
+    assert_eq!(lines[5]["outcome"]["output"]["content"], "synthetic-marker");
+    assert_eq!(lines[8]["status"], "ok");
+    assert_eq!(lines[8]["messages"].as_array().unwrap().len(), 4);
+
+    // A tools session needs --tools to resume; a loose sessions dir is refused.
+    let output = run(&["--resume", "last"], b"").await.unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--tools"));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = run(&["--tools", "--resume", "last"], b"").await.unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("chmod"));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Resume appends to the same file and sends the saved history first.
+    let output = run(&["--tools", "--resume", "last"], b"Again\n")
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Assistant: SESSION_OK"));
+    let request = server.received_requests().await.unwrap().pop().unwrap();
+    let body = String::from_utf8(request.body).unwrap();
+    for earlier in [
+        "Read fixture",
+        "function_call_output",
+        "synthetic-marker",
+        "Again",
+    ] {
+        assert!(body.contains(earlier), "resumed request lacks {earlier}");
+    }
+    let log = fs::read_to_string(&file).unwrap();
+    assert!(log.lines().any(|line| line.contains(r#""type":"resume""#)));
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 }

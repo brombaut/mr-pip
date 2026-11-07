@@ -3,24 +3,27 @@ use mr_pip::{
     api::AnthropicClient,
     bash::register_bash,
     code_search::register_code_search,
-    config::{Api, Config, ConfigFile, max_tokens},
+    config::{Api, Config, ConfigFile, max_tokens, sessions_enabled},
     edit_file::register_edit_file,
     list_files::register_list_files,
     read_file::register_read_file,
     responses::ResponsesClient,
+    session::Session,
     terminal::{Prompt, TerminalConfirmation, run_chat_with_prompts, spawn_input},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
+use serde_json::json;
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--tools [--workspace PATH]]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: mrpip [--verbose] [--tools [--workspace PATH]] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.";
 
 #[derive(Default)]
 struct Options {
     tools: bool,
     verbose: bool,
     workspace: Option<PathBuf>,
+    resume: Option<String>,
 }
 
 fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
@@ -37,8 +40,17 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
                 .filter(|path| !path.is_empty() && !path.to_string_lossy().starts_with("--"))
                 .ok_or("--workspace requires a nonempty directory path")?;
             options.workspace = Some(path.into());
+        } else if arg == "--resume" && options.resume.is_none() {
+            let id = args
+                .next()
+                .and_then(|id| id.into_string().ok())
+                .filter(|id| !id.is_empty() && !id.starts_with("--"))
+                .ok_or("--resume requires a session id or `last`")?;
+            options.resume = Some(id);
         } else {
-            return Err("usage: mrpip [--verbose] [--tools [--workspace PATH]] (see --help)");
+            return Err(
+                "usage: mrpip [--verbose] [--tools [--workspace PATH]] [--resume ID] (see --help)",
+            );
         }
     }
     if options.workspace.is_some() && !options.tools {
@@ -67,6 +79,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let options = options(args)?;
     let file = ConfigFile::load()?;
     let max_tokens = max_tokens(&file)?;
+    let save = sessions_enabled(&file)?;
+    if options.resume.is_some() && !save {
+        return Err("--resume needs sessions = on".into());
+    }
     // Validate and pin authority before discovery or any inference request.
     let (confirmation, mut prompts) = TerminalConfirmation::new();
     let tools = if options.tools {
@@ -92,24 +108,59 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let config = Config::load(&file)?;
+    let api = match config.api {
+        Api::Anthropic => "anthropic",
+        Api::Responses => "responses",
+    };
+    // Settings only: the key and auth headers are never written.
+    let settings = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "api": api,
+        "base_url": config.base_url,
+        "model": config.model,
+        "max_tokens": max_tokens,
+        "tools": tools.is_some(),
+        "workspace": tools.as_ref().map(|(_, context)| &context.workspace),
+    });
+    let mut history = Vec::new();
+    let session = match (&options.resume, save) {
+        (Some(id), _) => {
+            let mut resumed = Session::resume(id)?;
+            if resumed.start["api"] != api {
+                return Err(
+                    "that session used a different api; history is native to one protocol".into(),
+                );
+            }
+            if resumed.start["tools"] == true && tools.is_none() {
+                return Err("that session used --tools; resume it with --tools".into());
+            }
+            resumed.session.record("resume", settings)?;
+            history = resumed.history;
+            Some(resumed.session)
+        }
+        (None, true) => Some(Session::create(settings)?),
+        (None, false) => None,
+    };
     match (config.api, tools) {
         (Api::Anthropic, Some(_)) => {
             Err("--tools requires api = responses; the anthropic API is text-only".into())
         }
         (Api::Anthropic, None) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
-            let agent = Agent::new(client, config.model, max_tokens);
-            chat(agent, &mut prompts, options.verbose).await
+            let mut agent = Agent::new(client, config.model, max_tokens);
+            agent.set_history(history);
+            chat(agent, &mut prompts, options.verbose, session).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
-            let agent = match tools {
+            let mut agent = match tools {
                 Some((registry, context)) => {
                     Agent::with_tools(client, config.model, max_tokens, registry, context)?
                 }
                 None => Agent::new(client, config.model, max_tokens),
             };
-            chat(agent, &mut prompts, options.verbose).await
+            agent.set_history(history);
+            chat(agent, &mut prompts, options.verbose, session).await
         }
     }
 }
@@ -118,6 +169,7 @@ async fn chat<C: MessagesClient>(
     mut agent: Agent<C>,
     prompts: &mut Receiver<Prompt>,
     verbose: bool,
+    mut session: Option<Session>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
@@ -134,7 +186,11 @@ async fn chat<C: MessagesClient>(
         &mut io::stderr(),
         shutdown,
         verbose,
+        session.as_mut(),
     )
     .await?;
+    if let Some(session) = session {
+        eprintln!("session saved: mrpip --resume {}", session.id);
+    }
     Ok(())
 }
