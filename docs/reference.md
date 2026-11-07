@@ -212,11 +212,12 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   request or tool runs, a spinner on stderr shows what's happening and the elapsed
   time. Messages are separated by blank lines; each reply starts with an orange
   `●` and its lines are indented beside it, and tool lines hang dim under the turn
-  (`⎿`). Each turn ends with a dim caption: tokens in, tokens out and time. A dim
-  status bar sits under the prompt, the spinner and approval questions: model,
-  workspace (or `tools off`), session id, the session's tokens and, with
-  `context_window` set, how full the context is, plus a hint for the keys that
-  work right now. It's redrawn in place (and on resize) rather than printed, so
+  (`⎿`). Each turn ends with a dim caption: tokens in, tokens out and time. The prompt
+  sits between two dim rules, like an input box; after Enter only the plain
+  `> message` line stays. A dim two-line status bar sits under the input box, the
+  spinner and approval questions: model, workspace (or `tools off`) and session
+  id on the first line; the session's tokens and, with `context_window` set, how
+  full the context is on the second, plus a hint for the keys that work right now. It's redrawn in place (and on resize) rather than printed, so
   scrollback only holds the conversation (#53). `NO_COLOR` (or `TERM=dumb`)
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output
   is the plain text shown above, with no banner, spinner or footer (#39). The

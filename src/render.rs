@@ -135,30 +135,47 @@ pub fn short_path(path: &std::path::Path) -> String {
     }
 }
 
-/// The dim status bar under the prompt or spinner (#53): `items` on the left,
-/// `hint` pushed right when it fits, cut to `width` so it never wraps.
+/// The dim two-line status bar under the input box, spinner or approval
+/// question (#53): `items` one per line, `hint` pushed right on the second when
+/// it fits, each line cut to `width` so it never wraps.
 /// ponytail: one char = one column; wide characters can still wrap it.
-pub(crate) fn status_bar(style: Style, items: &str, hint: &str, width: usize) -> String {
-    // Controls (even newlines) would break the one-line region.
-    let items: String = items
-        .chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
-        .collect();
+pub(crate) fn status_bar(style: Style, items: &[String; 2], hint: &str, width: usize) -> String {
     // Two columns of indent; the last column stays free so no terminal wraps.
     let room = width.saturating_sub(3);
-    let used = items.chars().count() + hint.chars().count();
-    let line = if !hint.is_empty() && used + 3 <= room {
-        format!("{items}{}{hint}", " ".repeat(room - used))
-    } else {
-        items.chars().take(room).collect()
+    let line = |items: &str, hint: &str| {
+        // Controls (even newlines) would break the fixed-height region.
+        let items: String = items
+            .chars()
+            .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+            .collect();
+        let used = items.chars().count() + hint.chars().count();
+        let line: String = if !hint.is_empty() && used + 3 <= room {
+            format!("{items}{}{hint}", " ".repeat(room - used))
+        } else {
+            items.chars().take(room).collect()
+        };
+        format!("{}  {line}{}", style.paint(DIM), style.paint(RESET))
     };
-    format!("{}  {line}{}", style.paint(DIM), style.paint(RESET))
+    format!("{}\n{}", line(&items[0], ""), line(&items[1], hint))
 }
 
-/// A prompt with the status bar under it: reserves the row below (scrolling if
-/// at the bottom), draws the bar there, and leaves the cursor after `prompt`.
-pub(crate) fn live_prompt(prompt: &str, bar: &str) -> String {
-    format!("{CLEAR_LIVE}\n{bar}\x1b[1A\r{prompt}")
+/// A dim full-width line, above and below the input box.
+pub(crate) fn rule(style: Style, width: usize) -> String {
+    format!(
+        "{}{}{}",
+        style.paint(DIM),
+        "─".repeat(width),
+        style.paint(RESET)
+    )
+}
+
+/// Draws a live region and leaves the cursor after `prompt`: `above` (empty,
+/// or rows each ending in a newline), the prompt row, then `below`. The rows
+/// below are reserved by printing them (scrolling if at the bottom), then the
+/// cursor goes back up, so later redraws never scroll.
+pub(crate) fn live_prompt(above: &str, prompt: &str, below: &str) -> String {
+    let rows = below.matches('\n').count() + 1;
+    format!("{CLEAR_LIVE}{above}\n{below}\x1b[{rows}A\r{prompt}")
 }
 
 /// Reply text, neutralized first; with color, light markdown styling on top.
@@ -572,12 +589,22 @@ mod tests {
     fn status_bar_fits_the_width_and_drops_the_hint_first() {
         let style = Style::default();
         assert_eq!(
-            status_bar(style, "m · ~/w", "esc", 20),
-            "  m · ~/w       esc"
+            status_bar(style, &["m · ~/w".into(), "9 tokens".into()], "esc", 20),
+            "  m · ~/w\n  9 tokens      esc"
         );
-        assert_eq!(status_bar(style, "m · ~/w", "esc", 12), "  m · ~/w");
-        assert_eq!(status_bar(style, "model\nx", "", 8), "  model");
-        assert_eq!(status_bar(style, "a\nb", "", 80), "  a\u{fffd}b");
+        assert_eq!(
+            status_bar(style, &["model\nx".into(), "a".into()], "esc", 8),
+            "  model\n  a"
+        );
+        assert_eq!(
+            status_bar(style, &["a\nb".into(), String::new()], "", 80),
+            "  a\u{fffd}b\n  "
+        );
+        // Three rows below the prompt row: the cursor comes back up three.
+        assert_eq!(
+            live_prompt("-\n", "> ", "-\nb\nc"),
+            "\r\x1b[J-\n\n-\nb\nc\x1b[3A\r> "
+        );
     }
 
     #[test]

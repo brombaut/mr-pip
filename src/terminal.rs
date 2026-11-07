@@ -6,7 +6,7 @@ use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     CLEAR_LIVE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, live_prompt,
-    prompt_text, reply_block, running_label, short_path, status_bar,
+    prompt_text, reply_block, rule, running_label, short_path, status_bar,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -36,19 +36,22 @@ const IDLE_HINT: &str = "/help for commands";
 const BUSY_HINT: &str = "esc to cancel";
 const APPROVAL_HINT: &str = "y/n · esc denies";
 
-/// The status bar's left side: model, workspace (or tools off), session, usage.
-fn status_items<C: MessagesClient>(agent: &Agent<C>, options: &ChatOptions) -> String {
+/// The status bar's lines: where (model, workspace or tools off, session),
+/// then how much (tokens and context share).
+fn status_items<C: MessagesClient>(agent: &Agent<C>, options: &ChatOptions) -> [String; 2] {
     let settings = &options.settings;
-    let mut items = vec![agent.model().to_owned()];
+    let mut place = vec![agent.model().to_owned()];
     match settings["workspace"].as_str() {
-        Some(path) if settings["tools"] == true => items.push(short_path(Path::new(path))),
-        _ => items.push("tools off".into()),
+        Some(path) if settings["tools"] == true => place.push(short_path(Path::new(path))),
+        _ => place.push("tools off".into()),
     }
     if let Some(session) = &options.session {
-        items.push(session.id.clone());
+        place.push(session.id.clone());
     }
-    items.push(options.stats.brief(settings["context_window"].as_u64()));
-    items.join(" · ")
+    [
+        place.join(" · "),
+        options.stats.brief(settings["context_window"].as_u64()),
+    ]
 }
 
 /// Terminal columns, read fresh for every draw so resizes are picked up.
@@ -114,18 +117,20 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     let mut editor = Editor::default();
     let mut input_open = true;
     let mut first = true;
+    let prompt = format!("{}>{} ", style.paint(USER), style.paint(RESET));
     loop {
         if style.tty {
             // A blank line between whatever came last and the next prompt.
             if !first {
                 writeln!(output)?;
             }
-            let prompt = format!("{}>{} ", style.paint(USER), style.paint(RESET));
-            let items = status_items(agent, options);
+            // The input box: rules above and below the prompt, the bar under it.
+            let (rule, width) = (rule(style, width()), width());
+            let bar = status_bar(style, &status_items(agent, options), IDLE_HINT, width);
             write!(
                 output,
                 "{}",
-                live_prompt(&prompt, &status_bar(style, &items, IDLE_HINT, width()))
+                live_prompt(&format!("{rule}\n"), &prompt, &format!("{rule}\n{bar}"))
             )?;
         } else {
             write!(output, "You: ")?;
@@ -142,9 +147,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 biased;
                 _ = &mut shutdown => None,
                 _ = resized(&mut winch) => {
-                    // Redraw the bar for the new width; the cursor stays put.
-                    let bar = status_bar(style, &status_items(agent, options), IDLE_HINT, width());
-                    write!(output, "\x1b7\x1b[1B\r\x1b[2K{bar}\x1b8")?;
+                    // Redraw the rules and bar for the new width; the cursor stays put.
+                    let (rule, width) = (rule(style, width()), width());
+                    let bar = status_bar(style, &status_items(agent, options), IDLE_HINT, width);
+                    write!(
+                        output,
+                        "\x1b7\x1b[1A\r\x1b[2K{rule}\x1b8\x1b7\x1b[1B\r\x1b[J{rule}\n{bar}\x1b8"
+                    )?;
                     output.flush()?;
                     continue;
                 }
@@ -157,9 +166,9 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             };
             match editor.key(key) {
                 Edit::Submit(line) => {
-                    // Onto the status bar's row, which goes: output prints there.
+                    // The box goes; the message stays in scrollback as a plain `> ` line.
                     // Flushed now: stdout buffers past the newline, and stderr may print next.
-                    write!(output, "\n{CLEAR_LIVE}")?;
+                    writeln!(output, "\x1b[1A{CLEAR_LIVE}{prompt}{}", display_text(&line))?;
                     output.flush()?;
                     break Some(line);
                 }
@@ -168,9 +177,11 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             }
         };
         let Some(line) = line else {
-            writeln!(output)?;
             if style.tty {
-                write!(output, "{CLEAR_LIVE}")?;
+                // Leave the screen as it was before the box.
+                write!(output, "\x1b[1A{CLEAR_LIVE}")?;
+            } else {
+                writeln!(output)?;
             }
             output.flush()?;
             return Ok(());
@@ -284,17 +295,17 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                     _ = ticker.tick(), if style.tty && !interrupted => {
                         let (_, errors) = &mut *terminal.borrow_mut();
                         frame += 1;
-                        // Spinner, then the bar; the cursor goes back to the spinner row.
-                        write!(
-                            errors,
-                            "{CLEAR_LIVE}{}  {} {}… {:.1}s{}\n{}\x1b[1A\r",
+                        // Spinner, then the bar; the cursor stays on the spinner row.
+                        let line = format!(
+                            "{}  {} {}… {:.1}s{}",
                             style.paint(DIM),
                             SPINNER[frame % SPINNER.len()],
                             spinner.get().1,
                             started.elapsed().as_secs_f32(),
                             style.paint(RESET),
-                            status_bar(style, &items, BUSY_HINT, width()),
-                        )?;
+                        );
+                        let bar = status_bar(style, &items, BUSY_HINT, width());
+                        write!(errors, "{}", live_prompt("", &line, &bar))?;
                         errors.flush()?;
                         spinner.set((true, spinner.get().1));
                     }
@@ -321,7 +332,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                                 Some((head, question)) if style.tty => write!(
                                     errors,
                                     "{head}\n{}",
-                                    live_prompt(question, &status_bar(style, &items, APPROVAL_HINT, width()))
+                                    live_prompt("", question, &status_bar(style, &items, APPROVAL_HINT, width()))
                                 )?,
                                 _ => write!(errors, "{text}")?,
                             }
