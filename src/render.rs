@@ -24,6 +24,21 @@ pub(crate) const CLEAR_LINE: &str = "\r\x1b[2K";
 pub(crate) const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 impl Style {
+    /// Plain output unless every stream is a terminal: scripts and pipes stay clean.
+    pub fn detect(verbose: bool) -> Self {
+        use std::io::IsTerminal;
+        let tty =
+            io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal();
+        let env = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+        Self {
+            verbose,
+            tty,
+            color: tty
+                && env("NO_COLOR").is_none()
+                && env("TERM").is_none_or(|term| term != "dumb"),
+        }
+    }
+
     pub(crate) fn paint(&self, code: &'static str) -> &'static str {
         if self.color { code } else { "" }
     }
@@ -61,7 +76,8 @@ const PIP_ASCII: [&str; 5] = [
     r" (  | |  )~",
 ];
 
-/// The start screen: Pip beside `info` lines. Shown once, only on a terminal.
+/// The start screen: Pip beside `info` lines, the first one bold. Shown once,
+/// only on a terminal.
 pub fn banner(color: bool, info: &[String]) -> String {
     let art: Vec<String> = if color {
         let pixel = |c: u8| match c {
@@ -94,9 +110,12 @@ pub fn banner(color: bool, info: &[String]) -> String {
     let mut text = String::new();
     for (row, line) in art.iter().enumerate() {
         text += line;
-        if let Some(info) = row.checked_sub(offset).and_then(|i| info.get(i)) {
+        if let Some(i) = row.checked_sub(offset).filter(|i| *i < info.len()) {
             text += "   ";
-            text += info;
+            match i {
+                0 if color => text += &format!("\x1b[1m{}{RESET}", info[0]),
+                _ => text += &info[i],
+            }
         }
         text += "\n";
     }
@@ -496,7 +515,13 @@ mod tests {
         assert!(plain.lines().nth(1).unwrap().ends_with("   Mr. Pip v1"));
         let colored = banner(true, &info);
         assert_eq!(colored.lines().count(), PIP.len() / 2);
-        assert!(colored.lines().nth(3).unwrap().ends_with("   Mr. Pip v1"));
+        assert!(
+            colored
+                .lines()
+                .nth(3)
+                .unwrap()
+                .ends_with("   \x1b[1mMr. Pip v1\x1b[0m")
+        );
         assert!(colored.contains("\x1b[38;5;208m"));
     }
 
