@@ -114,7 +114,7 @@ merged on 2026-11-06, and #38 (installable CLI,
 frontend-neutral core and rendering lives in `src/render.rs`. #44's first set of
 slash commands landed the same day.
 
-1. **`/compact`** (follow-up to #44): needs a design for summarizing native
+1. **#46: `/compact`** (follow-up to #44): needs a design for summarizing native
    Responses history.
 2. **#31: subagents.** Future work; design notes only.
 
