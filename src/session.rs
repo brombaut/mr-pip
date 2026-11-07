@@ -7,7 +7,7 @@
 //! and the history messages it committed; `--resume` replays exactly those.
 use crate::{
     agent::AgentEvent,
-    api::Message,
+    api::{Message, Usage},
     tools::{Approval, ToolEvent},
 };
 use serde_json::{Value, json};
@@ -26,11 +26,13 @@ pub struct Session {
     pub id: String,
 }
 
-/// What a resumed session needs: its first line and the committed history.
+/// What a resumed session needs: its first line, the committed history, and
+/// the usage of every request it logged (for `/usage`, #47).
 pub struct Resumed {
     pub session: Session,
     pub start: Value,
     pub history: Vec<Message>,
+    pub usage: Vec<Usage>,
 }
 
 impl Session {
@@ -79,7 +81,7 @@ impl Session {
         let mut text = String::new();
         file.read_to_string(&mut text)
             .map_err(|_| SessionError::Unreadable)?;
-        let (start, history) = parse(&text)?;
+        let (start, history, usage) = parse(&text)?;
         // A crash can leave a partial last line; don't glue the next record onto it.
         if !text.is_empty() && !text.ends_with('\n') {
             file.write_all(b"\n")
@@ -89,6 +91,7 @@ impl Session {
             session: Self { file, id },
             start,
             history,
+            usage,
         })
     }
 
@@ -159,10 +162,12 @@ impl Session {
 
 /// First line must be `session_start`; history is every `turn`'s messages in
 /// order. Only an unterminated last line (a crash mid-write) may be malformed.
-fn parse(text: &str) -> Result<(Value, Vec<Message>), SessionError> {
+/// Usage is only for display, so a `response` line without it is skipped.
+fn parse(text: &str) -> Result<(Value, Vec<Message>, Vec<Usage>), SessionError> {
     let mut lines = text.split_terminator('\n').peekable();
     let mut start = None;
     let mut history = Vec::new();
+    let mut usage = Vec::new();
     while let Some(line) = lines.next() {
         let last_partial = lines.peek().is_none() && !text.ends_with('\n');
         let value: Value = match serde_json::from_str(line) {
@@ -178,10 +183,13 @@ fn parse(text: &str) -> Result<(Value, Vec<Message>), SessionError> {
                     .map_err(|_| SessionError::Corrupt)?;
                 history.extend(messages);
             }
+            (Some("response"), Some(_)) => {
+                usage.extend(serde_json::from_value(value["reply"]["usage"].clone()).ok());
+            }
             _ => {}
         }
     }
-    Ok((start.ok_or(SessionError::Corrupt)?, history))
+    Ok((start.ok_or(SessionError::Corrupt)?, history, usage))
 }
 
 /// Session ids, oldest first: stems start with a UTC timestamp, so they sort by time.
@@ -293,7 +301,7 @@ mod tests {
         let text = format!(
             "{start}\n{{\"type\":\"user\",\"text\":\"hi\"}}\n{turn}\n{turn}\n{{\"type\":\"tu"
         );
-        let (value, history) = parse(&text).unwrap();
+        let (value, history, _) = parse(&text).unwrap();
         assert_eq!(value["api"], "responses");
         assert_eq!(history.len(), 2);
         assert_eq!(history[0], Message::user("hi"));
@@ -307,5 +315,17 @@ mod tests {
             Some(SessionError::Corrupt)
         );
         assert_eq!(parse("").err(), Some(SessionError::Corrupt));
+    }
+
+    #[test]
+    fn parse_collects_logged_usage_and_skips_lines_without_it() {
+        let text = concat!(
+            "{\"type\":\"session_start\"}\n",
+            "{\"type\":\"response\",\"reply\":{\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n",
+            "{\"type\":\"response\",\"reply\":{}}\n",
+        );
+        let (_, _, usage) = parse(text).unwrap();
+        assert_eq!(usage.len(), 1);
+        assert_eq!((usage[0].input_tokens, usage[0].output_tokens), (4, 2));
     }
 }

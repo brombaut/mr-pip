@@ -3,7 +3,7 @@ use crate::api::{
 };
 use crate::{
     responses::{self, ResponsesClient},
-    tools::{Cancellation, ToolContext, ToolEvent, ToolRegistry},
+    tools::{Cancellation, ToolContext, ToolDefinition, ToolEvent, ToolRegistry},
 };
 use std::{collections::HashSet, future::Future};
 
@@ -102,6 +102,13 @@ impl<C: MessagesClient> Agent<C> {
     /// Continue a saved session (#41). History is native to one wire protocol.
     pub fn set_history(&mut self, messages: Vec<Message>) {
         self.request.messages = messages;
+    }
+
+    /// Empty when tools are off.
+    pub fn tool_definitions(&self) -> impl Iterator<Item = &ToolDefinition> {
+        self.tools
+            .iter()
+            .flat_map(|(registry, _)| registry.definitions())
     }
 
     pub fn model(&self) -> &str {

@@ -2,7 +2,7 @@
 //! prompts, and prints replies. Turn and approval rules come from `chat`.
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
-use crate::chat::{self, Ending, Line, Outcome, Prompt};
+use crate::chat::{self, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     ACCENT, CLEAR_LINE, DIM, RESET, SPINNER, Style, display_event, display_text, prompt_text,
@@ -26,6 +26,8 @@ pub struct ChatOptions {
     pub style: Style,
     pub session: Option<Session>,
     pub settings: Value,
+    /// What `/usage` and `/tools` report (#47).
+    pub stats: Stats,
 }
 
 /// Text-only/no-approval chat: any confirmation request is unavailable.
@@ -118,9 +120,12 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             }
             Line::Command(command) => {
                 let ChatOptions {
-                    session, settings, ..
+                    session,
+                    settings,
+                    stats,
+                    ..
                 } = options;
-                let shown = match chat::command(agent, session, settings, &line, command)? {
+                let shown = match chat::command(agent, session, stats, settings, &line, command)? {
                     Ok(text) => text,
                     Err(error) => format!("error: {error}"),
                 };
@@ -161,7 +166,14 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 }
                 display_event(event, style, *output, *errors)
             };
-            let turn = chat::turn(agent, session, text, &cancellation, &mut events);
+            let turn = chat::turn(
+                agent,
+                session,
+                &mut options.stats,
+                text,
+                &cancellation,
+                &mut events,
+            );
             tokio::pin!(turn);
             let tick = Duration::from_millis(100);
             let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + tick, tick);

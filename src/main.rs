@@ -2,7 +2,7 @@ use mr_pip::{
     agent::{Agent, MessagesClient},
     api::AnthropicClient,
     bash::register_bash,
-    chat::{self, Approvals, Prompt},
+    chat::{self, Approvals, Prompt, Stats},
     code_search::register_code_search,
     config::{self, Api, Config, ConfigFile, max_tokens, sessions_enabled},
     edit_file::register_edit_file,
@@ -19,7 +19,7 @@ use serde_json::json;
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\nTools are on by default: read_file, list_files, code_search, bash, and edit_file (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /exit).";
+const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\nTools are on by default: read_file, list_files, code_search, bash, and edit_file (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /exit).";
 
 #[derive(Default)]
 struct Options {
@@ -130,11 +130,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "tools": tools.is_some(),
         "workspace": tools.as_ref().map(|(_, context)| &context.workspace),
     });
-    let mut history = Vec::new();
+    let (mut history, mut stats) = (Vec::new(), Stats::default());
     let session = match (&options.resume, save) {
         (Some(id), _) => {
             let resumed = chat::resume(id, &settings)?;
             history = resumed.history;
+            stats = Stats::resumed(&resumed.usage);
             Some(resumed.session)
         }
         (None, true) => Some(Session::create(settings.clone())?),
@@ -177,7 +178,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
             let mut agent = Agent::new(client, config.model, max_tokens);
             agent.set_history(history);
-            run_chat(agent, &mut prompts, style, session, settings).await
+            run_chat(agent, &mut prompts, style, session, settings, stats).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
@@ -188,7 +189,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 None => Agent::new(client, config.model, max_tokens),
             };
             agent.set_history(history);
-            run_chat(agent, &mut prompts, style, session, settings).await
+            run_chat(agent, &mut prompts, style, session, settings, stats).await
         }
     }
 }
@@ -199,6 +200,7 @@ async fn run_chat<C: MessagesClient>(
     style: Style,
     session: Option<Session>,
     settings: serde_json::Value,
+    stats: Stats,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
@@ -217,6 +219,7 @@ async fn run_chat<C: MessagesClient>(
         style,
         session,
         settings,
+        stats,
     };
     run_chat_with_prompts(
         &mut agent,

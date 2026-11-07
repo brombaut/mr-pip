@@ -241,6 +241,8 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
   | `/model [id]` | show the model, or switch it from the next request on |
   | `/config` | show the active settings and session id; the key is never among them |
+  | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history. No cost: there's no reliable price source |
+  | `/tools` | each tool with a one-line description, whether it asks first, its limits and this session's calls (ok, failed, denied, interrupted); or why tools are off |
   | `/exit` (`/quit`) | quit |
 
   To send a message that starts with `/`, type `//`: one slash is removed. An

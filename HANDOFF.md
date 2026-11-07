@@ -69,10 +69,13 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   only frontend: input, spinner, prompts and printing. A second frontend (e.g. a
   GUI) would call the same functions; there's no server or protocol yet.
 - **Slash commands** (#44, `parse`/`command` in `src/chat.rs`): `/help`, `/new`,
-  `/resume`, `/sessions`, `/model`, `/config`, `/exit`; `//` sends a literal `/`.
+  `/resume`, `/sessions`, `/model`, `/config`, `/usage`, `/tools`, `/exit`; `//` sends a literal `/`.
   Each is logged as a `command` line. `ChatOptions` owns the session, so `/new`
   and `/resume` can replace it; `chat::resume` holds the api/tools checks shared
-  with `--resume`. `/compact` is not done yet.
+  with `--resume`. `/compact` is not done yet. `/usage` and `/tools` (#47) read
+  `chat::Stats`, which `chat::turn` fills from events (tokens per answering
+  model, tool outcomes); `/new` and `/resume` reset it, and a resumed session's
+  logged `response` usage is shown separately. Per-model totals are there for #49.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that

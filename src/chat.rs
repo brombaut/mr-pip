@@ -4,11 +4,12 @@
 //! for history, the session log and approvals live here so every frontend gets
 //! the same ones.
 use crate::agent::{Agent, AgentEvent, MessagesClient};
-use crate::api::{ApiError, MessagesResponse};
+use crate::api::{ApiError, MessagesResponse, Usage};
 use crate::session::{Resumed, Session};
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
 use serde_json::{Value, json};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::io;
 use tokio::sync::{
     mpsc::{self, Receiver, Sender},
@@ -100,11 +101,234 @@ pub enum Outcome {
     Interrupted,
 }
 
+/// Tools that ask before acting; what they do can't be taken back (#40).
+const APPROVED_TOOLS: [&str; 2] = ["bash", "edit_file"];
+
+/// Token counts over some requests (#47). `reasoning` and `cached` stay `None`
+/// until the provider reports them.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tokens {
+    pub requests: u64,
+    pub input: u64,
+    pub output: u64,
+    pub reasoning: Option<u64>,
+    pub cached: Option<u64>,
+}
+
+impl Tokens {
+    /// Responses reports `*_tokens_details`; Anthropic `cache_read_input_tokens`.
+    pub fn add(&mut self, usage: &Usage) {
+        let detail = |key: &str, field: &str| {
+            usage
+                .extra
+                .get(key)
+                .and_then(|d| d.get(field))
+                .and_then(Value::as_u64)
+        };
+        let cached = detail("input_tokens_details", "cached_tokens").or(usage
+            .extra
+            .get("cache_read_input_tokens")
+            .and_then(Value::as_u64));
+        self.merge(&Tokens {
+            requests: 1,
+            input: usage.input_tokens,
+            output: usage.output_tokens,
+            reasoning: detail("output_tokens_details", "reasoning_tokens"),
+            cached,
+        });
+    }
+
+    fn merge(&mut self, other: &Tokens) {
+        let plus = |a: Option<u64>, b: Option<u64>| b.map(|b| a.unwrap_or(0) + b).or(a);
+        self.requests += other.requests;
+        self.input += other.input;
+        self.output += other.output;
+        self.reasoning = plus(self.reasoning, other.reasoning);
+        self.cached = plus(self.cached, other.cached);
+    }
+}
+
+/// Tool outcome counts, in this order (#47).
+const OUTCOMES: [&str; 4] = ["ok", "failed", "denied", "interrupted"];
+
+/// What this chat session has used, for `/usage` and `/tools` (#47). `/new` and
+/// `/resume` start it over; a resumed session's earlier requests are in `resumed`.
+#[derive(Default)]
+pub struct Stats {
+    turns: u64,
+    /// Live requests by the model that answered them.
+    models: BTreeMap<String, Tokens>,
+    /// Input tokens of the largest and of the latest request.
+    largest: u64,
+    last: u64,
+    tools: BTreeMap<String, [u64; 4]>,
+    /// From the `response` lines of a resumed session's log; never counted live.
+    resumed: Tokens,
+}
+
+impl Stats {
+    pub fn resumed(usage: &[Usage]) -> Self {
+        let mut stats = Self::default();
+        for usage in usage {
+            stats.resumed.add(usage);
+        }
+        stats
+    }
+
+    fn record(&mut self, event: &AgentEvent<'_>) {
+        match event {
+            AgentEvent::Response(reply) => {
+                self.models
+                    .entry(reply.model.clone())
+                    .or_default()
+                    .add(&reply.usage);
+                self.last = reply.usage.input_tokens;
+                self.largest = self.largest.max(self.last);
+            }
+            AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
+                let index = match outcome {
+                    ToolOutcome::Success { .. } => 0,
+                    ToolOutcome::Failed { .. } | ToolOutcome::Error { .. } => 1,
+                    ToolOutcome::Rejected { .. } => 2,
+                    ToolOutcome::Interrupted { .. } => 3,
+                };
+                self.tools.entry(call.name.clone()).or_default()[index] += 1;
+            }
+            _ => {}
+        }
+    }
+
+    fn usage(&self) -> String {
+        let mut total = Tokens::default();
+        for tokens in self.models.values() {
+            total.merge(tokens);
+        }
+        let mut lines = vec![format!(
+            "{:<10}{} ({} requests)",
+            "turns", self.turns, total.requests
+        )];
+        if total.requests > 0 {
+            let detail = |text: &str, value: Option<u64>| {
+                value.map_or(String::new(), |value| format!(", {value} {text}"))
+            };
+            lines.extend([
+                format!(
+                    "{:<10}{} tokens{}",
+                    "input",
+                    total.input,
+                    detail("cached", total.cached)
+                ),
+                format!(
+                    "{:<10}{} tokens{}",
+                    "output",
+                    total.output,
+                    detail("reasoning", total.reasoning)
+                ),
+                format!(
+                    "{:<10}{} input tokens in one request",
+                    "largest", self.largest
+                ),
+                // ponytail: no model context limits are known, so no "% of window".
+                format!(
+                    "{:<10}{} input tokens in the latest request",
+                    "last", self.last
+                ),
+            ]);
+            let width = self
+                .models
+                .keys()
+                .map(|model| model.len())
+                .max()
+                .unwrap_or(0);
+            for (model, tokens) in &self.models {
+                lines.push(format!(
+                    "  {model:<width$}  {} requests, {} in, {} out",
+                    tokens.requests, tokens.input, tokens.output
+                ));
+            }
+        }
+        if self.resumed.requests > 0 {
+            lines.push(format!(
+                "{:<10}{} requests, {} in, {} out (earlier, from the session log; not in the totals above)",
+                "resumed", self.resumed.requests, self.resumed.input, self.resumed.output
+            ));
+        }
+        lines.join("\n")
+    }
+
+    fn tools<C: MessagesClient>(&self, agent: &Agent<C>, settings: &Value) -> String {
+        if settings["tools"] != true {
+            return if settings["api"] == "anthropic" {
+                "tools are off: api = anthropic is text-only".into()
+            } else {
+                "tools are off (--no-tools)".into()
+            };
+        }
+        let mut lines = vec![
+            format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
+            "bash and edit_file ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
+        ];
+        for tool in agent.tool_definitions() {
+            let name = tool.name.as_str();
+            let summary = tool.description.split(". ").next().unwrap_or("");
+            let approval = if APPROVED_TOOLS.contains(&name) {
+                "asks first"
+            } else {
+                "no approval"
+            };
+            lines.push(format!(
+                "{name} ({approval}): {}",
+                summary.trim_end_matches('.')
+            ));
+            if let Some(limits) = limits(name) {
+                lines.push(format!("  limits: {limits}"));
+            }
+            let counts = self.tools.get(name).copied().unwrap_or_default();
+            let parts: Vec<_> = OUTCOMES
+                .iter()
+                .zip(counts)
+                .filter(|(_, count)| *count > 0)
+                .map(|(label, count)| format!("{count} {label}"))
+                .collect();
+            lines.push(match counts.iter().sum::<u64>() {
+                0 => "  calls: none yet".into(),
+                calls => format!("  calls: {calls} ({})", parts.join(", ")),
+            });
+        }
+        lines.join("\n")
+    }
+}
+
+fn limits(tool: &str) -> Option<String> {
+    use crate::{bash, code_search, edit_file, list_files, read_file};
+    Some(match tool {
+        "read_file" => format!("{} bytes per file", read_file::MAX_READ_BYTES),
+        "list_files" => format!(
+            "{} entries, {} output bytes",
+            list_files::MAX_LIST_ENTRIES,
+            list_files::MAX_LIST_OUTPUT_BYTES
+        ),
+        "code_search" => format!(
+            "{} s timeout, {} output bytes",
+            code_search::TIMEOUT.as_secs(),
+            bash::STREAM_LIMIT
+        ),
+        "bash" => format!(
+            "{} s timeout, {} bytes each of stdout and stderr",
+            bash::TIMEOUT.as_secs(),
+            bash::STREAM_LIMIT
+        ),
+        "edit_file" => format!("{} bytes per file", edit_file::MAX_EDIT_BYTES),
+        _ => return None,
+    })
+}
+
 /// Run one user turn. Every event goes to the session log, then `on_event`.
 /// The first failed write cancels the turn; `finish` reports it.
 pub async fn turn<C: MessagesClient>(
     agent: &mut Agent<C>,
     session: Option<&Session>,
+    stats: &mut Stats,
     text: &str,
     cancellation: &Cancellation,
     on_event: &mut impl FnMut(AgentEvent<'_>) -> io::Result<()>,
@@ -112,11 +336,13 @@ pub async fn turn<C: MessagesClient>(
     if let Some(session) = session {
         session.record("user", json!({"text": text}))?;
     }
+    stats.turns += 1;
     let committed = agent.history().len();
     let (changed, tokens) = (Cell::new(false), Cell::new((0, 0)));
     let mut failed = None;
     let response = agent
         .send_message_with_events(text, cancellation.clone(), &mut |event| {
+            stats.record(&event);
             match event {
                 AgentEvent::Response(reply) => {
                     let (input, output) = tokens.get();
@@ -126,7 +352,7 @@ pub async fn turn<C: MessagesClient>(
                     ));
                 }
                 AgentEvent::Tool(ToolEvent::Finished(call, outcome))
-                    if matches!(call.name.as_str(), "bash" | "edit_file")
+                    if APPROVED_TOOLS.contains(&call.name.as_str())
                         && match outcome {
                             ToolOutcome::Success { .. } | ToolOutcome::Failed { .. } => true,
                             ToolOutcome::Interrupted {
@@ -215,6 +441,8 @@ pub enum Command<'a> {
     Sessions,
     Model(Option<&'a str>),
     Config,
+    Usage,
+    Tools,
 }
 
 const HELP: &str = "\
@@ -224,6 +452,8 @@ const HELP: &str = "\
 /sessions          list recent saved sessions
 /model [id]        show the model, or switch it from the next turn on
 /config            show the active settings (never the key)
+/usage             show this session's token use
+/tools             show the tools, their limits and this session's calls
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.";
 
@@ -245,11 +475,14 @@ pub fn parse(line: &str) -> Line<'_> {
         ("sessions", None) => Some(Command::Sessions),
         ("model", id) => Some(Command::Model(id)),
         ("config", None) => Some(Command::Config),
+        ("usage", None) => Some(Command::Usage),
+        ("tools", None) => Some(Command::Tools),
         ("exit" | "quit", None) => return Line::Exit,
         _ => None,
     };
     let known = [
-        "help", "new", "clear", "resume", "sessions", "model", "config", "exit", "quit",
+        "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "tools", "exit",
+        "quit",
     ];
     match command {
         Some(command) => Line::Command(command),
@@ -281,6 +514,7 @@ pub fn resume(id: &str, settings: &Value) -> Result<Resumed, Box<dyn std::error:
 pub fn command<C: MessagesClient>(
     agent: &mut Agent<C>,
     session: &mut Option<Session>,
+    stats: &mut Stats,
     settings: &mut Value,
     line: &str,
     command: Command<'_>,
@@ -298,6 +532,7 @@ pub fn command<C: MessagesClient>(
                 }
             }
             agent.set_history(Vec::new());
+            *stats = Stats::default();
             Ok(match session {
                 Some(session) => format!("new session {}", session.id),
                 None => "history cleared (sessions are off, so nothing is saved)".into(),
@@ -312,6 +547,7 @@ pub fn command<C: MessagesClient>(
                     resumed.history.len()
                 );
                 agent.set_history(resumed.history);
+                *stats = Stats::resumed(&resumed.usage);
                 *session = Some(resumed.session);
                 text
             })
@@ -360,6 +596,8 @@ pub fn command<C: MessagesClient>(
             });
             Ok(lines.join("\n"))
         }
+        Command::Usage => Ok(stats.usage()),
+        Command::Tools => Ok(stats.tools(agent, settings)),
     })
 }
 
@@ -380,6 +618,8 @@ mod tests {
             parse("/model m2"),
             Line::Command(Command::Model(Some("m2")))
         );
+        assert_eq!(parse("/usage"), Line::Command(Command::Usage));
+        assert_eq!(parse("/tools"), Line::Command(Command::Tools));
         assert_eq!(parse("/quit"), Line::Exit);
         for (line, start) in [
             ("/help me", "wrong arguments for /help"),
@@ -392,5 +632,95 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    fn usage(value: Value) -> Usage {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn stats_count_tokens_by_model_and_tool_outcomes() {
+        let reply = |model: &str, usage: Usage| MessagesResponse {
+            id: "r".into(),
+            message_type: "message".into(),
+            role: crate::api::Role::Assistant,
+            content: Vec::new(),
+            model: model.into(),
+            stop_reason: None,
+            usage,
+        };
+        let mut stats = Stats::resumed(&[usage(json!({"input_tokens": 5, "output_tokens": 1}))]);
+        stats.turns = 2;
+        for reply in [
+            reply(
+                "big",
+                usage(json!({"input_tokens": 100, "output_tokens": 10,
+                    "input_tokens_details": {"cached_tokens": 40},
+                    "output_tokens_details": {"reasoning_tokens": 7}})),
+            ),
+            reply(
+                "small",
+                usage(json!({"input_tokens": 300, "output_tokens": 20})),
+            ),
+            reply(
+                "big",
+                usage(json!({"input_tokens": 200, "output_tokens": 5})),
+            ),
+        ] {
+            stats.record(&AgentEvent::Response(&reply));
+        }
+        let call = |name: &str| crate::tools::ToolCall {
+            call_id: "c".into(),
+            name: name.into(),
+            arguments: "{}".into(),
+        };
+        let (bash, read) = (call("bash"), call("read_file"));
+        for (call, outcome) in [
+            (&bash, ToolOutcome::Success { output: json!(1) }),
+            (&bash, ToolOutcome::Failed { output: json!(1) }),
+            (&bash, ToolOutcome::error("bad input")),
+            (
+                &bash,
+                ToolOutcome::unless_approved(Approval::Denied, "command").unwrap(),
+            ),
+            (&read, ToolOutcome::not_executed()),
+        ] {
+            stats.record(&AgentEvent::Tool(ToolEvent::Finished(call, &outcome)));
+        }
+        assert_eq!(stats.tools["bash"], [1, 2, 1, 0]);
+        assert_eq!(stats.tools["read_file"], [0, 0, 0, 1]);
+        assert_eq!(
+            stats.models["big"],
+            Tokens {
+                requests: 2,
+                input: 300,
+                output: 15,
+                reasoning: Some(7),
+                cached: Some(40)
+            }
+        );
+        let text = stats.usage();
+        for line in [
+            "turns     2 (3 requests)",
+            "input     600 tokens, 40 cached",
+            "output    35 tokens, 7 reasoning",
+            "largest   300 input tokens in one request",
+            "last      200 input tokens in the latest request",
+            "  big    2 requests, 300 in, 15 out",
+            "  small  1 requests, 300 in, 20 out",
+            "resumed   1 requests, 5 in, 1 out",
+        ] {
+            assert!(text.contains(line), "{line:?} in\n{text}");
+        }
+        // Without reported details, no "0 cached" claims; nothing live, no totals.
+        let fresh = Stats::default().usage();
+        assert_eq!(fresh, "turns     0 (0 requests)");
+        let mut plain = Tokens::default();
+        plain.add(&usage(json!({"input_tokens": 1, "output_tokens": 1})));
+        assert_eq!((plain.cached, plain.reasoning), (None, None));
+        plain.add(&usage(
+            json!({"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 3}),
+        ));
+        assert_eq!(plain.cached, Some(3));
     }
 }

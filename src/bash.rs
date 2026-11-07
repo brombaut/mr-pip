@@ -22,7 +22,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-const TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const STREAM_LIMIT: usize = 32 * 1024;
 
 #[derive(Deserialize, JsonSchema)]

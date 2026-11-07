@@ -12,7 +12,7 @@ use serde_json::json;
 use std::{fs::File, os::fd::AsRawFd, path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{process::Command, time::timeout};
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
