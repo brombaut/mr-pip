@@ -3,7 +3,7 @@
 //! needs approval. The mutation boundary is a single rename (or an exclusive
 //! create), so the file is either fully old or fully new, never half written.
 use crate::{
-    tools::{Approval, ToolContext, ToolOutcome, ToolRegistry},
+    tools::{ToolContext, ToolOutcome, ToolRegistry},
     workspace::{confined_open, pin, reopen_readable, valid_relative},
 };
 use rustix::fs::{AtFlags, Mode, OFlags, fchmod, openat, renameat, unlinkat};
@@ -104,8 +104,8 @@ async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcom
     let (r, i) = (root.clone(), input.clone());
     let plan = match tokio::task::spawn_blocking(move || prepare(&r, &i)).await {
         Ok(Ok(plan)) => plan,
-        Ok(Err(message)) => return error(message),
-        Err(_) => return error("cannot read workspace file"),
+        Ok(Err(message)) => return ToolOutcome::error(message),
+        Err(_) => return ToolOutcome::error("cannot read workspace file"),
     };
     let action = match plan {
         Plan::Create => format!(
@@ -119,19 +119,8 @@ async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcom
             diff(&input.old_str, &input.new_str)
         ),
     };
-    match context.confirm(action).await {
-        Approval::Approved => {}
-        Approval::Denied => {
-            return ToolOutcome::Rejected {
-                reason: "the user denied this edit; the file was not changed".into(),
-            };
-        }
-        Approval::Unavailable => {
-            return ToolOutcome::Rejected {
-                reason: "no confirmation available; the file was not changed".into(),
-            };
-        }
-        Approval::Cancelled => return ToolOutcome::not_executed(),
+    if let Some(refused) = ToolOutcome::unless_approved(context.confirm(action).await, "edit") {
+        return refused;
     }
     // Always awaited: the result reports what actually happened on disk, even if
     // cancellation arrives while the (short, local) write runs.
@@ -141,18 +130,12 @@ async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcom
         Ok(Ok(())) => ToolOutcome::Success {
             output: json!({"path": path, "created": created}),
         },
-        Ok(Err(message)) => error(message),
+        Ok(Err(message)) => ToolOutcome::error(message),
         Err(_) => ToolOutcome::Interrupted {
             output: json!({"path": path}),
             reason: "edit task failed; the file may or may not have changed".into(),
             side_effects_uncertain: true,
         },
-    }
-}
-
-fn error(message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        message: message.into(),
     }
 }
 

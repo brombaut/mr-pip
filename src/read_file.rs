@@ -1,7 +1,7 @@
 //! A single read-only capability, not a general filesystem abstraction.
 use crate::{
     tools::{ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{confined_open, pin, reopen_readable, valid_relative},
+    workspace::{blocking, confined_open, pin, reopen_readable, valid_relative},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -17,31 +17,27 @@ struct Input {
     path: String,
 }
 
-fn error(message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        message: message.into(),
-    }
-}
-
 fn read(root: &File, path: &str) -> ToolOutcome {
     if !valid_relative(path) {
-        return error(
+        return ToolOutcome::error(
             "path must be a nonempty workspace-relative file path without '.' or '..' segments",
         );
     }
     let file = match confined_open(root, Path::new(path), false) {
         Ok(file) => file,
-        Err(message) => return error(message),
+        Err(message) => return ToolOutcome::error(message),
     };
     let metadata = match file.metadata() {
         Ok(metadata) if metadata.is_file() => metadata,
-        _ => return error("path is not a readable regular file"),
+        _ => return ToolOutcome::error("path is not a readable regular file"),
     };
     if metadata.len() > MAX_READ_BYTES as u64 {
-        return error("file exceeds read_file limit of 65536 bytes; no content returned");
+        return ToolOutcome::error(
+            "file exceeds read_file limit of 65536 bytes; no content returned",
+        );
     }
     let Ok(file) = reopen_readable(&file) else {
-        return error("cannot read workspace file");
+        return ToolOutcome::error("cannot read workspace file");
     };
     let mut bytes = Vec::new();
     // Bound the actual read too: metadata can become stale while a file grows.
@@ -50,16 +46,18 @@ fn read(root: &File, path: &str) -> ToolOutcome {
         .read_to_end(&mut bytes)
         .is_err()
     {
-        return error("cannot read workspace file");
+        return ToolOutcome::error("cannot read workspace file");
     }
     if bytes.len() > MAX_READ_BYTES {
-        return error("file exceeds read_file limit of 65536 bytes; no content returned");
+        return ToolOutcome::error(
+            "file exceeds read_file limit of 65536 bytes; no content returned",
+        );
     }
     match String::from_utf8(bytes) {
         Ok(content) => ToolOutcome::Success {
             output: json!({"content": content, "truncated": false}),
         },
-        Err(_) => error("file is not valid UTF-8; no content returned"),
+        Err(_) => ToolOutcome::error("file is not valid UTF-8; no content returned"),
     }
 }
 
@@ -75,15 +73,6 @@ pub fn register_read_file(
         "Read a UTF-8 regular file inside the configured workspace, without confirmation. Supply a nonempty relative path, no '.'/'..' or symlinks. Maximum 65536 bytes; larger/non-UTF-8 files return an error, never partial content.",
         move |input, context: ToolContext| {
             let root = root.clone();
-            async move {
-                // Await bounded blocking IO rather than blocking Tokio or dropping
-                // an active read. Cancellation does not promise kernel IO abort.
-                let outcome = tokio::task::spawn_blocking(move || read(&root, &input.path)).await
-                    .unwrap_or_else(|_| error("workspace read failed"));
-                if context.cancellation.is_cancelled() {
-                    ToolOutcome::Interrupted { output: serde_json::Value::Null,
-                        reason: "read cancelled; no content returned".into(), side_effects_uncertain: false }
-                } else { outcome }
-            }
+            async move { blocking(&context, move || read(&root, &input.path)).await }
         })
 }

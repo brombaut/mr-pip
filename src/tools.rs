@@ -97,6 +97,26 @@ pub enum ToolOutcome {
 }
 
 impl ToolOutcome {
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+        }
+    }
+
+    /// The outcome of an action (`what`: "command", "edit") the user did not
+    /// approve; `None` when approved.
+    pub fn unless_approved(approval: Approval, what: &str) -> Option<Self> {
+        let reason = match approval {
+            Approval::Approved => return None,
+            Approval::Cancelled => return Some(Self::not_executed()),
+            Approval::Denied => format!("the user denied this {what}; it was not carried out"),
+            Approval::Unavailable => {
+                format!("no confirmation available; the {what} was not carried out")
+            }
+        };
+        Some(Self::Rejected { reason })
+    }
+
     pub fn not_executed() -> Self {
         Self::Interrupted {
             output: Value::Null,

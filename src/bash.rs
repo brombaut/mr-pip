@@ -2,7 +2,7 @@
 //! The working directory is NOT a sandbox: an approved command can touch any path
 //! or the network. The user must trust the workspace and review each command.
 use crate::{
-    tools::{Approval, Cancellation, ToolContext, ToolOutcome, ToolRegistry},
+    tools::{Cancellation, ToolContext, ToolOutcome, ToolRegistry},
     workspace::pin,
 };
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -45,20 +45,12 @@ pub fn register_bash(registry: &mut ToolRegistry, workspace: &Path) -> Result<()
 
 async fn run(workspace: PathBuf, command: String, context: ToolContext) -> ToolOutcome {
     if command.trim().is_empty() {
-        return ToolOutcome::Error {
-            message: "command must not be blank".into(),
-        };
+        return ToolOutcome::error("command must not be blank");
     }
     let action = format!("bash in {}:\n{command}", workspace.display());
-    match context.confirm(action).await {
-        Approval::Approved => execute(&workspace, &command, &context.cancellation, TIMEOUT).await,
-        Approval::Denied => ToolOutcome::Rejected {
-            reason: "the user denied this command; it was not run".into(),
-        },
-        Approval::Unavailable => ToolOutcome::Rejected {
-            reason: "no confirmation available; command not run".into(),
-        },
-        Approval::Cancelled => ToolOutcome::not_executed(),
+    match ToolOutcome::unless_approved(context.confirm(action).await, "command") {
+        Some(refused) => refused,
+        None => execute(&workspace, &command, &context.cancellation, TIMEOUT).await,
     }
 }
 
@@ -82,9 +74,7 @@ async fn execute(
         .kill_on_drop(true)
         .spawn();
     let Ok(mut child) = spawned else {
-        return ToolOutcome::Error {
-            message: "cannot start bash in the workspace".into(),
-        };
+        return ToolOutcome::error("cannot start bash in the workspace");
     };
     let group = child.id().and_then(|id| Pid::from_raw(id as i32));
     let stdout = tokio::spawn(capture(child.stdout.take().expect("stdout is piped")));

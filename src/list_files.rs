@@ -3,7 +3,7 @@
 use crate::workspace::{confined_open, valid_relative};
 use crate::{
     tools::{Cancellation, ToolContext, ToolOutcome, ToolRegistry},
-    workspace::pin,
+    workspace::{blocking, pin},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -27,17 +27,11 @@ fn default_path() -> String {
     ".".into()
 }
 
-fn error(message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        message: message.into(),
-    }
-}
-
 #[cfg(target_os = "linux")]
 fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
     use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat};
     if path != "." && !valid_relative(path) {
-        return error(
+        return ToolOutcome::error(
             "path must be '.' or a nonempty workspace-relative directory without '.' or '..' segments",
         );
     }
@@ -53,7 +47,7 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
         // moved child descriptor. A substituted ancestor symlink fails closed.
         let directory = match confined_open(root, Path::new(&parent), true) {
             Ok(directory) => directory,
-            Err(message) => return error(message),
+            Err(message) => return ToolOutcome::error(message),
         };
         // Acquire a readable descriptor for only this pinned directory. Dir's
         // read_from preserves O_PATH, so explicitly open the fixed name '.';
@@ -66,7 +60,11 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
         );
         let mut directory_entries = match readable.and_then(Dir::new) {
             Ok(entries) => entries,
-            Err(_) => return error("cannot enumerate workspace directory; no entries returned"),
+            Err(_) => {
+                return ToolOutcome::error(
+                    "cannot enumerate workspace directory; no entries returned",
+                );
+            }
         };
         while let Some(entry) = directory_entries.read() {
             if cancellation.is_cancelled() {
@@ -75,7 +73,9 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(_) => {
-                    return error("cannot enumerate workspace directory; no entries returned");
+                    return ToolOutcome::error(
+                        "cannot enumerate workspace directory; no entries returned",
+                    );
                 }
             };
             let name = entry.file_name();
@@ -84,7 +84,7 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
             }
             scanned += 1;
             if scanned > MAX_LIST_ENTRIES {
-                return error(
+                return ToolOutcome::error(
                     "list_files exceeds limit of 4096 scanned entries; no entries returned; select a smaller subdirectory",
                 );
             }
@@ -92,7 +92,11 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
             // follow links, including when d_type is unknown on the filesystem.
             let metadata = match statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(metadata) => metadata,
-                Err(_) => return error("cannot inspect workspace entry; no entries returned"),
+                Err(_) => {
+                    return ToolOutcome::error(
+                        "cannot inspect workspace entry; no entries returned",
+                    );
+                }
             };
             let kind = FileType::from_raw_mode(metadata.st_mode);
             if !matches!(kind, FileType::Directory | FileType::RegularFile) {
@@ -100,7 +104,11 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
             }
             let name = match name.to_str() {
                 Ok(name) => name,
-                Err(_) => return error("workspace entry is not valid UTF-8; no entries returned"),
+                Err(_) => {
+                    return ToolOutcome::error(
+                        "workspace entry is not valid UTF-8; no entries returned",
+                    );
+                }
             };
             let child = if parent == "." {
                 name.to_owned()
@@ -111,11 +119,15 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
             // regular files (a concurrent symlink replacement must never escape).
             let pinned = match confined_open(root, Path::new(&child), kind == FileType::Directory) {
                 Ok(pinned) => pinned,
-                Err(message) => return error(message),
+                Err(message) => return ToolOutcome::error(message),
             };
             let metadata = match pinned.metadata() {
                 Ok(metadata) => metadata,
-                Err(_) => return error("cannot inspect workspace entry; no entries returned"),
+                Err(_) => {
+                    return ToolOutcome::error(
+                        "cannot inspect workspace entry; no entries returned",
+                    );
+                }
             };
             let displayed = if metadata.is_dir() {
                 format!("{child}/")
@@ -129,7 +141,7 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
                 .len()
                 + usize::from(!entries.is_empty());
             if output_bytes > MAX_LIST_OUTPUT_BYTES {
-                return error(
+                return ToolOutcome::error(
                     "list_files exceeds output limit of 65536 bytes; no entries returned; select a smaller subdirectory",
                 );
             }
@@ -152,7 +164,7 @@ fn list(root: &File, path: &str, cancellation: &Cancellation) -> ToolOutcome {
 
 #[cfg(not(target_os = "linux"))]
 fn list(_root: &File, _path: &str, _cancellation: &Cancellation) -> ToolOutcome {
-    error("list_files requires Linux with openat2 support (kernel 5.6+)")
+    ToolOutcome::error("list_files requires Linux with openat2 support (kernel 5.6+)")
 }
 
 /// Read-only; does not ask for confirmation. Cancellation is cooperative and
@@ -168,12 +180,7 @@ pub fn register_list_files(
             let root = root.clone();
             async move {
                 let cancellation = context.cancellation.clone();
-                let outcome = tokio::task::spawn_blocking(move || list(&root, &input.path, &cancellation)).await
-                    .unwrap_or_else(|_| error("workspace listing failed"));
-                if context.cancellation.is_cancelled() {
-                    ToolOutcome::Interrupted { output: serde_json::Value::Null,
-                        reason: "listing cancelled; no entries returned".into(), side_effects_uncertain: false }
-                } else { outcome }
+                blocking(&context, move || list(&root, &input.path, &cancellation)).await
             }
         })
 }

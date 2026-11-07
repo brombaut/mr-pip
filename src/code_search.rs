@@ -42,16 +42,10 @@ pub fn register_code_search(
     )
 }
 
-fn error(message: impl Into<String>) -> ToolOutcome {
-    ToolOutcome::Error {
-        message: message.into(),
-    }
-}
-
 async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcome {
     let path = input.path.unwrap_or_else(|| ".".into());
     if path != "." && !valid_relative(&path) {
-        return error(
+        return ToolOutcome::error(
             "path must be '.' or a nonempty workspace-relative path without '.' or '..' segments",
         );
     }
@@ -59,10 +53,10 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
     // ponytail: a component swapped for a symlink after this check is followed by
     // rg (explicit paths are); pass an inherited fd path if that threat matters.
     if let Err(message) = confined_open(&root, Path::new(&path), false) {
-        return error(message);
+        return ToolOutcome::error(message);
     }
     if input.pattern.is_empty() {
-        return error("pattern must not be empty");
+        return ToolOutcome::error("pattern must not be empty");
     }
     let mut command = Command::new("rg");
     command.env_remove("MRPIP_API_KEY");
@@ -99,17 +93,17 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return error("ripgrep (rg) is not installed or not on PATH");
+            return ToolOutcome::error("ripgrep (rg) is not installed or not on PATH");
         }
-        Err(_) => return error("cannot start ripgrep in the workspace"),
+        Err(_) => return ToolOutcome::error("cannot start ripgrep in the workspace"),
     };
     let stdout = tokio::spawn(capture(child.stdout.take().expect("stdout is piped")));
     let stderr = tokio::spawn(capture(child.stderr.take().expect("stderr is piped")));
     let status = tokio::select! {
         status = timeout(TIMEOUT, child.wait()) => match status {
             Ok(Ok(status)) => status,
-            Ok(Err(_)) => return error("ripgrep failed to run"),
-            Err(_) => return error("code_search timed out after 30 seconds; narrow the path or pattern"),
+            Ok(Err(_)) => return ToolOutcome::error("ripgrep failed to run"),
+            Err(_) => return ToolOutcome::error("code_search timed out after 30 seconds; narrow the path or pattern"),
         },
         _ = context.cancellation.cancelled() => return ToolOutcome::Interrupted {
             output: json!({}),
@@ -118,7 +112,7 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
         },
     };
     let (Ok((stdout, truncated)), Ok((stderr, _))) = (stdout.await, stderr.await) else {
-        return error("cannot read ripgrep output");
+        return ToolOutcome::error("cannot read ripgrep output");
     };
     let mut matches = String::from_utf8_lossy(&stdout).into_owned();
     if truncated && let Some(end) = matches.rfind('\n') {
@@ -127,7 +121,7 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
     let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
     // rg exits 0 on matches, 1 on none, 2 on errors (possibly with partial matches).
     match status.code() {
-        Some(2) if matches.is_empty() => error(format!("ripgrep error: {stderr}")),
+        Some(2) if matches.is_empty() => ToolOutcome::error(format!("ripgrep error: {stderr}")),
         Some(0..=2) => {
             let mut output = json!({
                 "matches": matches,
@@ -139,6 +133,6 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
             }
             ToolOutcome::Success { output }
         }
-        _ => error("ripgrep was terminated"),
+        _ => ToolOutcome::error("ripgrep was terminated"),
     }
 }

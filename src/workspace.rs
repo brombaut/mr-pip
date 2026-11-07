@@ -1,4 +1,5 @@
 //! Shared pinned Linux path boundary for read-only workspace tools.
+use crate::tools::{ToolContext, ToolOutcome};
 use std::{
     fs::File,
     path::{Component, Path},
@@ -46,6 +47,27 @@ pub(crate) fn confined_open(
 pub(crate) fn reopen_readable(file: &File) -> std::io::Result<File> {
     use std::os::fd::AsRawFd;
     File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// Run blocking filesystem work off the runtime and await it (never drop it:
+/// cancellation does not abort kernel IO). A result that finishes after
+/// cancellation is withheld.
+pub(crate) async fn blocking(
+    context: &ToolContext,
+    work: impl FnOnce() -> ToolOutcome + Send + 'static,
+) -> ToolOutcome {
+    let outcome = tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| ToolOutcome::error("workspace access failed"));
+    if context.cancellation.is_cancelled() {
+        ToolOutcome::Interrupted {
+            output: serde_json::Value::Null,
+            reason: "cancelled; no result returned".into(),
+            side_effects_uncertain: false,
+        }
+    } else {
+        outcome
+    }
 }
 
 /// Raw segments matter: Path::components normalizes internal '.'/empty segments.
