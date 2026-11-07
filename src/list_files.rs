@@ -174,7 +174,8 @@ pub fn register_list_files(
     workspace: &Path,
 ) -> Result<(), &'static str> {
     let root = pin(workspace)?;
-    registry.register::<Input, _, _>("list_files",
+    registry.register::<Input, _, _>(
+        "list_files",
         include_str!("../prompts/tools/list_files.md").trim_end(),
         move |input, context: ToolContext| {
             let root = root.clone();
@@ -182,5 +183,6 @@ pub fn register_list_files(
                 let cancellation = context.cancellation.clone();
                 blocking(&context, move || list(&root, &input.path, &cancellation)).await
             }
-        })
+        },
+    )
 }

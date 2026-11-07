@@ -69,10 +69,12 @@ pub fn register_read_file(
     workspace: &Path,
 ) -> Result<(), &'static str> {
     let root = pin(workspace)?;
-    registry.register::<Input, _, _>("read_file",
+    registry.register::<Input, _, _>(
+        "read_file",
         include_str!("../prompts/tools/read_file.md").trim_end(),
         move |input, context: ToolContext| {
             let root = root.clone();
             async move { blocking(&context, move || read(&root, &input.path)).await }
-        })
+        },
+    )
 }

@@ -123,14 +123,14 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
     .unwrap();
     let output = String::from_utf8(output).unwrap();
     assert!(
-        output.contains("\x1b[1;38;5;208mAssistant:\x1b[0m one\n"),
+        output.contains("\n\x1b[1;38;5;208m●\x1b[0m one\n"),
         "{output:?}"
     );
     let errors = String::from_utf8(errors).unwrap();
     // The spinner drew at least once and was erased before the footer.
     assert!(errors.contains("thinking… "), "{errors:?}");
     let footer = errors.rfind("7 in · 2 out · ").unwrap();
-    assert!(errors[..footer].ends_with("\r\x1b[2K\x1b[2m"), "{errors:?}");
+    assert!(errors[..footer].ends_with("\r\x1b[2K\x1b[2m  "), "{errors:?}");
     assert!(errors.contains("9 tokens this session"));
     assert!(!errors.contains("offline-test-key"));
 }
@@ -206,7 +206,7 @@ async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
     );
     let output = String::from_utf8(output).unwrap();
     // The next prompt shows the message again, ready to edit and resend.
-    let (_, after) = output.split_once("\nYou: ").unwrap();
+    let (_, after) = output.split_once("\n> ").unwrap();
     assert!(after.starts_with("hi\x1b[K"), "{output:?}");
     assert!(!output.contains("too late"));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);

@@ -17,6 +17,8 @@ pub struct Style {
 }
 
 pub(crate) const ACCENT: &str = "\x1b[1;38;5;208m";
+/// The user's `>` prompt on a terminal: blue, so it never reads as Pip's orange.
+pub(crate) const USER: &str = "\x1b[1;38;5;75m";
 pub(crate) const DIM: &str = "\x1b[2m";
 pub(crate) const RESET: &str = "\x1b[0m";
 /// Back to column 0 and erase the line: removes the spinner.
@@ -126,6 +128,28 @@ pub fn banner(color: bool, info: &[String]) -> String {
 pub(crate) fn reply_text(style: Style, text: &str) -> String {
     let text = display_text(text);
     if style.color { markdown(&text) } else { text }
+}
+
+/// One reply message. On a terminal: a blank line, then Pip's orange `●` with
+/// the text indented beside it (no label, no box: copied text stays clean).
+/// Otherwise the plain `Assistant:` line scripts read.
+pub(crate) fn reply_block(style: Style, text: &str) -> String {
+    let text = reply_text(style, text);
+    let bullet = format!("{}●{}", style.paint(ACCENT), style.paint(RESET));
+    if !style.tty {
+        let label = format!("{}Assistant:{}", style.paint(ACCENT), style.paint(RESET));
+        return format!("{label} {text}\n");
+    }
+    let mut block = String::from("\n");
+    for (index, line) in text.split('\n').enumerate() {
+        match (index, line.is_empty()) {
+            (0, _) => block += &format!("{bullet} {line}"),
+            (_, true) => {}
+            _ => block += &format!("  {line}"),
+        }
+        block += "\n";
+    }
+    block
 }
 
 /// Headings, bullets, `**bold**`, `` `code` `` and fenced blocks. Markers for
@@ -242,17 +266,15 @@ pub(crate) fn display_event(
     match event {
         AgentEvent::Request(_) | AgentEvent::Response(_) => Ok(()),
         AgentEvent::AssistantText(text) => {
-            writeln!(
-                output,
-                "{}Assistant:{} {}",
-                style.paint(ACCENT),
-                style.paint(RESET),
-                reply_text(style, text)
-            )?;
+            write!(output, "{}", reply_block(style, text))?;
             output.flush()
         }
         AgentEvent::Tool(ToolEvent::Requested(call)) => {
             write!(errors, "{}", style.paint(DIM))?;
+            // On a terminal, tool lines hang under the turn they belong to.
+            if style.tty {
+                write!(errors, "  ⎿ ")?;
+            }
             let name = TOOLS
                 .iter()
                 .find(|(tool, _)| *tool == call.name)
@@ -285,6 +307,9 @@ pub(crate) fn display_event(
         }
         AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
             write!(errors, "{}", style.paint(DIM))?;
+            if style.tty {
+                write!(errors, "    ")?;
+            }
             match outcome {
                 ToolOutcome::Success { output } => {
                     write!(errors, "result: ok")?;
@@ -504,6 +529,20 @@ mod tests {
             )
             .contains("\x1b[2J")
         );
+    }
+
+    #[test]
+    fn reply_block_is_a_gutter_on_a_terminal_and_a_label_otherwise() {
+        assert_eq!(
+            reply_block(Style::default(), "a\n\nb"),
+            "Assistant: a\n\nb\n"
+        );
+        let tty = Style {
+            tty: true,
+            ..Style::default()
+        };
+        // Blank lines stay empty (no trailing spaces in copied text).
+        assert_eq!(reply_block(tty, "a\n\nb"), "\n● a\n\n  b\n");
     }
 
     #[test]

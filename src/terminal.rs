@@ -5,8 +5,8 @@ use crate::api::{ApiError, ContentBlock};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    ACCENT, CLEAR_LINE, DIM, RESET, SPINNER, Style, display_event, display_text, prompt_text,
-    reply_text, running_label,
+    CLEAR_LINE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, prompt_text,
+    reply_block, running_label,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -71,8 +71,18 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     // Keystrokes (a terminal) are edited here; whole lines (pipes) pass through.
     let mut editor = Editor::default();
     let mut input_open = true;
+    let mut first = true;
     loop {
-        write!(output, "{}You:{} ", style.paint(ACCENT), style.paint(RESET))?;
+        if style.tty {
+            // A blank line between whatever came last and the next prompt.
+            if !first {
+                writeln!(output)?;
+            }
+            write!(output, "{}>{} ", style.paint(USER), style.paint(RESET))?;
+        } else {
+            write!(output, "You: ")?;
+        }
+        first = false;
         output.flush()?;
         // Shows anything typed while the last turn ran.
         editor.forget_screen();
@@ -213,7 +223,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                         frame += 1;
                         write!(
                             errors,
-                            "{CLEAR_LINE}{}{} {}… {:.1}s{}",
+                            "{CLEAR_LINE}{}  {} {}… {:.1}s{}",
                             style.paint(DIM),
                             SPINNER[frame % SPINNER.len()],
                             spinner.get().1,
@@ -325,13 +335,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 let mut visible_text = false;
                 for block in &response.content {
                     if let ContentBlock::Text(block) = block {
-                        writeln!(
-                            output,
-                            "{}Assistant:{} {}",
-                            style.paint(ACCENT),
-                            style.paint(RESET),
-                            reply_text(style, &block.text)
-                        )?;
+                        write!(output, "{}", reply_block(style, &block.text))?;
                         visible_text |= !block.text.is_empty();
                     }
                 }
@@ -358,12 +362,12 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             }
         }
         if style.tty {
-            // A segment footer: this turn's tokens and time, then a blank line.
+            // A dim caption under the reply: this turn's tokens and time.
             let (input, output) = tokens;
             session_tokens += input + output;
             writeln!(
                 errors,
-                "{}{input} in · {output} out · {:.1}s · {session_tokens} tokens this session{}\n",
+                "{}  {input} in · {output} out · {:.1}s · {session_tokens} tokens this session{}",
                 style.paint(DIM),
                 started.elapsed().as_secs_f32(),
                 style.paint(RESET)

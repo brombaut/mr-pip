@@ -204,13 +204,16 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 
 ### Chat behavior
 
-- Type a message at `You:` and press Enter; replies appear as `Assistant:` text in both inference modes.
+- Type a message at `You:` and press Enter; replies appear as `Assistant:` text in both inference modes
+  (on a terminal, the prompt is `>` and replies get an orange `●` gutter instead, see below).
   Blank lines are ignored. Input is one line per turn, without multiline editing.
 - On a terminal (stdin, stdout and stderr all TTYs), mrpip opens with Pip, the
   orange tabby, next to the version, model, workspace and session id. While a
   request or tool runs, a spinner on stderr shows what's happening and the elapsed
-  time. Each turn ends with a dim footer: tokens in and out, time, and the session
-  total. Labels are orange and tool lines are dim. `NO_COLOR` (or `TERM=dumb`)
+  time. Messages are separated by blank lines; each reply starts with an orange
+  `●` and its lines are indented beside it, and tool lines hang dim under the turn
+  (`⎿`). Each turn ends with a dim caption: tokens in and out, time, and the
+  session total (#53). `NO_COLOR` (or `TERM=dumb`)
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output
   is the plain text shown above, with no banner, spinner or footer (#39). The
   approval prompt is only styled by tinting edit diff lines red and green.
