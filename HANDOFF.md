@@ -1,8 +1,12 @@
 # Handoff
 
-State of Mr. Pip (`mrpip`) as of 2026-11-04, for the next agent picking this up.
+State of Mr. Pip (`mrpip`) as of 2026-11-06, for the next agent picking this up.
 For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
 [README.md](README.md). Issues are tracked at github.com/brombaut/mr-pip.
+
+The project was renamed from hey-ben on 2026-11-06 (#42): crate `mr-pip`, command
+`mrpip`, env vars `MRPIP_*`, home directory `~/.mrpip/` (not created yet; see #38).
+The old GitHub URL redirects. Local checkouts may still be in a `hey_ben` folder.
 
 ## What exists
 
@@ -46,7 +50,8 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
 
 ## How to build and check
 
-The toolchain isn't on PATH in this environment:
+The toolchain may not be on PATH. On Ben's machine it's in `~/.cargo/bin`
+(`export PATH=$HOME/.cargo/bin:$PATH`); in the OpenCode sandbox use:
 
 ```sh
 export RUSTUP_HOME=/tmp/opencode/hey-ben-rustup
@@ -73,12 +78,25 @@ Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
 not planned: there's no key, and the OpenCode router has no `/v1/messages`. The
 Anthropic client has still never handled a real response.
 
-1. **#31: subagents.** Future work; design notes only.
+1. **#42: rename to Mr. Pip.** Done in the `rename-mr-pip` PR; closes when it merges.
+2. **#38: installable CLI + `~/.mrpip/config`.** Drop `--opencode` and
+   `src/opencode.rs`; `api` defaults to `responses`; flags > env > file; refuse
+   or warn on a group/other-readable config.
+3. **#41: save sessions** as JSONL under `~/.mrpip/sessions/` (`0700`/`0600`,
+   never the key). Tee from `display_event` in `src/terminal.rs`.
+4. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
+   small (styled stderr) before reaching for ratatui; stay pipe-friendly.
+5. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
+6. **#31: subagents.** Future work; design notes only.
+
+Note: #38–#41 were written before the rename and still say `~/.heyben/` and
+`hey-ben`; read those as `~/.mrpip/` and `mrpip`.
 
 ## Conventions and gotchas
 
 - **Process**:
-  - Work goes straight to `main`, and each commit references its issue.
+  - Work goes straight to `main`, and each commit references its issue. (The
+    #42 rename went through a PR because it renamed the GitHub repo.)
   - Close an issue with a comment that names the commit.
   - Issues labelled `monitor` come from an automated build monitor, which
     re-reads them about every 10 minutes. If one says "needs Ben's decision", ask
