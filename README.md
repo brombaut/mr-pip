@@ -9,16 +9,17 @@ Written in Rust.
 A working terminal coding agent. Inference is configured by **wire protocol, not
 provider** ([#34](https://github.com/brombaut/mr-pip/issues/34)): OpenAI Responses or
 Anthropic Messages. **`read_file`, recursive `list_files`, `code_search` (ripgrep),
-and approval-gated `bash` and `edit_file` are available with `--tools`** on the
-Responses protocol, on Linux (kernel 5.6+). Without `--tools`, chat is text-only.
+and approval-gated `bash` and `edit_file` are on by default** on the
+Responses protocol, on Linux (kernel 5.6+). `--no-tools`, or `api = anthropic`,
+makes chat text-only.
 Every session is saved and can be resumed (see Saved sessions below).
 
 ### Build and verify
 
 1. Install the prerequisites:
    - The stable [Rust toolchain](https://rustup.rs/), with edition 2024 support.
-   - Linux or macOS for chat (the signal handler uses Unix APIs). `--tools` needs
-     Linux, kernel 5.6+ (openat2).
+   - Linux or macOS for chat (the signal handler uses Unix APIs). Tools need
+     Linux, kernel 5.6+ (openat2); elsewhere pass `--no-tools`.
    - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on `PATH` for
      `code_search`, and `bash` for the `bash` tool.
    - Python 3 for the smoke scripts in `scripts/` only.
@@ -66,19 +67,23 @@ duplicating displayed text, and rejects unsupported tool calls. Native history i
 bound to that client; it is not portable across protocols. Inference can consume
 your provider quota.
 
-### Enable workspace-confined reads
+### Tools and the workspace
 
 ```sh
-mrpip --tools --workspace /absolute/path/to/project
+mrpip                                     # tools on, workspace = current directory
+mrpip --workspace /absolute/path/to/project
+mrpip --no-tools                          # text-only chat
 ```
 
-`--tools` requires the Responses protocol (the default `api = responses`);
-the Anthropic protocol is text-only. The workspace defaults to the **startup working
+Tools are on by default with the Responses protocol (the default
+`api = responses`); with `api = anthropic`, chat is text-only, and passing
+`--tools` there is an error. The workspace defaults to the **startup working
 directory** if `--workspace` is omitted. A relative `--workspace` is resolved from
 that directory; `..` and symlink components (including ancestor components) are
 rejected. The selected directory is validated and pinned before settings are loaded;
-invalid workspaces fail without inference. `--workspace` without `--tools` is an
-error. Tools are never enabled implicitly.
+invalid workspaces fail without inference. `--workspace` with `--no-tools` is an
+error. Starting mrpip in a directory gives the model read access to it (and
+approval-gated `bash`/`edit_file`), so start it where you mean to work.
 
 **Selected workspace data is sent to the remote inference provider:** successful
 file reads and directory listings enter tool results and subsequent requests.
@@ -316,7 +321,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files`, `code_search`, `bash` and `edit_file`, and only with `--tools`.
+The binary registers `read_file`, `list_files`, `code_search`, `bash` and `edit_file` unless tools are off (`--no-tools` or `api = anthropic`).
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both
@@ -464,7 +469,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 `mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
 every `turn`'s `messages` as history, so failed turns are logged but never
 resent. The saved `api` must match: native history is bound to one protocol. A
-session that used `--tools` must be resumed with `--tools`. The model may change.
+session that used tools can't be resumed with `--no-tools`. The model may change.
 
 For analysis, `jq` works directly:
 
@@ -489,7 +494,7 @@ approvals ignore type-ahead and piped `y` lines are discarded.
 
 ### Safety at this milestone
 
-Tools need explicit `--tools`. File reads and searches are workspace-confined and unconfirmed.
+Tools are on by default (`--no-tools` turns them off). File reads and searches are workspace-confined and unconfirmed.
 Every `bash` command and every `edit_file` change needs your explicit `y`
 ([tool policy](PLAN.md#planned-tools-and-safety-boundary)). `bash` is **not
 sandboxed** beyond its working directory.

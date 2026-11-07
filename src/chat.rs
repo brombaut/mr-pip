@@ -270,7 +270,7 @@ pub fn resume(id: &str, settings: &Value) -> Result<Resumed, Box<dyn std::error:
         return Err("that session used a different api; history is native to one protocol".into());
     }
     if resumed.start["tools"] == true && settings["tools"] != true {
-        return Err("that session used --tools; resume it with --tools".into());
+        return Err("that session used tools; resume it without --no-tools".into());
     }
     resumed.session.record("resume", settings.clone())?;
     Ok(resumed)

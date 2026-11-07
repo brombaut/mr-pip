@@ -74,6 +74,7 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
         let mut child = fake
             .command()
             .env("MRPIP_MAX_TOKENS", "8192")
+            .arg("--no-tools")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -95,7 +96,7 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
     let body: serde_json::Value = request.body_json().unwrap();
     assert!(
         body.get("tools").is_none(),
-        "text mode must not advertise tools"
+        "--no-tools must not advertise tools"
     );
 }
 
@@ -127,8 +128,8 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
         fs::create_dir(&workspace).unwrap();
         fs::write(workspace.join("fixture.txt"), "synthetic-🦀-marker").unwrap();
         let output = tokio::task::spawn_blocking(move || {
+            // No flag at all: tools are on by default.
             let mut command = fake.command();
-            command.arg("--tools");
             if explicit {
                 command.args([std::ffi::OsStr::new("--workspace"), workspace.as_os_str()]);
             } else {
@@ -388,6 +389,8 @@ fn invalid_tool_flags_and_workspaces_fail_before_settings_without_leaking_paths(
         vec!["--tools", "--workspace"],
         vec!["--tools", "--workspace", ""],
         vec!["--tools", "--tools"],
+        vec!["--tools", "--no-tools"],
+        vec!["--no-tools", "--workspace", "outside-private"],
         vec!["--tools", "--workspace", "/missing-outside-private"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
@@ -521,10 +524,10 @@ async fn sessions_are_logged_live_privately_without_the_key_and_resume_replays_h
     assert_eq!(lines[8]["status"], "ok");
     assert_eq!(lines[8]["messages"].as_array().unwrap().len(), 4);
 
-    // A tools session needs --tools to resume; a loose sessions dir is refused.
-    let output = run(&["--resume", "last"], b"").await.unwrap();
+    // A tools session can't be resumed with --no-tools; a loose sessions dir is refused.
+    let output = run(&["--no-tools", "--resume", "last"], b"").await.unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--tools"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("used tools"));
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     let output = run(&["--tools", "--resume", "last"], b"").await.unwrap();
     assert!(!output.status.success());
@@ -620,6 +623,7 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
     let second = bodies[1].to_string();
     assert!(second.contains("first") && second.contains("second"));
     assert_eq!(bodies[1]["model"], "m2");
+    assert!(bodies[0]["tools"].is_array(), "tools are on by default");
     // `/new` starts empty, still on the switched model.
     assert!(!bodies[2].to_string().contains("first"));
     assert_eq!(bodies[2]["model"], "m2");

@@ -4,7 +4,7 @@ use mr_pip::{
     bash::register_bash,
     chat::{self, Approvals, Prompt},
     code_search::register_code_search,
-    config::{Api, Config, ConfigFile, max_tokens, sessions_enabled},
+    config::{self, Api, Config, ConfigFile, max_tokens, sessions_enabled},
     edit_file::register_edit_file,
     line_editor::{RawMode, spawn_input, spawn_keys},
     list_files::register_list_files,
@@ -19,11 +19,12 @@ use serde_json::json;
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--tools [--workspace PATH]] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /exit).";
+const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\nTools are on by default: read_file, list_files, code_search, bash, and edit_file (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /exit).";
 
 #[derive(Default)]
 struct Options {
-    tools: bool,
+    /// `--tools` (Some(true)) or `--no-tools` (Some(false)); default on.
+    tools: Option<bool>,
     verbose: bool,
     workspace: Option<PathBuf>,
     resume: Option<String>,
@@ -33,8 +34,10 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
     let mut options = Options::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--tools" && !options.tools {
-            options.tools = true;
+        if arg == "--tools" && options.tools.is_none() {
+            options.tools = Some(true);
+        } else if arg == "--no-tools" && options.tools.is_none() {
+            options.tools = Some(false);
         } else if arg == "--verbose" && !options.verbose {
             options.verbose = true;
         } else if arg == "--workspace" && options.workspace.is_none() {
@@ -52,12 +55,12 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
             options.resume = Some(id);
         } else {
             return Err(
-                "usage: mrpip [--verbose] [--tools [--workspace PATH]] [--resume ID] (see --help)",
+                "usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--resume ID] (see --help)",
             );
         }
     }
-    if options.workspace.is_some() && !options.tools {
-        return Err("--workspace requires --tools");
+    if options.workspace.is_some() && options.tools == Some(false) {
+        return Err("--workspace needs tools; drop --no-tools");
     }
     Ok(options)
 }
@@ -88,7 +91,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Validate and pin authority before discovery or any inference request.
     let (confirmation, mut prompts) = Approvals::new();
-    let tools = if options.tools {
+    // Tools are on by default (responses only); `--tools` with anthropic fails below.
+    let api = config::api(&file)?;
+    let tools = if options.tools.unwrap_or(api == Api::Responses) {
         let workspace = match options.workspace {
             Some(workspace) => workspace,
             None => std::env::current_dir().map_err(|_| "cannot resolve startup workspace")?,
@@ -111,14 +116,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let config = Config::load(&file)?;
-    let api = match config.api {
+    let api_name = match config.api {
         Api::Anthropic => "anthropic",
         Api::Responses => "responses",
     };
     // Settings only: the key and auth headers are never written.
     let settings = json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "api": api,
+        "api": api_name,
         "base_url": config.base_url,
         "model": config.model,
         "max_tokens": max_tokens,
@@ -149,10 +154,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
         let info = [
             format!("Mr. Pip v{}", env!("CARGO_PKG_VERSION")),
-            format!("model      {} ({api})", config.model),
+            format!("model      {} ({api_name})", config.model),
             match workspace {
                 Some(workspace) => format!("workspace  {workspace}"),
-                None => "tools      off (start with --tools)".into(),
+                None => "tools      off".into(),
             },
             match (&session, &options.resume) {
                 (Some(session), Some(_)) => {

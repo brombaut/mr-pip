@@ -20,7 +20,8 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   `anthropic`) defaults to `responses`; `max_tokens` defaults to 4096. The file
   is refused unless it's private (no group/other bits, like ssh). There's no
   provider default. `--opencode` was removed in #38. See `src/config.rs`.
-- **`--tools`** turns on the tool loop. It works only on the Responses protocol
+- **Tools are on by default** (2026-11-07); `--no-tools` turns them off and
+  `api = anthropic` is always text-only (`--tools` there errors). The loop works only on the Responses protocol
   and needs Linux with openat2 (kernel 5.6+). Five tools are registered in
   `src/main.rs`, in this order:
   - `read_file` and `list_files`: read-only. They're confined by a pinned
@@ -96,7 +97,7 @@ real files. Settings come from `~/.mrpip/config` (or `MRPIP_*`); for the local
 OpenCode router that's `base_url = "http://127.0.0.1:8787/v1"`, `model = "auto"`:
 
 ```sh
-printf 'Use code_search to find X\n' | ./target/debug/mrpip --tools --workspace /tmp/scratch-ws
+printf 'Use code_search to find X\n' | ./target/debug/mrpip --workspace /tmp/scratch-ws
 ```
 
 The OpenCode router was verified live for chat and for each of the five tools.

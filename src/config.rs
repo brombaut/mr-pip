@@ -116,6 +116,20 @@ fn parse_max_tokens(value: Option<&str>) -> Result<u32, ConfigError> {
         .ok_or(ConfigError::InvalidMaxTokens)
 }
 
+/// The `api` setting alone, so tools (on by default for responses) can be
+/// set up before the other settings are checked.
+pub fn api(file: &ConfigFile) -> Result<Api, ConfigError> {
+    parse_api(lookup(&|name| env::var(name).ok(), file, "api").as_deref())
+}
+
+fn parse_api(value: Option<&str>) -> Result<Api, ConfigError> {
+    match value {
+        Some("anthropic") => Ok(Api::Anthropic),
+        Some("responses") | None => Ok(Api::Responses),
+        Some(_) => Err(ConfigError::InvalidApi),
+    }
+}
+
 /// Wire protocol, not provider: any server speaking one of these works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Api {
@@ -142,11 +156,7 @@ impl Config {
         file: &ConfigFile,
     ) -> Result<Self, ConfigError> {
         let get = |key| lookup(&env, file, key);
-        let api = match get("api").as_deref() {
-            Some("anthropic") => Api::Anthropic,
-            Some("responses") | None => Api::Responses,
-            Some(_) => return Err(ConfigError::InvalidApi),
-        };
+        let api = parse_api(get("api").as_deref())?;
         let base_url = get("base_url").ok_or(ConfigError::Missing("base_url"))?;
         let api_key = get("api_key").ok_or(ConfigError::Missing("api_key"))?;
         let model = get("model").ok_or(ConfigError::Missing("model"))?;

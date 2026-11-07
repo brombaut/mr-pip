@@ -25,8 +25,8 @@ drafts were removed in #45; they are in git history.)
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
 Inference is configured by wire protocol, not provider (#34): `api`
 (`responses` default | `anthropic`), `base_url`, `api_key`, `model`, from
-`MRPIP_*` env vars or a private `~/.mrpip/config` (#38). `--tools` opts
-in to workspace-confined `read_file` and recursive `list_files` on the Responses
+`MRPIP_*` env vars or a private `~/.mrpip/config` (#38). Tools are on by default (since 2026-11-07; `--no-tools` turns them off) for
+workspace-confined `read_file` and recursive `list_files` on the Responses
 protocol, plus `bash` and `edit_file`, which need terminal approval for every
 command or change (#14/#15/#16).
 Otherwise chat is text-only.
