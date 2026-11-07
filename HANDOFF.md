@@ -5,7 +5,7 @@ For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
 [README.md](README.md). Issues are tracked at github.com/brombaut/mr-pip.
 
 The project was renamed from hey-ben on 2026-11-06 (#42): crate `mr-pip`, command
-`mrpip`, env vars `MRPIP_*`, home directory `~/.mrpip/` (not created yet; see #38).
+`mrpip`, env vars `MRPIP_*`, home directory `~/.mrpip/`.
 The old GitHub URL redirects. Local checkouts may still be in a `hey_ben` folder.
 
 ## What exists
@@ -14,12 +14,12 @@ Mr. Pip (`mrpip`) is a small Rust terminal coding agent: one crate and one binar
 on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
 "an LLM in a loop with a few tools".
 
-- **Config is by wire protocol, not provider** (#34). All four of these are
-  required: `MRPIP_API` (`anthropic` or `responses`), `MRPIP_BASE_URL`,
-  `MRPIP_API_KEY` and `MRPIP_MODEL`. There's no provider default (#35 was
-  decided as option (a)). `--opencode` is only a helper: it fills that same
-  config from `opencode api get /api/model/default`. See `src/config.rs` and
-  `src/opencode.rs`.
+- **Config is by wire protocol, not provider** (#34). Settings come from
+  `MRPIP_*` env vars, falling back to `~/.mrpip/config` (`key = value` lines,
+  #38): `base_url`, `api_key` and `model` are required; `api` (`responses` or
+  `anthropic`) defaults to `responses`; `max_tokens` defaults to 4096. The file
+  is refused unless it's private (no group/other bits, like ssh). There's no
+  provider default. `--opencode` was removed in #38. See `src/config.rs`.
 - **`--tools`** turns on the tool loop. It works only on the Responses protocol
   and needs Linux with openat2 (kernel 5.6+). Five tools are registered in
   `src/main.rs`, in this order:
@@ -63,13 +63,14 @@ cargo fmt --check
 ```
 
 For a live check, use only a synthetic workspace in a scratch directory, never
-real files:
+real files. Settings come from `~/.mrpip/config` (or `MRPIP_*`); for the local
+OpenCode router that's `base_url = "http://127.0.0.1:8787/v1"`, `model = "auto"`:
 
 ```sh
-printf 'Use code_search to find X\n' | ./target/debug/mrpip --opencode --tools --workspace /tmp/scratch-ws
+printf 'Use code_search to find X\n' | ./target/debug/mrpip --tools --workspace /tmp/scratch-ws
 ```
 
-The OpenCode route was verified live for chat and for each of the five tools.
+The OpenCode router was verified live for chat and for each of the five tools.
 
 ## Open work, in suggested order
 
@@ -77,17 +78,15 @@ Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
 (`--verbose`) closed on 2026-11-04. #23 (live Anthropic test) was closed as
 not planned: there's no key, and the OpenCode router has no `/v1/messages`. The
 Anthropic client has still never handled a real response. #42 (rename to Mr. Pip)
-merged on 2026-11-06.
+merged on 2026-11-06, and #38 (installable CLI,
+`~/.mrpip/config`, `--opencode` removed) landed the same day.
 
-1. **#38: installable CLI + `~/.mrpip/config`.** Drop `--opencode` and
-   `src/opencode.rs`; `api` defaults to `responses`; flags > env > file; refuse
-   or warn on a group/other-readable config.
-2. **#41: save sessions** as JSONL under `~/.mrpip/sessions/` (`0700`/`0600`,
+1. **#41: save sessions** as JSONL under `~/.mrpip/sessions/` (`0700`/`0600`,
    never the key). Tee from `display_event` in `src/terminal.rs`.
-3. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
+2. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
    small (styled stderr) before reaching for ratatui; stay pipe-friendly.
-4. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
-5. **#31: subagents.** Future work; design notes only.
+3. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
+4. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas
 
@@ -105,6 +104,6 @@ merged on 2026-11-06.
   - Every safety-relevant branch has a test. The adversarial tests (symlinks,
     traversal, prompt spoofing, Ctrl-C) are the point; don't weaken them.
 - **Tool count**: adding a tool means updating the declared-tool assertions in
-  `tests/opencode_cli.rs` (currently 5), the name list in `terminal.rs`'s
+  `tests/binary.rs` (currently 5), the name list in `terminal.rs`'s
   `display_event`, and the usage text in `src/main.rs`.
 - **Credentials**: never print, echo or log them.

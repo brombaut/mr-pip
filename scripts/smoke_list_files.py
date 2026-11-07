@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in actual mrpip/OpenCode list->read test in a synthetic-only workspace."""
 import argparse
-import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -19,8 +18,6 @@ def main():
     if not binary.is_file():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
         return 1
-    env = dict(os.environ)
-    env.pop("MRPIP_API_KEY", None)
     base = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
     marker = "mr_pip_list_" + secrets.token_hex(16)
     # Both the random nested path AND content are withheld from the model prompt.
@@ -41,9 +38,9 @@ def main():
             nested.mkdir()
             (nested / file_name).write_text(marker, encoding="utf-8")
             (workspace / "empty").mkdir()
-            command = [str(binary), "--opencode", "--tools", "--workspace", str(workspace)]
+            command = [str(binary), "--tools", "--workspace", str(workspace)]
             result = subprocess.run(command, input=prompts, text=True, capture_output=True,
-                                    env=env, cwd=workspace, timeout=180)
+                                    cwd=workspace, timeout=180)
     except (OSError, subprocess.TimeoutExpired):
         print("FAIL: could not run listing smoke or exceeded 180 seconds.", file=sys.stderr)
         return 1

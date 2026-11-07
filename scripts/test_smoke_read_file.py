@@ -1,6 +1,7 @@
 """Offline harness tests; subprocess/inference is always mocked."""
 import contextlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -24,12 +25,12 @@ class SmokeReadFileTests(unittest.TestCase):
         def run(command, **kwargs):
             workspace = Path(command[-1])
             workspaces.append(workspace)
-            self.assertEqual(command[1:4], ["--opencode", "--tools", "--workspace"])
+            self.assertEqual(command[1:3], ["--tools", "--workspace"])
             self.assertEqual(Path(kwargs["cwd"]), workspace)
             self.assertEqual([p.name for p in workspace.iterdir()], ["fixture.txt"])
             self.assertEqual((workspace / "fixture.txt").read_text(), MARKER)
             self.assertNotIn(MARKER, kwargs["input"])
-            self.assertNotIn("MRPIP_API_KEY", kwargs["env"])
+            self.assertNotIn("env", kwargs)
             self.assertEqual(kwargs["timeout"], 180)
             if error:
                 raise error
@@ -37,7 +38,7 @@ class SmokeReadFileTests(unittest.TestCase):
 
         with (
             patch("sys.argv", ["smoke_read_file.py"] + (["--live"] if live else [])),
-            patch.dict(smoke_read_file.os.environ, {"MRPIP_API_KEY": "private-key"}),
+            patch.dict(os.environ, {"MRPIP_API_KEY": "private-key"}),
             patch.object(smoke_read_file.Path, "is_file", return_value=exists),
             patch.object(smoke_read_file.secrets, "token_hex", return_value="offline"),
             patch.object(smoke_read_file.subprocess, "run", side_effect=run) as mocked,

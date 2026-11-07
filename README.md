@@ -23,44 +23,42 @@ inference requests; conversation history stays in memory until you exit.
    - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on `PATH` for
      `code_search`, and `bash` for the `bash` tool.
    - Python 3 for the smoke scripts in `scripts/` only.
-   - Optional: [OpenCode](https://opencode.ai) for `--opencode`.
 2. Run the offline test suite (no API key required):
    ```sh
    cargo test --locked
    ```
-3. Build the binary:
+3. Install the binary into `~/.cargo/bin` (make sure that's on your `PATH`). It
+   doesn't need the repo afterwards:
    ```sh
-   cargo build --locked
+   cargo install --locked --path .
    ```
-4. Configure an endpoint and start chat. Any server speaking one of the two
-   supported protocols works; the key is read without entering shell history:
+4. Create `~/.mrpip/config`. It holds your API key, so mrpip refuses to start if
+   other users can read or write it (like ssh):
    ```sh
-   export MRPIP_API=anthropic            # or: responses (OpenAI Responses API)
-   export MRPIP_BASE_URL=https://api.anthropic.com/v1
-   export MRPIP_MODEL=claude-sonnet-4-6
-   read -rsp 'API key: ' MRPIP_API_KEY; echo; export MRPIP_API_KEY
-   cargo run --locked
+   mkdir -m 700 -p ~/.mrpip
+   install -m 600 /dev/null ~/.mrpip/config
+   $EDITOR ~/.mrpip/config
    ```
-   All four are required; a missing or blank one is named in a clear error with a
-   nonzero exit. The key is sent only to `MRPIP_BASE_URL` (never to redirects),
-   which must be HTTP(S) without embedded credentials, query, or fragment.
-   `.env` files are ignored by Git but are **not** loaded by the application.
+   ```toml
+   # ~/.mrpip/config: `key = value` lines, `#` comments, quotes optional
+   base_url = "https://api.openai.com/v1"
+   api_key = "sk-..."
+   model = "gpt-5"
+   # api = "anthropic"   # default: responses (OpenAI Responses API)
+   # max_tokens = 8192    # default: 4096
+   ```
+   `base_url`, `api_key` and `model` are required; a missing or blank one is named
+   in a clear error with a nonzero exit. To use the local OpenCode router, set
+   `base_url = "http://127.0.0.1:8787/v1"` and `model = "auto"`.
+5. Run `mrpip` from any directory.
 
-### Fill the settings from OpenCode (optional)
-
-```sh
-cargo run --locked -- --opencode
-```
-
-`--opencode` is only a credential helper: instead of reading `MRPIP_*`, it runs
-`opencode api get /api/model/default` and uses that route's `baseURL`, `apiKey`, and
-wire model ID with the Responses protocol. mrpip then calls the endpoint directly
-through its own loop—not an OpenCode agent or session—exactly as it would with the
-same values exported. Discovered credentials are neither printed nor saved. The
-route's package must be `@opencode/ai/providers/openai/responses` or
-`@opencode/ai/providers/openai-compatible/responses`; OAuth-only routes are not
-supported. Requests send no OpenCode-specific headers (verified unnecessary against
-the configured endpoint, #34).
+Each setting can also come from an env var, which wins over the file:
+`MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`.
+A blank env var is ignored. The key is sent only to `base_url` (never to
+redirects), which must be HTTP(S) without embedded credentials, query, or
+fragment. `.env` files are ignored by Git but are **not** loaded by the
+application. During development, `cargo run --locked -- <flags>` runs the same
+binary from the checkout.
 
 The Responses client replays native output (including reasoning metadata) without
 duplicating displayed text, and rejects unsupported tool calls. Native history is
@@ -70,14 +68,14 @@ your provider quota.
 ### Enable workspace-confined reads
 
 ```sh
-cargo run --locked -- --tools --workspace /absolute/path/to/project   # or add --opencode
+mrpip --tools --workspace /absolute/path/to/project
 ```
 
-`--tools` requires the Responses protocol (`MRPIP_API=responses` or `--opencode`);
+`--tools` requires the Responses protocol (the default `api = responses`);
 the Anthropic protocol is text-only. The workspace defaults to the **startup working
 directory** if `--workspace` is omitted. A relative `--workspace` is resolved from
 that directory; `..` and symlink components (including ancestor components) are
-rejected. The selected directory is validated and pinned before route discovery;
+rejected. The selected directory is validated and pinned before settings are loaded;
 invalid workspaces fail without inference. `--workspace` without `--tools` is an
 error. Tools are never enabled implicitly.
 
@@ -184,7 +182,7 @@ cargo build --locked
 python3 scripts/smoke_read_file.py --live
 ```
 
-The harness passes `--opencode --tools --workspace` with a disposable directory,
+The harness uses your configured settings and passes `--tools --workspace` with a disposable directory,
 runs the binary from that directory, and removes it afterward. A random marker
 appears **only in the fixture, never in the prompt**; exact first-turn return
 therefore requires reading it and continuing inference with the native tool result.
@@ -205,10 +203,10 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
-- The model is `MRPIP_MODEL` (or the OpenCode route's wire model ID). Both protocols default to 4,096 output tokens; set
-  `MRPIP_MAX_TOKENS=8192` for an optional per-request override. Values must be
+- The model is the `model` setting. Both protocols default to 4,096 output tokens; set
+  `max_tokens = 8192` (or `MRPIP_MAX_TOKENS=8192`) for an optional per-request override. Values must be
   positive decimal integers fitting `u32`; blank, zero, signed, non-digit, and
-  overflowing values fail before discovery/chat. The provider may impose a lower
+  overflowing values fail before chat starts. The provider may impose a lower
   model-specific limit. Anthropic receives `max_tokens`; Responses receives
   `max_output_tokens` (which can include reasoning tokens). Truncated replies
   produce a warning. Higher budgets do not extend either client's 120-second
@@ -244,19 +242,11 @@ cargo build --locked
 python3 scripts/smoke_chat.py --live
 ```
 
-The default mode runs the real `mrpip --opencode` binary with `MRPIP_API_KEY`
-removed. To test whatever `MRPIP_*` endpoint you have exported instead:
-
-```sh
-python3 scripts/smoke_chat.py --live --mode env
-```
-
-Both modes require `--live` to acknowledge quota use, use a fresh synthetic marker,
-verify the same exact two-turn recall and clean EOF exit, and fail on stderr output
-or a 180-second harness timeout. Env mode fails before launching the binary
-if `MRPIP_API_KEY` is missing or blank; it passes the key only through the environment.
-The script never reads OpenCode credentials or echoes captured binary output,
-errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
+It runs the real binary with your configured settings (`~/.mrpip/config` and any
+`MRPIP_*` overrides). It requires `--live` to acknowledge quota use, uses a fresh
+synthetic marker, verifies exact two-turn recall and clean EOF exit, and fails
+on stderr output or a 180-second harness timeout. The script never reads
+credentials itself or echoes captured binary output, errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
 offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
 ### Tool plumbing

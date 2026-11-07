@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in real mrpip/OpenCode read_file test in a disposable synthetic workspace."""
 import argparse
-import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -19,8 +18,6 @@ def main():
     if not binary.is_file():
         print("Build the binary first: cargo build --locked", file=sys.stderr)
         return 1
-    env = dict(os.environ)
-    env.pop("MRPIP_API_KEY", None)
     base = "/tmp/opencode" if Path("/tmp/opencode").is_dir() else None
     marker = "mr_pip_read_" + secrets.token_hex(16)
     # The marker appears ONLY in this synthetic file, never in the model prompt.
@@ -34,9 +31,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix="mrpip-live-read-", dir=base) as directory:
             workspace = Path(directory)
             (workspace / "fixture.txt").write_text(marker, encoding="utf-8")
-            command = [str(binary), "--opencode", "--tools", "--workspace", str(workspace)]
+            command = [str(binary), "--tools", "--workspace", str(workspace)]
             result = subprocess.run(command, input=prompts, text=True, capture_output=True,
-                                    env=env, cwd=workspace, timeout=180)
+                                    cwd=workspace, timeout=180)
     except (OSError, subprocess.TimeoutExpired):
         print("FAIL: could not run read-only smoke or exceeded 180 seconds.", file=sys.stderr)
         return 1

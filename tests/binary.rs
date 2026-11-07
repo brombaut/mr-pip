@@ -2,7 +2,6 @@
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
@@ -10,10 +9,13 @@ use std::{
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
-struct FakeOpenCode(PathBuf);
+/// A disposable directory used as `$HOME` (so no real ~/.mrpip/config is read)
+/// and as the parent of test workspaces. Settings come from env; `api` is left to
+/// its default, responses.
+struct Scratch(PathBuf, String);
 
-impl FakeOpenCode {
-    fn new(body: &str) -> Self {
+impl Scratch {
+    fn new(base_url: &str) -> Self {
         let root = PathBuf::from("/tmp/opencode");
         let root = if root.is_dir() {
             root
@@ -26,46 +28,26 @@ impl FakeOpenCode {
             NEXT_ID.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&directory).unwrap();
-        let executable = directory.join("opencode");
-        fs::write(
-            &executable,
-            format!("#!/bin/sh\n[ \"$*\" = \"api get /api/model/default\" ] || exit 9\n{body}\n"),
-        )
-        .unwrap();
-        fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
-        Self(directory)
+        Self(directory, base_url.to_owned())
     }
 
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mrpip"));
         command
-            .arg("--opencode")
-            .env("PATH", &self.0)
-            .env_remove("MRPIP_API_KEY")
+            .env("HOME", &self.0)
+            .env_remove("MRPIP_API")
+            .env("MRPIP_BASE_URL", &self.1)
+            .env("MRPIP_API_KEY", "test-key")
+            .env("MRPIP_MODEL", "auto")
             .env_remove("MRPIP_MAX_TOKENS");
         command
     }
 }
 
-impl Drop for FakeOpenCode {
+impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
-}
-
-#[test]
-fn opencode_mode_discovers_route_and_reaches_prompt_without_an_anthropic_key() {
-    let fake = FakeOpenCode::new(
-        r#"printf '%s' '{"data":{"modelID":"auto","package":"@opencode/ai/providers/openai/responses","settings":{"baseURL":"http://127.0.0.1:9/v1","apiKey":"test-secret"}}}'"#,
-    );
-    let output = fake.command().output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stdout, b"You: \n");
-    assert!(output.stderr.is_empty());
 }
 
 #[tokio::test]
@@ -86,12 +68,7 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
     .expect(1)
     .mount(&server)
     .await;
-    let fake = FakeOpenCode::new(&format!(
-        "printf '%s' '{}'",
-        serde_json::json!({"data": {"modelID": "auto",
-            "package": "@opencode/ai/providers/openai/responses",
-            "settings": {"baseURL": format!("{}/v1", server.uri()), "apiKey": "test-secret"}}})
-    ));
+    let fake = Scratch::new(&format!("{}/v1", server.uri()));
     let output = tokio::task::spawn_blocking(move || {
         let mut child = fake
             .command()
@@ -144,10 +121,7 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
             let output = if index.fetch_add(1, Ordering::SeqCst) == 0 { first.clone() } else { vec![text.clone()] };
             ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":output, "usage":{"input_tokens":1,"output_tokens":1}}))
         }).expect(3).mount(&server).await;
-        let fake = FakeOpenCode::new(&format!(
-            "printf '%s' '{}'",
-            json!({"data":{"modelID":"auto", "package":"@opencode/ai/providers/openai/responses", "settings":{"baseURL":server.uri(), "apiKey":"test-key"}}})
-        ));
+        let fake = Scratch::new(&server.uri());
         let workspace = fake.0.join("workspace");
         fs::create_dir(&workspace).unwrap();
         fs::write(workspace.join("fixture.txt"), "synthetic-🦀-marker").unwrap();
@@ -282,10 +256,7 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
             };
             ResponseTemplate::new(200).set_body_json(json!({"id":"resp_list", "object":"response", "status":"completed", "model":"auto", "output":output, "usage":{"input_tokens":1,"output_tokens":1}}))
         }).expect(4).mount(&server).await;
-        let fake = FakeOpenCode::new(&format!(
-            "printf '%s' '{}'",
-            json!({"data":{"modelID":"auto", "package":"@opencode/ai/providers/openai/responses", "settings":{"baseURL":server.uri(), "apiKey":"test-key"}}})
-        ));
+        let fake = Scratch::new(&server.uri());
         let workspace = fake.0.join("workspace");
         fs::create_dir_all(workspace.join("nested/empty")).unwrap();
         fs::write(
@@ -410,22 +381,17 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
 }
 
 #[test]
-fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths() {
+fn invalid_tool_flags_and_workspaces_fail_before_settings_without_leaking_paths() {
     for args in [
         vec!["--workspace", "outside-private"],
-        vec!["--opencode", "--tools", "--workspace"],
-        vec!["--opencode", "--tools", "--workspace", ""],
-        vec!["--opencode", "--tools", "--tools"],
-        vec![
-            "--opencode",
-            "--tools",
-            "--workspace",
-            "/missing-outside-private",
-        ],
+        vec!["--tools", "--workspace"],
+        vec!["--tools", "--workspace", ""],
+        vec!["--tools", "--tools"],
+        vec!["--tools", "--workspace", "/missing-outside-private"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
             .args(args)
-            .env("PATH", "")
+            .env("HOME", "/nonexistent-mrpip-home")
             .env_remove("MRPIP_API_KEY")
             .output()
             .unwrap();
@@ -434,48 +400,10 @@ fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(!error.contains("outside-private"));
         assert!(
-            !error.contains("cannot run opencode"),
-            "validation must precede discovery"
+            !error.contains("MRPIP_API_KEY"),
+            "flag and workspace validation must precede settings"
         );
-        assert!(!error.contains("MRPIP_API_KEY"));
     }
-}
-
-#[test]
-fn failed_discovery_does_not_leak_cli_stderr_or_request_an_anthropic_key() {
-    let fake = FakeOpenCode::new("echo private-credential >&2\nexit 1");
-    let output = fake.command().output().unwrap();
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("OpenCode model discovery failed"));
-    assert!(!error.contains("private-credential"));
-    assert!(!error.contains("MRPIP_API_KEY"));
-}
-
-#[test]
-fn unsupported_opencode_provider_is_reported_before_starting_chat() {
-    let fake = FakeOpenCode::new(
-        r#"printf '%s' '{"data":{"modelID":"test","package":"@opencode/ai/providers/anthropic","settings":{"baseURL":"http://127.0.0.1:9","apiKey":"test-secret"}}}'"#,
-    );
-    let output = fake.command().output().unwrap();
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("requires a default model using the OpenAI Responses API"));
-    assert!(!error.contains("test-secret"));
-}
-
-#[test]
-fn unavailable_opencode_cli_has_an_actionable_error() {
-    let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
-        .arg("--opencode")
-        .env("PATH", "")
-        .env_remove("MRPIP_API_KEY")
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot run opencode"));
 }
 
 #[test]
@@ -484,6 +412,7 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
             .arg(flag)
             .env_remove("MRPIP_API_KEY")
+            .env("HOME", "/nonexistent-mrpip-home")
             .output()
             .unwrap();
         assert_eq!(output.status.success(), flag == "--help");
@@ -492,6 +421,6 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         } else {
             &output.stderr
         };
-        assert!(String::from_utf8_lossy(message).contains("mrpip [--opencode]"));
+        assert!(String::from_utf8_lossy(message).contains("mrpip [--verbose]"));
     }
 }

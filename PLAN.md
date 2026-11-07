@@ -23,9 +23,9 @@ This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
 [DESIGN.md](DESIGN.md) are historical context, not competing implementation plans.
 
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
-Inference is configured by wire protocol, not provider (#34): `MRPIP_API`
-(`anthropic` | `responses`), `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`,
-all required. `--opencode` only fills those from OpenCode discovery. `--tools` opts
+Inference is configured by wire protocol, not provider (#34): `api`
+(`responses` default | `anthropic`), `base_url`, `api_key`, `model`, from
+`MRPIP_*` env vars or a private `~/.mrpip/config` (#38). `--tools` opts
 in to workspace-confined `read_file` and recursive `list_files` on the Responses
 protocol, plus `bash` and `edit_file`, which need terminal approval for every
 command or change (#14/#15/#16).
@@ -76,12 +76,8 @@ satisfied by fake confirmation/process-free tests.
 
 One small client per protocol (`AnthropicClient`, `ResponsesClient`), each taking
 a validated base URL and key; no provider-specific code or provider framework.
-Optional `src/opencode.rs` discovers a Responses route with `opencode api get /api/model/default`;
-Mr. Pip calls inference directly, not OpenCode agents, sessions, tools, or policy.
-Only `@opencode/ai/providers/openai/responses` and
-`@opencode/ai/providers/openai-compatible/responses` routes with `baseURL` and
-`apiKey` are supported. OAuth-only routes and other protocols are unsupported.
-Never print or persist discovered credentials.
+OpenCode discovery (`--opencode`, `src/opencode.rs`) was removed in #38; the
+local OpenCode router is just another `base_url`. Never print credentials.
 
 History stays bound to its client/route. Responses native output/reasoning is
 preserved in adapter-private `ContentBlock::Other` wrappers tagged
@@ -203,9 +199,9 @@ before enabling the relevant tool, not as a later hardening exercise.
 
 Rust, one crate/binary. `reqwest` for inference, `serde`/`serde_json` for wire data,
 `schemars` for typed tool schemas, Tokio for async work. Split modules only when
-needed. Existing modules cover config, API/Responses, discovery, agent, terminal,
+needed. Existing modules cover config, API/Responses, agent, terminal,
 and tools; individual tool modules can follow as implemented. Configuration comes from
-`MRPIP_*` or OpenCode discovery. Preserve the validated
+`MRPIP_*` or `~/.mrpip/config`. Preserve the validated
 shared output-budget override and existing secret/control-character-safe display.
 Future verbose output must not leak credentials or private metadata.
 

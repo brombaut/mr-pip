@@ -1,6 +1,7 @@
 """Offline listing harness tests: subprocess and inference always mocked."""
 import contextlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -25,7 +26,7 @@ class SmokeListFilesTests(unittest.TestCase):
         def run(command, **kwargs):
             workspace = Path(command[-1])
             workspaces.append(workspace)
-            self.assertEqual(command[1:4], ["--opencode", "--tools", "--workspace"])
+            self.assertEqual(command[1:3], ["--tools", "--workspace"])
             self.assertEqual(Path(kwargs["cwd"]), workspace)
             files = list(workspace.rglob("*.txt"))
             self.assertEqual(len(files), 1)
@@ -38,7 +39,7 @@ class SmokeListFilesTests(unittest.TestCase):
                 self.assertNotIn(hidden, kwargs["input"])
             self.assertIn("list_files", kwargs["input"])
             self.assertIn("read_file", kwargs["input"])
-            self.assertNotIn("MRPIP_API_KEY", kwargs["env"])
+            self.assertNotIn("env", kwargs)
             self.assertEqual(kwargs["timeout"], 180)
             if error:
                 raise error
@@ -46,7 +47,7 @@ class SmokeListFilesTests(unittest.TestCase):
 
         with (
             patch("sys.argv", ["smoke_list_files.py"] + (["--live"] if live else [])),
-            patch.dict(smoke_list_files.os.environ, {"MRPIP_API_KEY": "private-key"}),
+            patch.dict(os.environ, {"MRPIP_API_KEY": "private-key"}),
             patch.object(smoke_list_files.Path, "is_file", return_value=exists),
             patch.object(smoke_list_files.secrets, "token_hex", return_value="offline"),
             patch.object(smoke_list_files.subprocess, "run", side_effect=run) as mocked,

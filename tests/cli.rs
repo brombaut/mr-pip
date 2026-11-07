@@ -7,36 +7,32 @@ fn command() -> Command {
         .env("MRPIP_BASE_URL", "http://127.0.0.1:9/v1")
         .env("MRPIP_API_KEY", "offline-test-key")
         .env("MRPIP_MODEL", "test-model")
-        .env_remove("MRPIP_MAX_TOKENS");
+        .env_remove("MRPIP_MAX_TOKENS")
+        .env("HOME", "/nonexistent-mrpip-home");
     command
 }
 
 #[test]
-fn invalid_output_budget_fails_before_credentials_or_discovery_in_both_modes() {
-    for flags in [vec![], vec!["--opencode"]] {
-        for value in [
-            "",
-            "0",
-            "-1",
-            "4294967296",
-            "8192 ",
-            "private-invalid-budget",
-        ] {
-            let output = command()
-                .args(&flags)
-                .env_remove("MRPIP_API_KEY")
-                .env("PATH", "")
-                .env("MRPIP_MAX_TOKENS", value)
-                .output()
-                .unwrap();
-            assert!(!output.status.success());
-            assert!(output.stdout.is_empty());
-            let error = String::from_utf8_lossy(&output.stderr);
-            assert!(error.contains("MRPIP_MAX_TOKENS"));
-            assert!(!error.contains("private-invalid-budget"));
-            assert!(!error.contains("MRPIP_API_KEY"));
-            assert!(!error.contains("cannot run opencode"));
-        }
+fn invalid_output_budget_fails_before_credentials() {
+    for value in [
+        "",
+        "0",
+        "-1",
+        "4294967296",
+        "8192 ",
+        "private-invalid-budget",
+    ] {
+        let output = command()
+            .env_remove("MRPIP_API_KEY")
+            .env("MRPIP_MAX_TOKENS", value)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("MRPIP_MAX_TOKENS"));
+        assert!(!error.contains("private-invalid-budget"));
+        assert!(!error.contains("MRPIP_API_KEY"));
     }
 }
 
@@ -62,12 +58,7 @@ fn valid_output_budget_reaches_anthropic_chat_without_an_api_call() {
 
 #[test]
 fn each_missing_setting_fails_with_actionable_message() {
-    for name in [
-        "MRPIP_API",
-        "MRPIP_BASE_URL",
-        "MRPIP_API_KEY",
-        "MRPIP_MODEL",
-    ] {
+    for name in ["MRPIP_BASE_URL", "MRPIP_API_KEY", "MRPIP_MODEL"] {
         let output = command().env_remove(name).output().unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
@@ -76,13 +67,17 @@ fn each_missing_setting_fails_with_actionable_message() {
 }
 
 #[test]
-fn responses_api_reaches_chat_and_anthropic_rejects_tools() {
-    let output = command().env("MRPIP_API", "responses").output().unwrap();
+fn responses_api_is_the_default_and_anthropic_rejects_tools() {
+    for api in ["responses", ""] {
+        let output = command().env("MRPIP_API", api).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"You: \n");
+    }
+    let output = command().env_remove("MRPIP_API").output().unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"You: \n");
     let output = command().arg("--tools").output().unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("MRPIP_API=responses"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("api = responses"));
 }
 
 #[test]
@@ -206,5 +201,101 @@ fn ctrl_c_exits_while_stdin_is_still_open() {
             "Ctrl-C did not exit with stdin open"
         );
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+mod config_file {
+    use super::command;
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+    /// A throwaway `$HOME` holding `.mrpip/config` with the given text and mode.
+    struct Home(PathBuf);
+    impl Home {
+        fn new(name: &str, text: &str, mode: u32) -> Self {
+            let home =
+                std::env::temp_dir().join(format!("mrpip-home-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            fs::create_dir_all(home.join(".mrpip")).unwrap();
+            let config = home.join(".mrpip/config");
+            fs::write(&config, text).unwrap();
+            fs::set_permissions(&config, fs::Permissions::from_mode(mode)).unwrap();
+            Self(home)
+        }
+    }
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const FILE: &str = "# offline test\nbase_url = \"http://127.0.0.1:9/v1\"\napi_key = \"file-secret-key\"\nmodel = \"file-model\"\n";
+
+    fn without_env(home: &Home) -> std::process::Command {
+        let mut command = command();
+        for name in [
+            "MRPIP_API",
+            "MRPIP_BASE_URL",
+            "MRPIP_API_KEY",
+            "MRPIP_MODEL",
+        ] {
+            command.env_remove(name);
+        }
+        command.env("HOME", &home.0);
+        command
+    }
+
+    #[test]
+    fn file_alone_reaches_chat_and_env_overrides_it() {
+        let home = Home::new("alone", FILE, 0o600);
+        let output = without_env(&home).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"You: \n");
+        // An invalid env value wins over a valid file value...
+        let output = without_env(&home)
+            .env("MRPIP_MODEL", "two words")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        // ...and a valid env value wins over an invalid file value.
+        let home = Home::new("override", &FILE.replace("file-model", "two words"), 0o600);
+        let output = without_env(&home)
+            .env("MRPIP_MODEL", "env-model")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    }
+
+    #[test]
+    fn readable_by_others_is_refused_without_printing_the_key() {
+        for mode in [0o640, 0o604, 0o620] {
+            let home = Home::new(&format!("mode{mode:o}"), FILE, mode);
+            let output = without_env(&home).output().unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains("chmod 600 ~/.mrpip/config"), "{error}");
+            assert!(!error.contains("file-secret-key"));
+        }
+    }
+
+    #[test]
+    fn bad_lines_and_missing_settings_point_at_the_file() {
+        let home = Home::new("syntax", "model = m\nsk-file-secret\n", 0o600);
+        let error =
+            String::from_utf8_lossy(&without_env(&home).output().unwrap().stderr).into_owned();
+        assert!(error.contains("~/.mrpip/config line 2"), "{error}");
+        assert!(!error.contains("sk-file-secret"));
+        let home = Home::new("missing", "model = m\n", 0o600);
+        let error =
+            String::from_utf8_lossy(&without_env(&home).output().unwrap().stderr).into_owned();
+        assert!(
+            error.contains("set MRPIP_BASE_URL or `base_url` in ~/.mrpip/config"),
+            "{error}"
+        );
     }
 }

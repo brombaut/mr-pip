@@ -3,10 +3,9 @@ use mr_pip::{
     api::AnthropicClient,
     bash::register_bash,
     code_search::register_code_search,
-    config::{Api, Config, max_tokens_from_env},
+    config::{Api, Config, ConfigFile, max_tokens},
     edit_file::register_edit_file,
     list_files::register_list_files,
-    opencode,
     read_file::register_read_file,
     responses::ResponsesClient,
     terminal::{Prompt, TerminalConfirmation, run_chat_with_prompts, spawn_input},
@@ -15,11 +14,10 @@ use mr_pip::{
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--opencode] [--verbose] [--tools [--workspace PATH]]\n\nInference is configured by protocol, not provider:\n  MRPIP_API       anthropic (Messages API) or responses (OpenAI Responses API)\n  MRPIP_BASE_URL  API root, e.g. https://api.anthropic.com/v1\n  MRPIP_API_KEY   credential sent only to MRPIP_BASE_URL\n  MRPIP_MODEL     model ID\n--opencode: fill those from OpenCode's default Responses route instead of the environment.\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: mrpip [--verbose] [--tools [--workspace PATH]]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.";
 
 #[derive(Default)]
 struct Options {
-    opencode: bool,
     tools: bool,
     verbose: bool,
     workspace: Option<PathBuf>,
@@ -29,9 +27,7 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
     let mut options = Options::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--opencode" && !options.opencode {
-            options.opencode = true;
-        } else if arg == "--tools" && !options.tools {
+        if arg == "--tools" && !options.tools {
             options.tools = true;
         } else if arg == "--verbose" && !options.verbose {
             options.verbose = true;
@@ -42,9 +38,7 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
                 .ok_or("--workspace requires a nonempty directory path")?;
             options.workspace = Some(path.into());
         } else {
-            return Err(
-                "usage: mrpip [--opencode] [--verbose] [--tools [--workspace PATH]] (see --help)",
-            );
+            return Err("usage: mrpip [--verbose] [--tools [--workspace PATH]] (see --help)");
         }
     }
     if options.workspace.is_some() && !options.tools {
@@ -71,7 +65,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let options = options(args)?;
-    let max_tokens = max_tokens_from_env()?;
+    let file = ConfigFile::load()?;
+    let max_tokens = max_tokens(&file)?;
     // Validate and pin authority before discovery or any inference request.
     let (confirmation, mut prompts) = TerminalConfirmation::new();
     let tools = if options.tools {
@@ -96,14 +91,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let config = if options.opencode {
-        opencode::discover().await?
-    } else {
-        Config::from_env()?
-    };
+    let config = Config::load(&file)?;
     match (config.api, tools) {
         (Api::Anthropic, Some(_)) => {
-            Err("--tools requires MRPIP_API=responses; the anthropic API is text-only".into())
+            Err("--tools requires api = responses; the anthropic API is text-only".into())
         }
         (Api::Anthropic, None) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;

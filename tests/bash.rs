@@ -247,6 +247,7 @@ async fn binary_ctrl_c_during_command_kills_shell_and_descendants() {
         .args(["--tools", "--workspace"])
         .arg(&dir)
         .env("MRPIP_API", "responses")
+        .env("HOME", &dir)
         .env("MRPIP_BASE_URL", server.uri())
         .env("MRPIP_API_KEY", "fake-key")
         .env("MRPIP_MODEL", "test")

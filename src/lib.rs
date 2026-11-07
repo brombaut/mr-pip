@@ -5,7 +5,6 @@ pub mod code_search;
 pub mod config;
 pub mod edit_file;
 pub mod list_files;
-pub mod opencode;
 pub mod read_file;
 pub mod responses;
 pub mod terminal;

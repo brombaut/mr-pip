@@ -1,12 +1,93 @@
-use std::{env, fmt};
+//! Settings come from `MRPIP_*` env vars, falling back to `~/.mrpip/config`.
+use std::{collections::HashMap, env, fmt, fs, io::Read, os::unix::fs::PermissionsExt};
 
 pub const DEFAULT_MAX_TOKENS: u32 = 4096;
+pub const CONFIG_PATH: &str = "~/.mrpip/config";
+
+/// (file key, env var) for every setting the config file may hold.
+const SETTINGS: [(&str, &str); 5] = [
+    ("api", "MRPIP_API"),
+    ("base_url", "MRPIP_BASE_URL"),
+    ("api_key", "MRPIP_API_KEY"),
+    ("model", "MRPIP_MODEL"),
+    ("max_tokens", "MRPIP_MAX_TOKENS"),
+];
+
+/// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
+/// No Debug: it may hold the API key.
+#[derive(Default)]
+pub struct ConfigFile(HashMap<&'static str, String>);
+
+impl ConfigFile {
+    pub fn load() -> Result<Self, ConfigError> {
+        let Some(home) = env::var_os("HOME").filter(|home| !home.is_empty()) else {
+            return Ok(Self::default());
+        };
+        let mut file = match fs::File::open(std::path::Path::new(&home).join(".mrpip/config")) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(_) => return Err(ConfigError::FileUnreadable),
+        };
+        // Like ssh: a key file others can read or write is refused, not used.
+        let mode = file
+            .metadata()
+            .map_err(|_| ConfigError::FileUnreadable)?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            return Err(ConfigError::FilePermissions);
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text)
+            .map_err(|_| ConfigError::FileUnreadable)?;
+        Self::parse(&text)
+    }
+
+    /// `key = value` lines; `#` comments; values may be wrapped in double quotes.
+    fn parse(text: &str) -> Result<Self, ConfigError> {
+        let mut settings = HashMap::new();
+        for (index, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, value) = line
+                .split_once('=')
+                .ok_or(ConfigError::FileSyntax(index + 1))?;
+            let key = SETTINGS
+                .iter()
+                .map(|(key, _)| *key)
+                .find(|known| *known == key.trim())
+                .ok_or(ConfigError::FileUnknownKey(index + 1))?;
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .unwrap_or(value);
+            settings.insert(key, value.to_owned());
+        }
+        Ok(Self(settings))
+    }
+}
+
+/// Env var if set and non-blank, else the file's value if non-blank.
+fn lookup(env: &impl Fn(&str) -> Option<String>, file: &ConfigFile, key: &str) -> Option<String> {
+    let env_name = SETTINGS.iter().find(|(name, _)| *name == key).unwrap().1;
+    let set = |value: &String| !value.trim().is_empty();
+    env(env_name)
+        .filter(set)
+        .or_else(|| file.0.get(key).cloned().filter(set))
+}
 
 /// Shared output budget for both inference backends; never includes the raw value in errors.
-pub fn max_tokens_from_env() -> Result<u32, ConfigError> {
+pub fn max_tokens(file: &ConfigFile) -> Result<u32, ConfigError> {
     match env::var("MRPIP_MAX_TOKENS") {
         Ok(value) => parse_max_tokens(Some(&value)),
-        Err(env::VarError::NotPresent) => parse_max_tokens(None),
+        Err(env::VarError::NotPresent) => {
+            parse_max_tokens(file.0.get("max_tokens").map(String::as_str))
+        }
         Err(env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidMaxTokens),
     }
 }
@@ -41,22 +122,24 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_vars(|name| env::var(name).ok())
+    pub fn load(file: &ConfigFile) -> Result<Self, ConfigError> {
+        Self::from_sources(|name| env::var(name).ok(), file)
     }
 
     // Keep validation independent of process-wide environment mutation in tests.
-    fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let set = |name| var(name).filter(|value: &String| !value.trim().is_empty());
-        let api = match set("MRPIP_API").as_deref() {
+    fn from_sources(
+        env: impl Fn(&str) -> Option<String>,
+        file: &ConfigFile,
+    ) -> Result<Self, ConfigError> {
+        let get = |key| lookup(&env, file, key);
+        let api = match get("api").as_deref() {
             Some("anthropic") => Api::Anthropic,
-            Some("responses") => Api::Responses,
+            Some("responses") | None => Api::Responses,
             Some(_) => return Err(ConfigError::InvalidApi),
-            None => return Err(ConfigError::Missing("MRPIP_API")),
         };
-        let base_url = set("MRPIP_BASE_URL").ok_or(ConfigError::Missing("MRPIP_BASE_URL"))?;
-        let api_key = set("MRPIP_API_KEY").ok_or(ConfigError::Missing("MRPIP_API_KEY"))?;
-        let model = set("MRPIP_MODEL").ok_or(ConfigError::Missing("MRPIP_MODEL"))?;
+        let base_url = get("base_url").ok_or(ConfigError::Missing("base_url"))?;
+        let api_key = get("api_key").ok_or(ConfigError::Missing("api_key"))?;
+        let model = get("model").ok_or(ConfigError::Missing("model"))?;
         if model.chars().any(char::is_whitespace) {
             return Err(ConfigError::InvalidModel);
         }
@@ -71,26 +154,51 @@ impl Config {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConfigError {
+    /// The config-file key of a required setting.
     Missing(&'static str),
     InvalidApi,
     InvalidModel,
     InvalidMaxTokens,
+    FileUnreadable,
+    FilePermissions,
+    FileSyntax(usize),
+    FileUnknownKey(usize),
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing(name) => write!(
+            Self::Missing(key) => {
+                let env_name = SETTINGS.iter().find(|(name, _)| name == key).unwrap().1;
+                write!(
+                    f,
+                    "set {env_name} or `{key}` in {CONFIG_PATH}; mrpip needs base_url, api_key and model (api defaults to responses)"
+                )
+            }
+            Self::InvalidApi => write!(
                 f,
-                "set {name}; mrpip needs MRPIP_API (anthropic or responses), MRPIP_BASE_URL, MRPIP_API_KEY, and MRPIP_MODEL (or use --opencode)"
+                "api (MRPIP_API or {CONFIG_PATH}) must be `anthropic` or `responses`"
             ),
-            Self::InvalidApi => f.write_str("MRPIP_API must be `anthropic` or `responses`"),
-            Self::InvalidModel => {
-                f.write_str("MRPIP_MODEL must be a non-empty model ID without whitespace")
+            Self::InvalidModel => write!(
+                f,
+                "model (MRPIP_MODEL or {CONFIG_PATH}) must be a non-empty model ID without whitespace"
+            ),
+            Self::InvalidMaxTokens => write!(
+                f,
+                "MRPIP_MAX_TOKENS (or max_tokens in {CONFIG_PATH}) must be an integer from 1 to 4294967295 (digits only); the provider may impose a lower limit"
+            ),
+            Self::FileUnreadable => write!(f, "cannot read {CONFIG_PATH}"),
+            Self::FilePermissions => write!(
+                f,
+                "{CONFIG_PATH} holds your API key but other users can access it; run `chmod 600 {CONFIG_PATH}`"
+            ),
+            Self::FileSyntax(line) => {
+                write!(f, "{CONFIG_PATH} line {line}: expected `key = value`")
             }
-            Self::InvalidMaxTokens => {
-                f.write_str("MRPIP_MAX_TOKENS must be an integer from 1 to 4294967295 (digits only); the provider may impose a lower limit")
-            }
+            Self::FileUnknownKey(line) => write!(
+                f,
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model or max_tokens"
+            ),
         }
     }
 }
@@ -127,13 +235,16 @@ mod tests {
         assert!(!ConfigError::InvalidMaxTokens.to_string().contains("secret"));
     }
 
-    fn vars(pairs: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        Config::from_vars(|name| {
-            pairs
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_owned())
-        })
+    fn load(env: &[(&str, &str)], file: &str) -> Result<Config, ConfigError> {
+        let file = ConfigFile::parse(file).unwrap();
+        Config::from_sources(
+            |name| {
+                env.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned())
+            },
+            &file,
+        )
     }
 
     const FULL: [(&str, &str); 4] = [
@@ -145,19 +256,27 @@ mod tests {
 
     #[test]
     fn complete_config_is_preserved() {
-        let config = vars(&FULL).unwrap();
+        let config = load(&FULL, "").unwrap();
         assert_eq!(config.api, Api::Responses);
         assert_eq!(config.base_url, "http://127.0.0.1:8787/v1");
         assert_eq!(config.api_key, "test-key");
         assert_eq!(config.model, "test-model");
         let mut anthropic = FULL;
         anthropic[0].1 = "anthropic";
-        assert_eq!(vars(&anthropic).unwrap().api, Api::Anthropic);
+        assert_eq!(load(&anthropic, "").unwrap().api, Api::Anthropic);
     }
 
     #[test]
-    fn missing_or_blank_settings_are_named() {
-        for index in 0..FULL.len() {
+    fn api_defaults_to_responses() {
+        assert_eq!(load(&FULL[1..], "").unwrap().api, Api::Responses);
+        let mut blank = FULL;
+        blank[0].1 = " ";
+        assert_eq!(load(&blank, "").unwrap().api, Api::Responses);
+    }
+
+    #[test]
+    fn missing_or_blank_settings_are_named_with_env_and_file() {
+        for (index, key) in [(1, "base_url"), (2, "api_key"), (3, "model")] {
             for value in [None, Some(" \n\t")] {
                 let mut pairs = FULL.to_vec();
                 match value {
@@ -166,11 +285,48 @@ mod tests {
                         pairs.remove(index);
                     }
                 }
-                assert_eq!(
-                    vars(&pairs).err(),
-                    Some(ConfigError::Missing(FULL[index].0))
-                );
+                let error = load(&pairs, "").err().unwrap();
+                assert_eq!(error, ConfigError::Missing(key));
+                let message = error.to_string();
+                assert!(message.contains(&format!("set {}", FULL[index].0)));
+                assert!(message.contains(&format!("`{key}` in ~/.mrpip/config")));
             }
+        }
+    }
+
+    #[test]
+    fn file_fills_settings_and_env_overrides_it() {
+        let file = "# mrpip settings\n\napi = \"anthropic\"\nbase_url = http://file/v1\n  api_key=\"file-key\"  \nmodel = \"file-model\"\n";
+        let config = load(&[], file).unwrap();
+        assert_eq!(config.api, Api::Anthropic);
+        assert_eq!(config.base_url, "http://file/v1");
+        assert_eq!(config.api_key, "file-key");
+        assert_eq!(config.model, "file-model");
+        let config = load(&FULL, file).unwrap();
+        assert_eq!(config.api, Api::Responses);
+        assert_eq!(config.api_key, "test-key");
+        assert_eq!(config.model, "test-model");
+        // A blank env var falls back to the file instead of hiding it.
+        let config = load(&[("MRPIP_MODEL", " ")], file).unwrap();
+        assert_eq!(config.model, "file-model");
+        // A blank file value is still missing.
+        assert_eq!(
+            load(&[], "base_url = x\napi_key = k\nmodel = \"\"").err(),
+            Some(ConfigError::Missing("model"))
+        );
+    }
+
+    #[test]
+    fn bad_file_lines_are_reported_by_number_without_echoing_them() {
+        for (text, error) in [
+            ("model = m\nsk-secret-key", ConfigError::FileSyntax(2)),
+            ("\nsk-secret = key", ConfigError::FileUnknownKey(2)),
+            ("API_KEY = sk-secret", ConfigError::FileUnknownKey(1)),
+        ] {
+            assert_eq!(ConfigFile::parse(text).err(), Some(error));
+        }
+        for error in [ConfigError::FileSyntax(2), ConfigError::FileUnknownKey(2)] {
+            assert!(!error.to_string().contains("secret"));
         }
     }
 
@@ -178,7 +334,7 @@ mod tests {
     fn invalid_api_and_model_are_rejected_without_echoing_values() {
         let mut pairs = FULL;
         pairs[0].1 = "openai-secret";
-        assert_eq!(vars(&pairs).err(), Some(ConfigError::InvalidApi));
+        assert_eq!(load(&pairs, "").err(), Some(ConfigError::InvalidApi));
         assert!(
             !ConfigError::InvalidApi
                 .to_string()
@@ -186,6 +342,6 @@ mod tests {
         );
         let mut pairs = FULL;
         pairs[3].1 = "model with spaces";
-        assert_eq!(vars(&pairs).err(), Some(ConfigError::InvalidModel));
+        assert_eq!(load(&pairs, "").err(), Some(ConfigError::InvalidModel));
     }
 }
