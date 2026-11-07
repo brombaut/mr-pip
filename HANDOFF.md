@@ -76,18 +76,18 @@ The OpenCode route was verified live for chat and for each of the five tools.
 Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
 (`--verbose`) closed on 2026-11-04. #23 (live Anthropic test) was closed as
 not planned: there's no key, and the OpenCode router has no `/v1/messages`. The
-Anthropic client has still never handled a real response.
+Anthropic client has still never handled a real response. #42 (rename to Mr. Pip)
+merged on 2026-11-06.
 
-1. **#42: rename to Mr. Pip.** Done in the `rename-mr-pip` PR; closes when it merges.
-2. **#38: installable CLI + `~/.mrpip/config`.** Drop `--opencode` and
+1. **#38: installable CLI + `~/.mrpip/config`.** Drop `--opencode` and
    `src/opencode.rs`; `api` defaults to `responses`; flags > env > file; refuse
    or warn on a group/other-readable config.
-3. **#41: save sessions** as JSONL under `~/.mrpip/sessions/` (`0700`/`0600`,
+2. **#41: save sessions** as JSONL under `~/.mrpip/sessions/` (`0700`/`0600`,
    never the key). Tee from `display_event` in `src/terminal.rs`.
-4. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
+3. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
    small (styled stderr) before reaching for ratatui; stay pipe-friendly.
-5. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
-6. **#31: subagents.** Future work; design notes only.
+4. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
+5. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas
 
