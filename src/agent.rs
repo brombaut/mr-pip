@@ -104,6 +104,15 @@ impl<C: MessagesClient> Agent<C> {
         self.request.messages = messages;
     }
 
+    pub fn model(&self) -> &str {
+        &self.request.model
+    }
+
+    /// Used from the next request on (#44).
+    pub fn set_model(&mut self, model: impl Into<String>) {
+        self.request.model = model.into();
+    }
+
     pub async fn send_message(
         &mut self,
         text: impl Into<String>,

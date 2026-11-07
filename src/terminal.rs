@@ -2,7 +2,7 @@
 //! prompts, and prints replies. Turn and approval rules come from `chat`.
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
-use crate::chat::{self, Ending, Outcome, Prompt};
+use crate::chat::{self, Ending, Line, Outcome, Prompt};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     ACCENT, CLEAR_LINE, DIM, RESET, SPINNER, Style, display_event, display_text, prompt_text,
@@ -10,6 +10,7 @@ use crate::render::{
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
+use serde_json::Value;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::future::Future;
@@ -17,11 +18,14 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, Receiver};
 
-/// How the chat looks, and where it is saved (#41) if anywhere.
-#[derive(Clone, Copy, Default)]
-pub struct ChatOptions<'a> {
+/// How the chat looks, where it is saved (#41) if anywhere, and the settings
+/// (never the key) that `/config` shows and `/new`/`/resume` record (#44).
+/// Commands can replace `session`; it holds the current one when the chat ends.
+#[derive(Default)]
+pub struct ChatOptions {
     pub style: Style,
-    pub session: Option<&'a Session>,
+    pub session: Option<Session>,
+    pub settings: Value,
 }
 
 /// Text-only/no-approval chat: any confirmation request is unavailable.
@@ -40,7 +44,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
         output,
         errors,
         shutdown,
-        ChatOptions::default(),
+        &mut ChatOptions::default(),
     )
     .await
 }
@@ -57,9 +61,9 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     output: &mut W,
     errors: &mut E,
     shutdown: impl Future<Output = ()>,
-    options: ChatOptions<'_>,
+    options: &mut ChatOptions,
 ) -> io::Result<()> {
-    let ChatOptions { style, session } = options;
+    let style = options.style;
     tokio::pin!(shutdown);
     let mut session_tokens = 0;
     // Keystrokes (a terminal) are edited here; whole lines (pipes) pass through.
@@ -102,6 +106,35 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             continue;
         }
         editor.remember(&line);
+        let text = match chat::parse(&line) {
+            Line::Message(text) => text,
+            Line::Exit => {
+                // A terminal already ended the line on Enter, as after EOF.
+                if !style.tty {
+                    writeln!(output)?;
+                }
+                output.flush()?;
+                return Ok(());
+            }
+            Line::Command(command) => {
+                let ChatOptions {
+                    session, settings, ..
+                } = options;
+                let shown = match chat::command(agent, session, settings, &line, command)? {
+                    Ok(text) => text,
+                    Err(error) => format!("error: {error}"),
+                };
+                writeln!(errors, "{}", display_text(&shown))?;
+                errors.flush()?;
+                continue;
+            }
+            Line::Invalid(error) => {
+                writeln!(errors, "error: {}", display_text(&error))?;
+                errors.flush()?;
+                continue;
+            }
+        };
+        let session = options.session.as_ref();
         let cancellation = Cancellation::default();
         let started = Instant::now();
         // (spinner on screen, its label).
@@ -128,7 +161,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 }
                 display_event(event, style, *output, *errors)
             };
-            let turn = chat::turn(agent, session, &line, &cancellation, &mut events);
+            let turn = chat::turn(agent, session, text, &cancellation, &mut events);
             tokio::pin!(turn);
             let tick = Duration::from_millis(100);
             let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + tick, tick);
@@ -444,6 +477,55 @@ mod tests {
         assert!(
             matches!(&agent.history()[1].content[0], ContentBlock::Text(block) if block.text == text)
         );
+    }
+
+    #[tokio::test]
+    async fn slash_commands_run_locally_and_only_messages_reach_the_model() {
+        let client = FakeClient::new([text_reply("one"), text_reply("two")]);
+        let mut agent = Agent::new(client.clone(), "m1", 100);
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        run_chat(
+            &mut agent,
+            &mut input(&[
+                "/nope",
+                "/model a b",
+                "//etc is a path",
+                "/model",
+                "/model m2",
+                "/new",
+                "after",
+                "/help",
+                "/exit",
+                "never sent",
+            ]),
+            &mut output,
+            &mut errors,
+            pending(),
+        )
+        .await
+        .unwrap();
+        let errors = String::from_utf8(errors).unwrap();
+        for expected in [
+            "error: unknown command /nope",
+            "error: wrong arguments for /model",
+            "model m1\n",
+            "model is now m2",
+            "history cleared",
+            "/resume [id|last]",
+        ] {
+            assert!(errors.contains(expected), "{expected}: {errors}");
+        }
+        let requests = client.requests.borrow();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].model, "m1");
+        assert_eq!(
+            requests[0].messages[0],
+            crate::api::Message::user("/etc is a path")
+        );
+        // `/new` dropped the first turn; `/model` applies from the next request.
+        assert_eq!(requests[1].model, "m2");
+        assert_eq!(requests[1].messages, [crate::api::Message::user("after")]);
+        assert!(String::from_utf8(output).unwrap().ends_with("You: \n"));
     }
 
     #[tokio::test]

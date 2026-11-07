@@ -67,6 +67,11 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   token counts), and `Prompt::answer` logs approvals. `src/terminal.rs` is the
   only frontend: input, spinner, prompts and printing. A second frontend (e.g. a
   GUI) would call the same functions; there's no server or protocol yet.
+- **Slash commands** (#44, `parse`/`command` in `src/chat.rs`): `/help`, `/new`,
+  `/resume`, `/sessions`, `/model`, `/config`, `/exit`; `//` sends a literal `/`.
+  Each is logged as a `command` line. `ChatOptions` owns the session, so `/new`
+  and `/resume` can replace it; `chat::resume` holds the api/tools checks shared
+  with `--resume`. `/compact` is not done yet.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that
@@ -106,9 +111,11 @@ merged on 2026-11-06, and #38 (installable CLI,
 `~/.mrpip/config`, `--opencode` removed), #41 (saved and resumable sessions),
 #39 (terminal UI and line editing) and #40 (Esc cancels) landed the same day.
 #45 (review pass) landed on 2026-11-07: `src/chat.rs` is now the
-frontend-neutral core and rendering lives in `src/render.rs`.
+frontend-neutral core and rendering lives in `src/render.rs`. #44's first set of
+slash commands landed the same day.
 
-1. **#44: slash commands.** Needs planning first.
+1. **`/compact`** (follow-up to #44): needs a design for summarizing native
+   Responses history.
 2. **#31: subagents.** Future work; design notes only.
 
 ## Conventions and gotchas

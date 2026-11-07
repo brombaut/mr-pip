@@ -555,3 +555,84 @@ async fn sessions_are_logged_live_privately_without_the_key_and_resume_replays_h
     assert!(log.lines().any(|line| line.contains(r#""type":"resume""#)));
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 }
+
+#[tokio::test]
+async fn slash_commands_switch_sessions_and_models_and_are_logged() {
+    use serde_json::json;
+    use std::{io::Write, process::Stdio};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"OK"}]});
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":[text], "usage":{"input_tokens":1,"output_tokens":1}})))
+        .mount(&server)
+        .await;
+    let scratch = Scratch::new(&server.uri());
+    let run = |input: String| {
+        let mut child = scratch
+            .command()
+            .env("MRPIP_SESSIONS", "on")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let id = stderr
+            .lines()
+            .last()
+            .and_then(|line| line.strip_prefix("session saved: mrpip --resume "))
+            .unwrap()
+            .to_owned();
+        (stderr, id)
+    };
+    let (_, first) = run("first\n".into());
+    let (stderr, last) = run(format!(
+        "/resume {first}\n/model m2\nsecond\n/config\n/new\nthird\n/sessions\n/exit\nignored\n"
+    ));
+    for expected in [
+        format!("resumed {first} (2 messages)"),
+        "model is now m2".into(),
+        "model      m2".into(),
+        format!("session    {first}"),
+        format!("{first}  first"),
+        format!("* {last}  third"),
+    ] {
+        assert!(stderr.contains(&expected), "{expected}: {stderr}");
+    }
+    assert!(!stderr.contains("test-key"));
+    let bodies: Vec<serde_json::Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect();
+    assert_eq!(bodies.len(), 3, "/exit stops before `ignored`");
+    let second = bodies[1].to_string();
+    assert!(second.contains("first") && second.contains("second"));
+    assert_eq!(bodies[1]["model"], "m2");
+    // `/new` starts empty, still on the switched model.
+    assert!(!bodies[2].to_string().contains("first"));
+    assert_eq!(bodies[2]["model"], "m2");
+    // Three files: the first, the one `/resume` left (it got the command), and `/new`'s.
+    let dir = scratch.0.join(".mrpip/sessions");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    let log = fs::read_to_string(dir.join(format!("{first}.jsonl"))).unwrap();
+    for line in [
+        r#""type":"resume""#,
+        r#""text":"/model m2""#,
+        r#""text":"/new""#,
+    ] {
+        assert!(log.contains(line), "{line}: {log}");
+    }
+    assert!(!log.contains("test-key"));
+}

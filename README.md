@@ -225,6 +225,21 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   then it stays, with the unfinished parts marked interrupted, so the model knows
   what changed. Read-only tools don't count. Either way the session log records
   it as a `cancelled` turn. Esc at an approval prompt denies.
+- **Slash commands** (#44), typed at `You:`, run locally and are never sent to
+  the model:
+
+  | Command | Does |
+  |---|---|
+  | `/help` | list the commands |
+  | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on) |
+  | `/resume [id\|last]` | switch to a saved session, with the same checks as `--resume` |
+  | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
+  | `/model [id]` | show the model, or switch it from the next request on |
+  | `/config` | show the active settings and session id; the key is never among them |
+  | `/exit` (`/quit`) | quit |
+
+  To send a message that starts with `/`, type `//`: one slash is removed. An
+  unknown command or wrong arguments shows an error and sends nothing.
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
@@ -441,6 +456,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `response` | `reply`: the full reply, with `id`, `stop_reason`, `usage` and content |
 | `assistant_text` | `text` shown between tool rounds |
 | `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
+| `command` | `text`: the slash command as typed (#44); `/new` and `/resume` then switch to another file |
 | `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`) |
 | `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
 | `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `messages`: the history this turn committed |

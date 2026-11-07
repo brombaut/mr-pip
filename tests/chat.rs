@@ -114,9 +114,9 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
         &mut output,
         &mut errors,
         pending(),
-        ChatOptions {
+        &mut ChatOptions {
             style,
-            session: None,
+            ..Default::default()
         },
     )
     .await
@@ -168,6 +168,10 @@ async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
         color: false,
     };
     let started = Instant::now();
+    let mut options = ChatOptions {
+        style,
+        ..Default::default()
+    };
     let chat = run_chat_with_prompts(
         &mut agent,
         &mut input,
@@ -175,10 +179,7 @@ async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
         &mut output,
         &mut errors,
         pending(),
-        ChatOptions {
-            style,
-            session: None,
-        },
+        &mut options,
     );
     let driver = async {
         while server.received_requests().await.unwrap().is_empty() {

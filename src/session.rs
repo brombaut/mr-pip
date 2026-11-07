@@ -3,7 +3,7 @@
 //! crash still leaves a usable log. Every line has `ts` (Unix ms) and `type`:
 //! `session_start`/`resume` (settings, never the key), `user`, `request`,
 //! `response` (the full reply), `assistant_text`, `tool_call`, `approval`,
-//! `tool_result`, and `turn`. A `turn` line ends each user turn with its status
+//! `tool_result`, `command` (a slash command, #44), and `turn`. A `turn` line ends each user turn with its status
 //! and the history messages it committed; `--resume` replays exactly those.
 use crate::{
     agent::AgentEvent,
@@ -38,7 +38,13 @@ impl Session {
     pub fn create(start: Value) -> Result<Self, SessionError> {
         let dir = sessions_dir()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let id = format!("{}-{:x}", utc_stamp(now.as_secs()), std::process::id());
+        // `/new` (#44) can start another session in the same second.
+        static CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let mut id = format!("{}-{:x}", utc_stamp(now.as_secs()), std::process::id());
+        match CREATED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+            0 => {}
+            n => id += &format!("-{n}"),
+        }
         let file = fs::OpenOptions::new()
             .append(true)
             .create_new(true)
@@ -56,30 +62,16 @@ impl Session {
     pub fn resume(id: &str) -> Result<Resumed, SessionError> {
         let dir = sessions_dir()?;
         let id = if id == "last" {
-            let mut ids: Vec<String> = fs::read_dir(&dir)
-                .map_err(|_| SessionError::Unreadable)?
-                .filter_map(|entry| {
-                    let name = entry.ok()?.file_name().into_string().ok()?;
-                    name.strip_suffix(".jsonl").map(str::to_owned)
-                })
-                .collect();
-            // Stems start with a UTC timestamp, so they sort by start time.
-            ids.sort();
-            ids.pop().ok_or(SessionError::NotFound)?
+            ids(&dir)?.pop().ok_or(SessionError::NotFound)?
         } else if id.is_empty() || id.starts_with('.') || id.contains('/') {
             return Err(SessionError::NotFound);
         } else {
             id.to_owned()
         };
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .append(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(dir.join(format!("{id}.jsonl")))
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => SessionError::NotFound,
-                _ => SessionError::Unreadable,
-            })?;
+        let mut file = open(&dir, &id, true).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => SessionError::NotFound,
+            _ => SessionError::Unreadable,
+        })?;
         let metadata = file.metadata().map_err(|_| SessionError::Unreadable)?;
         if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
             return Err(SessionError::Permissions);
@@ -98,6 +90,33 @@ impl Session {
             start,
             history,
         })
+    }
+
+    /// The newest `limit` sessions, newest first, as (id, first user message).
+    pub fn list(limit: usize) -> Result<Vec<(String, String)>, SessionError> {
+        let dir = sessions_dir()?;
+        let mut ids = ids(&dir)?;
+        ids.reverse();
+        ids.truncate(limit);
+        Ok(ids
+            .into_iter()
+            .map(|id| {
+                // ponytail: reads whole files; fine for `limit` logs of chat size.
+                let mut text = String::new();
+                let first = open(&dir, &id, false)
+                    .and_then(|mut file| file.read_to_string(&mut text))
+                    .ok()
+                    .and_then(|_| {
+                        text.lines().find_map(|line| {
+                            let value: Value = serde_json::from_str(line).ok()?;
+                            let user = value["type"] == "user";
+                            user.then(|| value["text"].as_str().map(str::to_owned))?
+                        })
+                    })
+                    .unwrap_or_default();
+                (id, first)
+            })
+            .collect())
     }
 
     /// One `write` per line on an `O_APPEND` file: a line is never interleaved.
@@ -163,6 +182,27 @@ fn parse(text: &str) -> Result<(Value, Vec<Message>), SessionError> {
         }
     }
     Ok((start.ok_or(SessionError::Corrupt)?, history))
+}
+
+/// Session ids, oldest first: stems start with a UTC timestamp, so they sort by time.
+fn ids(dir: &std::path::Path) -> Result<Vec<String>, SessionError> {
+    let mut ids: Vec<String> = fs::read_dir(dir)
+        .map_err(|_| SessionError::Unreadable)?
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".jsonl").map(str::to_owned)
+        })
+        .collect();
+    ids.sort();
+    Ok(ids)
+}
+
+fn open(dir: &std::path::Path, id: &str, append: bool) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .append(append)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(dir.join(format!("{id}.jsonl")))
 }
 
 /// `~/.mrpip/sessions`, created `0700`; refused if other users can access it.

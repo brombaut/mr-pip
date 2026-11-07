@@ -152,6 +152,13 @@ async fn session_in(
     let (errors, mut output) = (Shared::default(), Vec::new());
     let (watched, mut writer) = (errors.clone(), errors.clone());
     let workspace_path = workspace.to_path_buf();
+    let mut options = ChatOptions {
+        style: Style {
+            tty,
+            ..Style::default()
+        },
+        ..Default::default()
+    };
     let chat = run_chat_with_prompts(
         &mut agent,
         &mut input,
@@ -164,13 +171,7 @@ async fn session_in(
                 std::future::pending::<()>().await;
             }
         },
-        ChatOptions {
-            style: Style {
-                tty,
-                ..Style::default()
-            },
-            session: None,
-        },
+        &mut options,
     );
     let driver = async move {
         watched.wait_for("request above? [y/N] ").await;

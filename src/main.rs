@@ -2,7 +2,7 @@ use mr_pip::{
     agent::{Agent, MessagesClient},
     api::AnthropicClient,
     bash::register_bash,
-    chat::{Approvals, Prompt},
+    chat::{self, Approvals, Prompt},
     code_search::register_code_search,
     config::{Api, Config, ConfigFile, max_tokens, sessions_enabled},
     edit_file::register_edit_file,
@@ -19,7 +19,7 @@ use serde_json::json;
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--tools [--workspace PATH]] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.";
+const USAGE: &str = "Usage: mrpip [--verbose] [--tools [--workspace PATH]] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /exit).";
 
 #[derive(Default)]
 struct Options {
@@ -128,20 +128,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut history = Vec::new();
     let session = match (&options.resume, save) {
         (Some(id), _) => {
-            let resumed = Session::resume(id)?;
-            if resumed.start["api"] != api {
-                return Err(
-                    "that session used a different api; history is native to one protocol".into(),
-                );
-            }
-            if resumed.start["tools"] == true && tools.is_none() {
-                return Err("that session used --tools; resume it with --tools".into());
-            }
-            resumed.session.record("resume", settings)?;
+            let resumed = chat::resume(id, &settings)?;
             history = resumed.history;
             Some(resumed.session)
         }
-        (None, true) => Some(Session::create(settings)?),
+        (None, true) => Some(Session::create(settings.clone())?),
         (None, false) => None,
     };
     let style = Style::detect(options.verbose);
@@ -181,7 +172,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
             let mut agent = Agent::new(client, config.model, max_tokens);
             agent.set_history(history);
-            chat(agent, &mut prompts, style, session).await
+            run_chat(agent, &mut prompts, style, session, settings).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
@@ -192,16 +183,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 None => Agent::new(client, config.model, max_tokens),
             };
             agent.set_history(history);
-            chat(agent, &mut prompts, style, session).await
+            run_chat(agent, &mut prompts, style, session, settings).await
         }
     }
 }
 
-async fn chat<C: MessagesClient>(
+async fn run_chat<C: MessagesClient>(
     mut agent: Agent<C>,
     prompts: &mut Receiver<Prompt>,
     style: Style,
     session: Option<Session>,
+    settings: serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
@@ -216,6 +208,11 @@ async fn chat<C: MessagesClient>(
     } else {
         (None, spawn_input(io::BufReader::new(io::stdin()))?)
     };
+    let mut options = ChatOptions {
+        style,
+        session,
+        settings,
+    };
     run_chat_with_prompts(
         &mut agent,
         &mut input,
@@ -223,13 +220,11 @@ async fn chat<C: MessagesClient>(
         &mut io::stdout(),
         &mut io::stderr(),
         shutdown,
-        ChatOptions {
-            style,
-            session: session.as_ref(),
-        },
+        &mut options,
     )
     .await?;
-    if let Some(session) = session {
+    // Commands may have switched sessions (#44); name the current one.
+    if let Some(session) = options.session {
         eprintln!("session saved: mrpip --resume {}", session.id);
     }
     Ok(())
