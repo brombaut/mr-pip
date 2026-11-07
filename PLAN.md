@@ -19,8 +19,8 @@ operations platform. This decision does not remove runtime features or the teste
 
 ## Approved direction and current status (#21, #22)
 
-This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
-[DESIGN.md](DESIGN.md) are historical context, not competing implementation plans.
+This plan is the source of truth. (The earlier DESIGN.md and PLAN_REVIEW.md
+drafts were removed in #45; they are in git history.)
 
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
 Inference is configured by wire protocol, not provider (#34): `api`
