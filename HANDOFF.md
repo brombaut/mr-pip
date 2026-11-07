@@ -35,9 +35,9 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   - `edit_file` (`src/edit_file.rs`): needs approval. `old_str` must match
     exactly once, or an empty `old_str` creates a new file. The file is re-checked
     after approval, then written with a temp file and a single rename.
-- **Approval prompt** (`TerminalConfirmation` in `src/terminal.rs`,
-  `prompt_text` in `src/render.rs`): only `y`/`yes` approves. Type-ahead is
-  discarded and EOF denies. Every payload line is prefixed with `  | `, and
+- **Approval prompt** (`Approvals`/`Prompt` in `src/chat.rs`,
+  `Approval::from_answer` in `src/tools.rs`, `prompt_text` in `src/render.rs`):
+  only `y`/`yes` approves. Type-ahead is discarded and EOF denies. Every payload line is prefixed with `  | `, and
   control and bidi characters show as `�` (#36).
 - **`--verbose`** (`display_event` in `src/render.rs`): opt-in raw tool
   inputs/outcomes plus API request/response metadata, as one JSON line each on
@@ -45,7 +45,7 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   (`tests/tool_env.rs`, a separate binary because it mutates the env).
 - **Saved sessions** (#41, `src/session.rs`): every chat is appended live to
   `~/.mrpip/sessions/<id>.jsonl` (dir `0700`, files `0600`, never the key), one
-  JSON event per line, recorded from `run_chat_with_prompts`. `turn` lines carry
+  JSON event per line, recorded by `chat::turn`/`chat::finish`. `turn` lines carry
   committed history; `--resume ID|last` replays them. `sessions = off` disables
   it. Tests that don't cover sessions set `MRPIP_SESSIONS=off`.
 - **Terminal UI** (#39; `Style`, `banner`, `markdown` in `src/render.rs`):
@@ -59,9 +59,14 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   loop owns an `Editor` and draws it. Pipes and tests send `Input::Line`. Keys
   typed mid-turn edit the next message; approvals use a fresh editor.
 - **Esc** (#40): mid-turn `Key::Esc` cancels via the turn's `Cancellation`. If no
-  bash/edit_file side effect happened (`changed` in `run_chat_with_prompts`),
+  bash/edit_file side effect happened (`changed` in `chat::turn`),
   `Agent::truncate_history` drops the turn and the message goes back in the
   editor; the session log gets a `cancelled` turn.
+- **Frontend-neutral core** (#45, `src/chat.rs`): `chat::turn` and
+  `chat::finish` own the turn lifecycle (session logging, the Esc rollback rule,
+  token counts), and `Prompt::answer` logs approvals. `src/terminal.rs` is the
+  only frontend: input, spinner, prompts and printing. A second frontend (e.g. a
+  GUI) would call the same functions; there's no server or protocol yet.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that

@@ -37,6 +37,18 @@ pub enum Approval {
     Cancelled,
 }
 
+impl Approval {
+    /// The user's typed answer: only an explicit `y` or `yes` approves.
+    /// `None` (input ended) means no one can answer.
+    pub fn from_answer(answer: Option<&str>) -> Self {
+        match answer.map(|answer| answer.trim().to_ascii_lowercase()) {
+            Some(answer) if answer == "y" || answer == "yes" => Self::Approved,
+            Some(_) => Self::Denied,
+            None => Self::Unavailable,
+        }
+    }
+}
+
 /// Show the exact proposed action. Dropping the returned future MUST invalidate
 /// its prompt; implementations must not leave detached input readers/prompts.
 /// A terminal implementation and concrete action/path policy belong to #14.

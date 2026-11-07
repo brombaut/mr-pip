@@ -1,48 +1,27 @@
+//! The terminal frontend: reads lines or keystrokes, draws the spinner and
+//! prompts, and prints replies. Turn and approval rules come from `chat`.
 use crate::agent::{Agent, AgentEvent, MessagesClient};
 use crate::api::{ApiError, ContentBlock};
+use crate::chat::{self, Ending, Outcome, Prompt};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     ACCENT, CLEAR_LINE, DIM, RESET, SPINNER, Style, display_event, display_text, prompt_text,
     reply_text, running_label,
 };
 use crate::session::Session;
-use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
-use serde_json::json;
+use crate::tools::{Approval, Cancellation, ToolEvent};
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::future::Future;
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
-use tokio::sync::{
-    mpsc::{self, Receiver, Sender},
-    oneshot,
-};
+use tokio::sync::mpsc::{self, Receiver};
 
-/// A proposed action and where to send the user's answer. Dropping the answer
-/// receiver (the tool's confirm future) invalidates the prompt.
-pub type Prompt = (String, oneshot::Sender<Approval>);
-
-/// Asks through `run_chat_with_prompts`, which owns the terminal and its input.
-pub struct TerminalConfirmation(Sender<Prompt>);
-
-impl TerminalConfirmation {
-    pub fn new() -> (Self, Receiver<Prompt>) {
-        let (sender, receiver) = mpsc::channel(1);
-        (Self(sender), receiver)
-    }
-}
-
-impl Confirmation for TerminalConfirmation {
-    fn confirm(&self, action: String) -> ToolFuture<Approval> {
-        let sender = self.0.clone();
-        Box::pin(async move {
-            let (reply, answer) = oneshot::channel();
-            if sender.send((action, reply)).await.is_err() {
-                return Approval::Unavailable;
-            }
-            answer.await.unwrap_or(Approval::Unavailable)
-        })
-    }
+/// How the chat looks, and where it is saved (#41) if anywhere.
+#[derive(Clone, Copy, Default)]
+pub struct ChatOptions<'a> {
+    pub style: Style,
+    pub session: Option<&'a Session>,
 }
 
 /// Text-only/no-approval chat: any confirmation request is unavailable.
@@ -61,8 +40,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
         output,
         errors,
         shutdown,
-        Style::default(),
-        None,
+        ChatOptions::default(),
     )
     .await
 }
@@ -71,9 +49,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
 /// shutdown. Never drop dispatch: cancellation does not roll back side effects.
 /// Approval prompts read the same input, so only `y`/`yes` typed AFTER the prompt
 /// appears approves; earlier type-ahead is discarded, never taken as an answer.
-/// With a session, every event is also appended to its log as it happens (#41);
-/// a failed log write stops the chat like a failed display write.
-#[allow(clippy::too_many_arguments)]
+/// A failed session log write stops the chat like a failed display write.
 pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
     input: &mut Receiver<io::Result<Input>>,
@@ -81,9 +57,9 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     output: &mut W,
     errors: &mut E,
     shutdown: impl Future<Output = ()>,
-    style: Style,
-    mut session: Option<&mut Session>,
+    options: ChatOptions<'_>,
 ) -> io::Result<()> {
+    let ChatOptions { style, session } = options;
     tokio::pin!(shutdown);
     let mut session_tokens = 0;
     // Keystrokes (a terminal) are edited here; whole lines (pipes) pass through.
@@ -126,98 +102,54 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             continue;
         }
         editor.remember(&line);
-        if let Some(session) = session.as_deref_mut() {
-            session.record("user", json!({"text": line}))?;
-        }
-        let committed = agent.history().len();
         let cancellation = Cancellation::default();
-        let mut display_error = None;
         let started = Instant::now();
-        // (spinner on screen, its label) and this turn's (input, output) tokens.
+        // (spinner on screen, its label).
         let spinner = Cell::new((false, "thinking"));
-        let tokens = Cell::new((0, 0));
-        // Whether bash or edit_file ran (or may have) this turn: decides if an
-        // Esc-cancelled turn must stay in history (#40, option B).
-        let changed = Cell::new(false);
-        let mut escaped = false;
-        let (response, interrupted) = {
+        let mut ending = Ending::Normal;
+        let turn = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
-            let terminal = RefCell::new((&mut *output, &mut *errors, session.as_deref_mut()));
+            let terminal = RefCell::new((&mut *output, &mut *errors));
             let mut events = |event: AgentEvent<'_>| {
-                let (output, errors, session) = &mut *terminal.borrow_mut();
+                let (output, errors) = &mut *terminal.borrow_mut();
                 let (shown, _) = spinner.get();
                 match &event {
                     AgentEvent::Request(_) => spinner.set((shown, "thinking")),
-                    AgentEvent::Response(reply) => {
-                        let (input, output) = tokens.get();
-                        tokens.set((
-                            input + reply.usage.input_tokens,
-                            output + reply.usage.output_tokens,
-                        ));
-                    }
                     AgentEvent::Tool(ToolEvent::Requested(call)) => {
                         spinner.set((shown, running_label(&call.name)));
-                    }
-                    AgentEvent::Tool(ToolEvent::Finished(call, outcome))
-                        if matches!(call.name.as_str(), "bash" | "edit_file")
-                            && match outcome {
-                                ToolOutcome::Success { .. } | ToolOutcome::Failed { .. } => true,
-                                ToolOutcome::Interrupted {
-                                    side_effects_uncertain,
-                                    ..
-                                } => *side_effects_uncertain,
-                                ToolOutcome::Error { .. } | ToolOutcome::Rejected { .. } => false,
-                            } =>
-                    {
-                        changed.set(true);
                     }
                     _ => {}
                 }
                 // Anything printed replaces the spinner line; the next tick redraws it.
-                let printed = !matches!(event, AgentEvent::Request(_) | AgentEvent::Response(_));
-                let cleared = if shown && printed {
+                if shown && !matches!(event, AgentEvent::Request(_) | AgentEvent::Response(_)) {
                     spinner.set((false, spinner.get().1));
-                    write!(errors, "{CLEAR_LINE}")
-                } else {
-                    Ok(())
-                };
-                let logged = match session {
-                    Some(session) => session.record_event(&event),
-                    None => Ok(()),
-                };
-                if display_error.is_none()
-                    && let Err(error) = logged
-                        .and(cleared)
-                        .and_then(|()| display_event(event, style, *output, *errors))
-                {
-                    display_error = Some(error);
-                    cancellation.cancel();
+                    write!(errors, "{CLEAR_LINE}")?;
                 }
+                display_event(event, style, *output, *errors)
             };
-            let turn =
-                agent.send_message_with_events(line.clone(), cancellation.clone(), &mut events);
+            let turn = chat::turn(agent, session, &line, &cancellation, &mut events);
             tokio::pin!(turn);
-            let mut interrupted = false;
             let tick = Duration::from_millis(100);
             let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + tick, tick);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut frame = 0;
             loop {
+                let interrupted = ending == Ending::Interrupted;
                 tokio::select! {
                     biased;
                     _ = &mut shutdown, if !interrupted => {
                         // Keep awaiting cleanup AND the atomic history commit.
                         cancellation.cancel();
-                        interrupted = true;
+                        ending = Ending::Interrupted;
                     }
-                    response = &mut turn => break (response, interrupted),
+                    turn = &mut turn => break turn?,
                     // Keys typed mid-turn edit the next message, unseen until its prompt.
                     item = input.recv(), if input_open && style.tty && !interrupted => match item {
                         // Esc cancels the turn (#40); unlike Ctrl-C, mrpip keeps running.
                         Some(Ok(Input::Key(Key::Esc))) => {
-                            if !escaped {
-                                escaped = true;
+                            if ending == Ending::Normal {
+                                ending = Ending::Cancelled;
                                 cancellation.cancel();
                                 spinner.set((spinner.get().0, "cancelling"));
                             }
@@ -230,7 +162,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                         Some(Err(_)) | None => input_open = false,
                     },
                     _ = ticker.tick(), if style.tty && !interrupted => {
-                        let (_, errors, _) = &mut *terminal.borrow_mut();
+                        let (_, errors) = &mut *terminal.borrow_mut();
                         frame += 1;
                         write!(
                             errors,
@@ -244,8 +176,8 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                         errors.flush()?;
                         spinner.set((true, spinner.get().1));
                     }
-                    Some((action, mut reply)) = prompts.recv() => {
-                        if interrupted || reply.is_closed() {
+                    Some(mut prompt) = prompts.recv() => {
+                        if interrupted || prompt.is_closed() {
                             continue;
                         }
                         let mut discarded = 0;
@@ -253,7 +185,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             discarded += 1;
                         }
                         {
-                            let (_, errors, _) = &mut *terminal.borrow_mut();
+                            let (_, errors) = &mut *terminal.borrow_mut();
                             if spinner.get().0 {
                                 spinner.set((false, spinner.get().1));
                                 write!(errors, "{CLEAR_LINE}")?;
@@ -261,7 +193,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
-                            write!(errors, "{}", prompt_text(&action, style.color))?;
+                            write!(errors, "{}", prompt_text(&prompt.action, style.color))?;
                             errors.flush()?;
                         }
                         // A fresh editor: nothing typed before the prompt can answer it.
@@ -273,7 +205,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                                     Some(Ok(Input::Key(key))) => key,
                                     _ => return None,
                                 };
-                                let (_, errors, _) = &mut *terminal.borrow_mut();
+                                let (_, errors) = &mut *terminal.borrow_mut();
                                 match answer.key(key) {
                                     Edit::Submit(line) => {
                                         let _ = writeln!(errors);
@@ -295,75 +227,52 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             biased;
                             _ = &mut shutdown => {
                                 cancellation.cancel();
-                                interrupted = true;
+                                ending = Ending::Interrupted;
                                 Approval::Cancelled
                             }
                             // The tool stopped waiting: this prompt can no longer approve anything.
-                            _ = reply.closed() => Approval::Cancelled,
-                            line = answer => match line {
-                                Some(line) if matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes") => Approval::Approved,
-                                Some(_) => Approval::Denied,
-                                None => Approval::Unavailable,
-                            },
+                            _ = prompt.closed() => Approval::Cancelled,
+                            line = answer => Approval::from_answer(line.as_deref()),
                         };
-                        {
-                            let (_, errors, session) = &mut *terminal.borrow_mut();
-                            if let Some(session) = session {
-                                session.record_approval(&action, approval)?;
-                            }
-                            if approval != Approval::Approved {
-                                writeln!(errors, "not approved")?;
-                            }
+                        if approval != Approval::Approved {
+                            let (_, errors) = &mut *terminal.borrow_mut();
+                            writeln!(errors, "not approved")?;
                         }
-                        let _ = reply.send(approval);
+                        prompt.answer(approval, session)?;
                     }
                 }
             }
         };
-        let cancelled = escaped && !interrupted && matches!(response, Err(ApiError::Cancelled));
-        if cancelled && !changed.get() {
-            // Nothing changed outside the conversation: take the turn back whole.
-            agent.truncate_history(committed);
-        }
-        if let Some(session) = session.as_deref_mut() {
-            let (status, error) = match (&response, interrupted) {
-                (_, true) => ("interrupted", None),
-                _ if cancelled => ("cancelled", None),
-                (Ok(_), false) => ("ok", None),
-                (Err(error), false) => ("error", Some(error.to_string())),
-            };
-            session.record(
-                "turn",
-                json!({"status": status, "error": error, "messages": &agent.history()[committed..]}),
-            )?;
-        }
-        if let Some(error) = display_error {
-            return Err(error);
-        }
+        let tokens = turn.tokens;
+        let outcome = chat::finish(agent, session, turn, ending)?;
         if spinner.get().0 {
             write!(errors, "{CLEAR_LINE}")?;
         }
-        if cancelled {
-            // The message goes back in the input line, replacing anything typed meanwhile.
-            editor.set(&line);
-            if changed.get() {
-                writeln!(
-                    errors,
-                    "cancelled; kept in history because bash or edit_file already ran, so the model knows what changed"
-                )?;
-            } else {
-                writeln!(errors, "cancelled; your message is back in the input line")?;
+        let response = match outcome {
+            Outcome::Cancelled { kept } => {
+                // The message goes back in the input line, replacing anything typed meanwhile.
+                editor.set(&line);
+                if kept {
+                    writeln!(
+                        errors,
+                        "cancelled; kept in history because bash or edit_file already ran, so the model knows what changed"
+                    )?;
+                } else {
+                    writeln!(errors, "cancelled; your message is back in the input line")?;
+                }
+                errors.flush()?;
+                continue;
             }
-            errors.flush()?;
-            continue;
-        }
-        if interrupted {
-            writeln!(errors, "interrupted: {}", ApiError::Cancelled)?;
-            errors.flush()?;
-            writeln!(output)?;
-            output.flush()?;
-            return Ok(());
-        }
+            Outcome::Interrupted => {
+                writeln!(errors, "interrupted: {}", ApiError::Cancelled)?;
+                errors.flush()?;
+                writeln!(output)?;
+                output.flush()?;
+                return Ok(());
+            }
+            Outcome::Reply(response) => Ok(response),
+            Outcome::Failed(error) => Err(error),
+        };
         match response {
             Ok(response) => {
                 let mut visible_text = false;
@@ -396,7 +305,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
         }
         if style.tty {
             // A segment footer: this turn's tokens and time, then a blank line.
-            let (input, output) = tokens.get();
+            let (input, output) = tokens;
             session_tokens += input + output;
             writeln!(
                 errors,

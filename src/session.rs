@@ -45,7 +45,7 @@ impl Session {
             .mode(0o600)
             .open(dir.join(format!("{id}.jsonl")))
             .map_err(|_| SessionError::Unwritable)?;
-        let mut session = Self { file, id };
+        let session = Self { file, id };
         session
             .record("session_start", start)
             .map_err(|_| SessionError::Unwritable)?;
@@ -101,7 +101,7 @@ impl Session {
     }
 
     /// One `write` per line on an `O_APPEND` file: a line is never interleaved.
-    pub fn record(&mut self, kind: &str, fields: Value) -> io::Result<()> {
+    pub fn record(&self, kind: &str, fields: Value) -> io::Result<()> {
         let mut line = json!({
             "ts": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64,
             "type": kind,
@@ -111,10 +111,10 @@ impl Session {
         }
         let mut line = line.to_string();
         line.push('\n');
-        self.file.write_all(line.as_bytes())
+        (&self.file).write_all(line.as_bytes())
     }
 
-    pub fn record_event(&mut self, event: &AgentEvent<'_>) -> io::Result<()> {
+    pub fn record_event(&self, event: &AgentEvent<'_>) -> io::Result<()> {
         match event {
             AgentEvent::AssistantText(text) => self.record("assistant_text", json!({"text": text})),
             AgentEvent::Request(messages) => {
@@ -132,7 +132,7 @@ impl Session {
         }
     }
 
-    pub fn record_approval(&mut self, action: &str, approval: Approval) -> io::Result<()> {
+    pub fn record_approval(&self, action: &str, approval: Approval) -> io::Result<()> {
         let decision = format!("{approval:?}").to_ascii_lowercase();
         self.record("approval", json!({"action": action, "decision": decision}))
     }

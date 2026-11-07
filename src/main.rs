@@ -2,6 +2,7 @@ use mr_pip::{
     agent::{Agent, MessagesClient},
     api::AnthropicClient,
     bash::register_bash,
+    chat::{Approvals, Prompt},
     code_search::register_code_search,
     config::{Api, Config, ConfigFile, max_tokens, sessions_enabled},
     edit_file::register_edit_file,
@@ -11,7 +12,7 @@ use mr_pip::{
     render::{Style, banner},
     responses::ResponsesClient,
     session::Session,
-    terminal::{Prompt, TerminalConfirmation, run_chat_with_prompts},
+    terminal::{ChatOptions, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
 use serde_json::json;
@@ -92,7 +93,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--resume needs sessions = on".into());
     }
     // Validate and pin authority before discovery or any inference request.
-    let (confirmation, mut prompts) = TerminalConfirmation::new();
+    let (confirmation, mut prompts) = Approvals::new();
     let tools = if options.tools {
         let workspace = match options.workspace {
             Some(workspace) => workspace,
@@ -133,7 +134,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut history = Vec::new();
     let session = match (&options.resume, save) {
         (Some(id), _) => {
-            let mut resumed = Session::resume(id)?;
+            let resumed = Session::resume(id)?;
             if resumed.start["api"] != api {
                 return Err(
                     "that session used a different api; history is native to one protocol".into(),
@@ -219,7 +220,7 @@ async fn chat<C: MessagesClient>(
     mut agent: Agent<C>,
     prompts: &mut Receiver<Prompt>,
     style: Style,
-    mut session: Option<Session>,
+    session: Option<Session>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
@@ -241,8 +242,10 @@ async fn chat<C: MessagesClient>(
         &mut io::stdout(),
         &mut io::stderr(),
         shutdown,
-        style,
-        session.as_mut(),
+        ChatOptions {
+            style,
+            session: session.as_ref(),
+        },
     )
     .await?;
     if let Some(session) = session {

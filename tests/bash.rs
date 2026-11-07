@@ -2,10 +2,11 @@
 use mr_pip::{
     agent::Agent,
     bash::register_bash,
+    chat::Approvals,
     line_editor::{Input, Key},
     render::Style,
     responses::ResponsesClient,
-    terminal::{TerminalConfirmation, run_chat_with_prompts},
+    terminal::{ChatOptions, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
 use serde_json::{Value, json};
@@ -132,7 +133,7 @@ async fn session_in(
     tty: bool,
 ) -> (MockServer, String) {
     let server = server(command).await;
-    let (confirmation, mut prompts) = TerminalConfirmation::new();
+    let (confirmation, mut prompts) = Approvals::new();
     let mut registry = ToolRegistry::default();
     register_bash(&mut registry, workspace).unwrap();
     let context = ToolContext {
@@ -163,11 +164,13 @@ async fn session_in(
                 std::future::pending::<()>().await;
             }
         },
-        Style {
-            tty,
-            ..Style::default()
+        ChatOptions {
+            style: Style {
+                tty,
+                ..Style::default()
+            },
+            session: None,
         },
-        None,
     );
     let driver = async move {
         watched.wait_for("request above? [y/N] ").await;

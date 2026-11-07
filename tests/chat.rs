@@ -82,7 +82,7 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
 #[tokio::test]
 async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_text() {
     use mr_pip::render::Style;
-    use mr_pip::terminal::run_chat_with_prompts;
+    use mr_pip::terminal::{ChatOptions, run_chat_with_prompts};
     use std::time::Duration;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -114,8 +114,10 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
         &mut output,
         &mut errors,
         pending(),
-        style,
-        None,
+        ChatOptions {
+            style,
+            session: None,
+        },
     )
     .await
     .unwrap();
@@ -137,7 +139,7 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
 async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
     use mr_pip::line_editor::{Input, Key};
     use mr_pip::render::Style;
-    use mr_pip::terminal::run_chat_with_prompts;
+    use mr_pip::terminal::{ChatOptions, run_chat_with_prompts};
     use std::time::{Duration, Instant};
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -173,8 +175,10 @@ async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
         &mut output,
         &mut errors,
         pending(),
-        style,
-        None,
+        ChatOptions {
+            style,
+            session: None,
+        },
     );
     let driver = async {
         while server.received_requests().await.unwrap().is_empty() {
