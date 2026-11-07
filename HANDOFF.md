@@ -89,9 +89,6 @@ Anthropic client has still never handled a real response.
 5. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
 6. **#31: subagents.** Future work; design notes only.
 
-Note: #38–#41 were written before the rename and still say `~/.heyben/` and
-`hey-ben`; read those as `~/.mrpip/` and `mrpip`.
-
 ## Conventions and gotchas
 
 - **Process**:
