@@ -4,18 +4,14 @@
 use crate::{
     agent::MessagesClient,
     api::{
-        ApiError, ContentBlock, MessagesRequest, MessagesResponse, Role, TextBlock, Usage,
-        endpoint_url,
+        ApiError, ContentBlock, Endpoint, MessagesRequest, MessagesResponse, Role, TextBlock,
+        Usage, require_key,
     },
     tools::{ToolCall, ToolDefinition, ToolRegistry, ToolResult},
 };
-use reqwest::{Client, Url, header};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::{
-    collections::{HashSet, VecDeque},
-    time::Duration,
-};
+use std::collections::{HashSet, VecDeque};
 
 const NATIVE_ITEM: &str = "__mr_pip_responses_item";
 
@@ -39,36 +35,14 @@ pub fn function_tool_declarations<'a>(
         .collect()
 }
 
-/// No Debug implementation: the HTTP client contains a sensitive credential.
-pub struct ResponsesClient {
-    http: Client,
-    responses_url: Url,
-}
+pub struct ResponsesClient(Endpoint);
 
 impl ResponsesClient {
     /// `base_url` is a trusted API root, for example `http://127.0.0.1:8787/v1`.
-    /// Credentials are sent to that server, but never to a redirect target.
     pub fn new(api_key: &str, base_url: &str) -> Result<Self, ApiError> {
-        if api_key.trim().is_empty() {
-            return Err(ApiError::Configuration("API key must not be empty"));
-        }
-        let responses_url = endpoint_url(base_url, "responses")?;
-        let mut authorization = header::HeaderValue::from_str(&format!("Bearer {api_key}"))
-            .map_err(|_| ApiError::Configuration("API key is not a valid HTTP header"))?;
-        authorization.set_sensitive(true);
-        let mut headers = header::HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, authorization);
-        let http = Client::builder()
-            .default_headers(headers)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(ApiError::Transport)?;
-        Ok(Self {
-            http,
-            responses_url,
-        })
+        require_key(api_key)?;
+        let auth = ("authorization", format!("Bearer {api_key}"));
+        Endpoint::new(base_url, "responses", auth, Default::default()).map(Self)
     }
 
     /// Exactly one HTTP request: no retries, streaming, or server-side history.
@@ -84,47 +58,7 @@ impl ResponsesClient {
         request: &MessagesRequest,
         tools: &[Value],
     ) -> Result<MessagesResponse, ApiError> {
-        let body = request_body(request, tools)?;
-        let response = self
-            .http
-            .post(self.responses_url.clone())
-            .json(&body)
-            .send()
-            .await
-            .map_err(ApiError::Transport)?;
-        let status = response.status();
-        let request_id = response
-            .headers()
-            .get("x-request-id")
-            .or_else(|| response.headers().get("request-id"))
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let body = response.bytes().await.map_err(ApiError::Transport)?;
-        if !status.is_success() {
-            let error = serde_json::from_slice::<ErrorEnvelope>(&body).ok();
-            let (error_type, message) = match error {
-                Some(envelope) => {
-                    let detail = envelope.error;
-                    // ApiError has one classification slot; retain both when supplied.
-                    let kind = match (detail.error_type, detail.code) {
-                        (Some(kind), Some(code)) if kind != code => {
-                            Some(format!("{kind} ({code})"))
-                        }
-                        (kind, code) => kind.or(code),
-                    };
-                    (kind, detail.message)
-                }
-                None => (None, "server returned a non-API error response".into()),
-            };
-            return Err(ApiError::Http {
-                status,
-                request_id,
-                error_type,
-                message,
-            });
-        }
-        let response: Response =
-            serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
+        let response = self.0.post(&request_body(request, tools)?).await?;
         translate_response(response, !tools.is_empty())
     }
 }
@@ -553,19 +487,6 @@ struct ReasoningText {
     kind: String,
     #[serde(rename = "text")]
     _text: String,
-}
-
-#[derive(Deserialize)]
-struct ErrorEnvelope {
-    error: ErrorDetail,
-}
-
-#[derive(Deserialize)]
-struct ErrorDetail {
-    #[serde(rename = "type")]
-    error_type: Option<String>,
-    code: Option<String>,
-    message: String,
 }
 
 #[cfg(test)]

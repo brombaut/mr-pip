@@ -1,4 +1,5 @@
 use reqwest::{Client, StatusCode, Url, header};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::{Map, Value};
 use std::{fmt, time::Duration};
@@ -162,38 +163,111 @@ pub(crate) fn endpoint_url(base_url: &str, path: &str) -> Result<Url, ApiError> 
     Ok(url)
 }
 
-/// No Debug implementation: the HTTP client holds a sensitive credential.
-pub struct AnthropicClient {
+/// One API endpoint and an HTTP client carrying its credential. No Debug
+/// implementation: the client holds a sensitive header.
+pub(crate) struct Endpoint {
     http: Client,
-    messages_url: Url,
+    url: Url,
 }
 
-impl AnthropicClient {
-    /// Any Anthropic Messages-compatible server; `base_url` is its API root.
-    /// Credentials are sent to that server, but never to a redirect target.
-    pub fn new(api_key: &str, base_url: &str) -> Result<Self, ApiError> {
-        if api_key.trim().is_empty() {
-            return Err(ApiError::Configuration("API key must not be empty"));
-        }
-        let messages_url = endpoint_url(base_url, "messages")?;
-        let mut key = header::HeaderValue::from_str(api_key)
+impl Endpoint {
+    /// `auth` is the credential header, sent to `base_url` only, never to a
+    /// redirect target.
+    pub(crate) fn new(
+        base_url: &str,
+        path: &str,
+        auth: (&'static str, String),
+        mut headers: header::HeaderMap,
+    ) -> Result<Self, ApiError> {
+        let url = endpoint_url(base_url, path)?;
+        let mut value = header::HeaderValue::from_str(&auth.1)
             .map_err(|_| ApiError::Configuration("API key is not a valid HTTP header"))?;
-        key.set_sensitive(true);
-        let mut headers = header::HeaderMap::new();
-        headers.insert("x-api-key", key);
-        headers.insert(
-            "anthropic-version",
-            header::HeaderValue::from_static(API_VERSION),
-        );
+        value.set_sensitive(true);
+        headers.insert(auth.0, value);
         let http = Client::builder()
             .default_headers(headers)
-            // Never forward credentials to a redirect target.
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
             .build()
             .map_err(ApiError::Transport)?;
-        Ok(Self { http, messages_url })
+        Ok(Self { http, url })
+    }
+
+    /// Exactly one POST: no retries. A non-success status becomes `ApiError::Http`.
+    pub(crate) async fn post<T: DeserializeOwned>(
+        &self,
+        body: &impl Serialize,
+    ) -> Result<T, ApiError> {
+        let response = self
+            .http
+            .post(self.url.clone())
+            .json(body)
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        let status = response.status();
+        let request_id = ["x-request-id", "request-id"]
+            .iter()
+            .find_map(|name| response.headers().get(*name)?.to_str().ok())
+            .map(str::to_owned);
+        let body = response.bytes().await.map_err(ApiError::Transport)?;
+        if status.is_success() {
+            return serde_json::from_slice(&body).map_err(ApiError::MalformedResponse);
+        }
+        let (error_type, message) = match serde_json::from_slice::<ErrorEnvelope>(&body) {
+            Ok(ErrorEnvelope { error }) => {
+                // ApiError has one classification slot; retain both when supplied.
+                let kind = match (error.error_type, error.code) {
+                    (Some(kind), Some(code)) if kind != code => Some(format!("{kind} ({code})")),
+                    (kind, code) => kind.or(code),
+                };
+                (kind, error.message)
+            }
+            Err(_) => (None, "server returned a non-API error response".into()),
+        };
+        Err(ApiError::Http {
+            status,
+            request_id,
+            error_type,
+            message,
+        })
+    }
+}
+
+/// Both protocols' error body: Anthropic sends `type`, OpenAI `type` and/or `code`.
+#[derive(Deserialize)]
+struct ErrorEnvelope {
+    error: ErrorDetail,
+}
+
+#[derive(Deserialize)]
+struct ErrorDetail {
+    #[serde(rename = "type")]
+    error_type: Option<String>,
+    code: Option<String>,
+    message: String,
+}
+
+pub(crate) fn require_key(api_key: &str) -> Result<(), ApiError> {
+    if api_key.trim().is_empty() {
+        return Err(ApiError::Configuration("API key must not be empty"));
+    }
+    Ok(())
+}
+
+pub struct AnthropicClient(Endpoint);
+
+impl AnthropicClient {
+    /// Any Anthropic Messages-compatible server; `base_url` is its API root.
+    pub fn new(api_key: &str, base_url: &str) -> Result<Self, ApiError> {
+        require_key(api_key)?;
+        let mut headers = header::HeaderMap::new();
+        headers.insert(
+            "anthropic-version",
+            header::HeaderValue::from_static(API_VERSION),
+        );
+        Endpoint::new(base_url, "messages", ("x-api-key", api_key.into()), headers).map(Self)
     }
 
     /// A single request, without automatic retries or conversation mutation.
@@ -201,48 +275,10 @@ impl AnthropicClient {
         &self,
         request: &MessagesRequest,
     ) -> Result<MessagesResponse, ApiError> {
-        let response = self
-            .http
-            .post(self.messages_url.clone())
-            .json(request)
-            .send()
-            .await
-            .map_err(ApiError::Transport)?;
-        let status = response.status();
-        let request_id = response
-            .headers()
-            .get("request-id")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let body = response.bytes().await.map_err(ApiError::Transport)?;
-        if !status.is_success() {
-            let envelope = serde_json::from_slice::<ErrorEnvelope>(&body).ok();
-            return Err(ApiError::Http {
-                status,
-                request_id,
-                error_type: envelope.as_ref().map(|e| e.error.error_type.clone()),
-                message: envelope
-                    .map(|e| e.error.message)
-                    .unwrap_or_else(|| "server returned a non-API error response".into()),
-            });
-        }
-        let reply: MessagesResponse =
-            serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
+        let reply: MessagesResponse = self.0.post(request).await?;
         reply.validate_assistant_message()?;
         Ok(reply)
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct ErrorEnvelope {
-    error: ErrorDetail,
-}
-
-#[derive(Debug, Deserialize)]
-struct ErrorDetail {
-    #[serde(rename = "type")]
-    error_type: String,
-    message: String,
 }
 
 #[derive(Debug)]
