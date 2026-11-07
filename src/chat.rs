@@ -200,6 +200,16 @@ impl Stats {
         }
     }
 
+    /// The status bar's share (#53): this session's tokens and, with a
+    /// `context_window`, how full the latest request left it.
+    pub fn brief(&self, window: Option<u64>) -> String {
+        let total: u64 = self.models.values().map(|t| t.input + t.output).sum();
+        match window.filter(|window| *window > 0 && self.last > 0) {
+            Some(window) => format!("{total} tokens · {}% context", self.last * 100 / window),
+            None => format!("{total} tokens"),
+        }
+    }
+
     /// `window`: the `context_window` setting, if any.
     fn usage(&self, window: Option<u64>) -> String {
         let mut total = Tokens::default();

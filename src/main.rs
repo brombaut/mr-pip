@@ -9,7 +9,7 @@ use mr_pip::{
     line_editor::{RawMode, spawn_input, spawn_keys},
     list_files::register_list_files,
     read_file::register_read_file,
-    render::{Style, banner},
+    render::{Style, banner, short_path},
     responses::ResponsesClient,
     session::Session,
     terminal::{ChatOptions, run_chat_with_prompts},
@@ -145,16 +145,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let style = Style::detect(options.verbose);
     if style.tty {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let workspace = tools.as_ref().map(|(_, context)| {
-            match home
-                .as_ref()
-                .and_then(|home| context.workspace.strip_prefix(home).ok())
-            {
-                Some(rest) => format!("~/{}", rest.display()),
-                None => context.workspace.display().to_string(),
-            }
-        });
+        let workspace = tools
+            .as_ref()
+            .map(|(_, context)| short_path(&context.workspace));
         let info = [
             format!("Mr. Pip v{}", env!("CARGO_PKG_VERSION")),
             format!("model      {} ({api_name})", config.model),

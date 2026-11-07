@@ -21,8 +21,10 @@ pub(crate) const ACCENT: &str = "\x1b[1;38;5;208m";
 pub(crate) const USER: &str = "\x1b[1;38;5;75m";
 pub(crate) const DIM: &str = "\x1b[2m";
 pub(crate) const RESET: &str = "\x1b[0m";
-/// Back to column 0 and erase the line: removes the spinner.
-pub(crate) const CLEAR_LINE: &str = "\r\x1b[2K";
+/// Back to column 0 and erase to the end of the screen: with the cursor on the
+/// top row of the live region (spinner or prompt, then the status bar), this
+/// removes the whole region so normal output can print in its place (#53).
+pub(crate) const CLEAR_LIVE: &str = "\r\x1b[J";
 pub(crate) const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 impl Style {
@@ -122,6 +124,41 @@ pub fn banner(color: bool, info: &[String]) -> String {
         text += "\n";
     }
     text
+}
+
+/// `~/x` for paths under `$HOME`, otherwise the path as is.
+pub fn short_path(path: &std::path::Path) -> String {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    match home.as_ref().and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// The dim status bar under the prompt or spinner (#53): `items` on the left,
+/// `hint` pushed right when it fits, cut to `width` so it never wraps.
+/// ponytail: one char = one column; wide characters can still wrap it.
+pub(crate) fn status_bar(style: Style, items: &str, hint: &str, width: usize) -> String {
+    // Controls (even newlines) would break the one-line region.
+    let items: String = items
+        .chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect();
+    // Two columns of indent; the last column stays free so no terminal wraps.
+    let room = width.saturating_sub(3);
+    let used = items.chars().count() + hint.chars().count();
+    let line = if !hint.is_empty() && used + 3 <= room {
+        format!("{items}{}{hint}", " ".repeat(room - used))
+    } else {
+        items.chars().take(room).collect()
+    };
+    format!("{}  {line}{}", style.paint(DIM), style.paint(RESET))
+}
+
+/// A prompt with the status bar under it: reserves the row below (scrolling if
+/// at the bottom), draws the bar there, and leaves the cursor after `prompt`.
+pub(crate) fn live_prompt(prompt: &str, bar: &str) -> String {
+    format!("{CLEAR_LIVE}\n{bar}\x1b[1A\r{prompt}")
 }
 
 /// Reply text, neutralized first; with color, light markdown styling on top.
@@ -529,6 +566,18 @@ mod tests {
             )
             .contains("\x1b[2J")
         );
+    }
+
+    #[test]
+    fn status_bar_fits_the_width_and_drops_the_hint_first() {
+        let style = Style::default();
+        assert_eq!(
+            status_bar(style, "m · ~/w", "esc", 20),
+            "  m · ~/w       esc"
+        );
+        assert_eq!(status_bar(style, "m · ~/w", "esc", 12), "  m · ~/w");
+        assert_eq!(status_bar(style, "model\nx", "", 8), "  model");
+        assert_eq!(status_bar(style, "a\nb", "", 80), "  a\u{fffd}b");
     }
 
     #[test]

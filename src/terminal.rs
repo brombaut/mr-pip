@@ -5,8 +5,8 @@ use crate::api::{ApiError, ContentBlock};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    CLEAR_LINE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, prompt_text,
-    reply_block, running_label,
+    CLEAR_LIVE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, live_prompt,
+    prompt_text, reply_block, running_label, short_path, status_bar,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -15,6 +15,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::future::Future;
 use std::io::{self, Write};
+use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, Receiver};
 
@@ -28,6 +29,41 @@ pub struct ChatOptions {
     pub settings: Value,
     /// What `/usage` and `/tools` report (#47).
     pub stats: Stats,
+}
+
+/// Status bar hints (#53), by what keys do right now.
+const IDLE_HINT: &str = "/help for commands";
+const BUSY_HINT: &str = "esc to cancel";
+const APPROVAL_HINT: &str = "y/n · esc denies";
+
+/// The status bar's left side: model, workspace (or tools off), session, usage.
+fn status_items<C: MessagesClient>(agent: &Agent<C>, options: &ChatOptions) -> String {
+    let settings = &options.settings;
+    let mut items = vec![agent.model().to_owned()];
+    match settings["workspace"].as_str() {
+        Some(path) if settings["tools"] == true => items.push(short_path(Path::new(path))),
+        _ => items.push("tools off".into()),
+    }
+    if let Some(session) = &options.session {
+        items.push(session.id.clone());
+    }
+    items.push(options.stats.brief(settings["context_window"].as_u64()));
+    items.join(" · ")
+}
+
+/// Terminal columns, read fresh for every draw so resizes are picked up.
+fn width() -> usize {
+    rustix::termios::tcgetwinsize(io::stderr()).map_or(80, |size| size.ws_col.max(1).into())
+}
+
+/// Resolves on each terminal resize; never without a terminal.
+async fn resized(winch: &mut Option<tokio::signal::unix::Signal>) {
+    match winch {
+        Some(winch) => {
+            winch.recv().await;
+        }
+        None => std::future::pending().await,
+    }
 }
 
 /// Text-only/no-approval chat: any confirmation request is unavailable.
@@ -67,7 +103,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
 ) -> io::Result<()> {
     let style = options.style;
     tokio::pin!(shutdown);
-    let mut session_tokens = 0;
+    // The live region (#53): only on a terminal does anything sit below the cursor.
+    let mut winch = if style.tty {
+        use tokio::signal::unix::{SignalKind, signal};
+        Some(signal(SignalKind::window_change())?)
+    } else {
+        None
+    };
     // Keystrokes (a terminal) are edited here; whole lines (pipes) pass through.
     let mut editor = Editor::default();
     let mut input_open = true;
@@ -78,7 +120,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             if !first {
                 writeln!(output)?;
             }
-            write!(output, "{}>{} ", style.paint(USER), style.paint(RESET))?;
+            let prompt = format!("{}>{} ", style.paint(USER), style.paint(RESET));
+            let items = status_items(agent, options);
+            write!(
+                output,
+                "{}",
+                live_prompt(&prompt, &status_bar(style, &items, IDLE_HINT, width()))
+            )?;
         } else {
             write!(output, "You: ")?;
         }
@@ -93,6 +141,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             let item = tokio::select! {
                 biased;
                 _ = &mut shutdown => None,
+                _ = resized(&mut winch) => {
+                    // Redraw the bar for the new width; the cursor stays put.
+                    let bar = status_bar(style, &status_items(agent, options), IDLE_HINT, width());
+                    write!(output, "\x1b7\x1b[1B\r\x1b[2K{bar}\x1b8")?;
+                    output.flush()?;
+                    continue;
+                }
                 item = input.recv() => item,
             };
             let key = match item.transpose()? {
@@ -102,7 +157,10 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             };
             match editor.key(key) {
                 Edit::Submit(line) => {
-                    writeln!(output)?;
+                    // Onto the status bar's row, which goes: output prints there.
+                    // Flushed now: stdout buffers past the newline, and stderr may print next.
+                    write!(output, "\n{CLEAR_LIVE}")?;
+                    output.flush()?;
                     break Some(line);
                 }
                 Edit::Eof => break None,
@@ -111,6 +169,9 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
         };
         let Some(line) = line else {
             writeln!(output)?;
+            if style.tty {
+                write!(output, "{CLEAR_LIVE}")?;
+            }
             output.flush()?;
             return Ok(());
         };
@@ -151,6 +212,8 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             }
         };
         let before = agent.history().len();
+        // Usage as of the turn's start; the next prompt shows the new totals.
+        let items = status_items(agent, options);
         let session = options.session.as_ref();
         let cancellation = Cancellation::default();
         let started = Instant::now();
@@ -174,7 +237,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 // Anything printed replaces the spinner line; the next tick redraws it.
                 if shown && !matches!(event, AgentEvent::Request(_) | AgentEvent::Response(_)) {
                     spinner.set((false, spinner.get().1));
-                    write!(errors, "{CLEAR_LINE}")?;
+                    write!(errors, "{CLEAR_LIVE}")?;
                 }
                 display_event(event, style, *output, *errors)
             };
@@ -221,14 +284,16 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                     _ = ticker.tick(), if style.tty && !interrupted => {
                         let (_, errors) = &mut *terminal.borrow_mut();
                         frame += 1;
+                        // Spinner, then the bar; the cursor goes back to the spinner row.
                         write!(
                             errors,
-                            "{CLEAR_LINE}{}  {} {}… {:.1}s{}",
+                            "{CLEAR_LIVE}{}  {} {}… {:.1}s{}\n{}\x1b[1A\r",
                             style.paint(DIM),
                             SPINNER[frame % SPINNER.len()],
                             spinner.get().1,
                             started.elapsed().as_secs_f32(),
-                            style.paint(RESET)
+                            style.paint(RESET),
+                            status_bar(style, &items, BUSY_HINT, width()),
                         )?;
                         errors.flush()?;
                         spinner.set((true, spinner.get().1));
@@ -245,15 +310,25 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             let (_, errors) = &mut *terminal.borrow_mut();
                             if spinner.get().0 {
                                 spinner.set((false, spinner.get().1));
-                                write!(errors, "{CLEAR_LINE}")?;
+                                write!(errors, "{CLEAR_LIVE}")?;
                             }
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
-                            write!(errors, "{}", prompt_text(&prompt.action, style.color))?;
+                            let text = prompt_text(&prompt.action, style.color);
+                            match text.rsplit_once('\n') {
+                                // The question line gets the bar under it, like the chat prompt.
+                                Some((head, question)) if style.tty => write!(
+                                    errors,
+                                    "{head}\n{}",
+                                    live_prompt(question, &status_bar(style, &items, APPROVAL_HINT, width()))
+                                )?,
+                                _ => write!(errors, "{text}")?,
+                            }
                             errors.flush()?;
                         }
                         // A fresh editor: nothing typed before the prompt can answer it.
+                        let ended = Cell::new(false);
                         let answer = async {
                             let mut answer = Editor::default();
                             loop {
@@ -266,11 +341,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                                 match answer.key(key) {
                                     Edit::Submit(line) => {
                                         let _ = writeln!(errors);
+                                        ended.set(true);
                                         return Some(line);
                                     }
                                     // Esc denies (#40); it can never approve.
                                     Edit::Esc => {
                                         let _ = writeln!(errors);
+                                        ended.set(true);
                                         return Some(String::new());
                                     }
                                     Edit::Eof => return None,
@@ -291,8 +368,15 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                             _ = prompt.closed() => Approval::Cancelled,
                             line = answer => Approval::from_answer(line.as_deref()),
                         };
+                        let (_, errors) = &mut *terminal.borrow_mut();
+                        if style.tty {
+                            // Off the question line and onto the bar's row, then erase it.
+                            if !ended.get() {
+                                writeln!(errors)?;
+                            }
+                            write!(errors, "{CLEAR_LIVE}")?;
+                        }
                         if approval != Approval::Approved {
-                            let (_, errors) = &mut *terminal.borrow_mut();
                             writeln!(errors, "not approved")?;
                         }
                         prompt.answer(approval, session)?;
@@ -303,7 +387,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
         let tokens = turn.tokens;
         let outcome = chat::finish(agent, session, turn, ending)?;
         if spinner.get().0 {
-            write!(errors, "{CLEAR_LINE}")?;
+            write!(errors, "{CLEAR_LIVE}")?;
         }
         let response = match outcome {
             Outcome::Cancelled { kept } => {
@@ -362,12 +446,12 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             }
         }
         if style.tty {
-            // A dim caption under the reply: this turn's tokens and time.
+            // A dim caption under the reply: this turn's tokens and time. The
+            // session's total is on the status bar.
             let (input, output) = tokens;
-            session_tokens += input + output;
             writeln!(
                 errors,
-                "{}  {input} in · {output} out · {:.1}s · {session_tokens} tokens this session{}",
+                "{}  {input} in · {output} out · {:.1}s{}",
                 style.paint(DIM),
                 started.elapsed().as_secs_f32(),
                 style.paint(RESET)

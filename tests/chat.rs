@@ -130,8 +130,13 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
     // The spinner drew at least once and was erased before the footer.
     assert!(errors.contains("thinking… "), "{errors:?}");
     let footer = errors.rfind("7 in · 2 out · ").unwrap();
-    assert!(errors[..footer].ends_with("\r\x1b[2K\x1b[2m  "), "{errors:?}");
-    assert!(errors.contains("9 tokens this session"));
+    assert!(
+        errors[..footer].ends_with("\r\x1b[J\x1b[2m  "),
+        "{errors:?}"
+    );
+    // The spinner had the status bar under it; the next prompt's bar has the total.
+    assert!(errors.contains("esc to cancel"), "{errors:?}");
+    assert!(output.contains("tools off · 9 tokens"), "{output:?}");
     assert!(!errors.contains("offline-test-key"));
 }
 
@@ -206,7 +211,7 @@ async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
     );
     let output = String::from_utf8(output).unwrap();
     // The next prompt shows the message again, ready to edit and resend.
-    let (_, after) = output.split_once("\n> ").unwrap();
+    let (_, after) = output.rsplit_once("\r> ").unwrap();
     assert!(after.starts_with("hi\x1b[K"), "{output:?}");
     assert!(!output.contains("too late"));
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
