@@ -96,6 +96,8 @@ impl Shared {
 
 enum Answer {
     Line(&'static str),
+    /// Approve with keys, then press Esc once the command has started.
+    YesThenEsc,
     Eof,
     CtrlC,
 }
@@ -147,6 +149,7 @@ async fn session_in(
     let (ctrl_c, shutdown) = oneshot::channel::<()>();
     let (errors, mut output) = (Shared::default(), Vec::new());
     let (watched, mut writer) = (errors.clone(), errors.clone());
+    let workspace_path = workspace.to_path_buf();
     let chat = run_chat_with_prompts(
         &mut agent,
         &mut input,
@@ -170,6 +173,16 @@ async fn session_in(
         match answer {
             Answer::Line(line) => {
                 send(&lines, line, tty).await;
+                drop(lines);
+            }
+            Answer::YesThenEsc => {
+                send(&lines, "y", tty).await;
+                let started = workspace_path.join("started");
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                lines.send(Ok(Input::Key(Key::Esc))).await.unwrap();
+                watched.wait_for("cancelled;").await;
                 drop(lines);
             }
             Answer::Eof => drop(lines),
@@ -266,6 +279,24 @@ async fn keystroke_input_approves_only_keys_typed_after_the_prompt() {
     let dir = workspace("keys-deny");
     session_in(&dir, "touch ran", &[], Answer::Line("yy"), true).await;
     assert!(!dir.join("ran").exists());
+}
+
+#[tokio::test]
+async fn esc_after_an_approved_command_started_keeps_the_turn_and_sends_nothing_more() {
+    let dir = workspace("esc-keep");
+    let (server, errors) = session_in(
+        &dir,
+        "touch started; sleep 30",
+        &[],
+        Answer::YesThenEsc,
+        true,
+    )
+    .await;
+    assert!(
+        errors.contains("cancelled; kept in history because bash or edit_file already ran"),
+        "{errors:?}"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

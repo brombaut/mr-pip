@@ -135,3 +135,76 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
     assert!(errors.contains("9 tokens this session"));
     assert!(!errors.contains("offline-test-key"));
 }
+
+#[tokio::test]
+async fn esc_mid_request_cancels_drops_the_turn_and_gives_the_message_back() {
+    use mr_pip::line_editor::{Input, Key};
+    use mr_pip::terminal::{Style, run_chat_with_prompts};
+    use std::time::{Duration, Instant};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({
+                    "id": "msg", "type": "message", "role": "assistant", "model": "chat-test",
+                    "content": [{"type": "text", "text": "too late"}], "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 1, "output_tokens": 1}
+                }))
+                .set_delay(Duration::from_secs(30)),
+        )
+        .mount(&server)
+        .await;
+    let client = AnthropicClient::new("offline-test-key", &format!("{}/v1", server.uri())).unwrap();
+    let mut agent = Agent::new(client, "chat-test", 256);
+    let (keys, mut input) = tokio::sync::mpsc::channel(16);
+    for key in [Key::Char('h'), Key::Char('i'), Key::Enter] {
+        keys.send(Ok(Input::Key(key))).await.unwrap();
+    }
+    let (_, mut prompts) = tokio::sync::mpsc::channel(1);
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let style = Style {
+        verbose: false,
+        tty: true,
+        color: false,
+    };
+    let started = Instant::now();
+    let chat = run_chat_with_prompts(
+        &mut agent,
+        &mut input,
+        &mut prompts,
+        &mut output,
+        &mut errors,
+        pending(),
+        style,
+        None,
+    );
+    let driver = async {
+        while server.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        keys.send(Ok(Input::Key(Key::Esc))).await.unwrap();
+        // A second Esc, and Ctrl-D on the restored (non-empty) line, never exit.
+        keys.send(Ok(Input::Key(Key::Esc))).await.unwrap();
+        keys.send(Ok(Input::Key(Key::Eof))).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(keys);
+    };
+    let (result, ()) = tokio::join!(chat, driver);
+    result.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(
+        agent.history().is_empty(),
+        "cancelled turn must not be replayed"
+    );
+    let errors = String::from_utf8(errors).unwrap();
+    assert!(
+        errors.contains("cancelled; your message is back in the input line"),
+        "{errors:?}"
+    );
+    let output = String::from_utf8(output).unwrap();
+    // The next prompt shows the message again, ready to edit and resend.
+    let (_, after) = output.split_once("\nYou: ").unwrap();
+    assert!(after.starts_with("hi\x1b[K"), "{output:?}");
+    assert!(!output.contains("too late"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}

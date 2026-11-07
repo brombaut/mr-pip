@@ -93,6 +93,12 @@ impl<C: MessagesClient> Agent<C> {
         &self.request.messages
     }
 
+    /// Drop everything after the first `len` messages: back to an earlier
+    /// complete state, e.g. before a turn cancelled with Esc (#40).
+    pub fn truncate_history(&mut self, len: usize) {
+        self.request.messages.truncate(len);
+    }
+
     /// Continue a saved session (#41). History is native to one wire protocol.
     pub fn set_history(&mut self, messages: Vec<Message>) {
         self.request.messages = messages;

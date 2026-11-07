@@ -219,6 +219,13 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   starts empty. Replies get light markdown styling (headings, bullets, bold,
   inline code, fenced blocks). The terminal is in raw mode while mrpip runs
   (Ctrl-C still works) and is restored on exit.
+- **Esc** while a turn runs cancels it (#40): the request is aborted and a running
+  command is killed, using the same path as Ctrl-C, but mrpip keeps running and
+  your message comes back in the input line to edit and resend. The turn is
+  dropped from history, unless `bash` or `edit_file` already ran (or may have):
+  then it stays, with the unfinished parts marked interrupted, so the model knows
+  what changed. Read-only tools don't count. Either way the session log records
+  it as a `cancelled` turn. Esc at an approval prompt denies.
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
@@ -439,7 +446,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
 | `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`) |
 | `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
-| `turn` | `status` (`ok`, `error`, `interrupted`), `error`, and `messages`: the history this turn committed |
+| `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `messages`: the history this turn committed |
 
 `mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
 every `turn`'s `messages` as history, so failed turns are logged but never
