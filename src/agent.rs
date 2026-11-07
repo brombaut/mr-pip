@@ -244,7 +244,7 @@ mod cancellation_tests {
             self.cancellation.cancel();
             Ok(serde_json::from_value(json!({"id":"r", "type":"message", "role":"assistant",
                 "model":"m", "stop_reason":"end_turn", "usage":{"input_tokens":1,"output_tokens":1},
-                "content":[{"type":"__hey_ben_responses_item", "item":{
+                "content":[{"type":"__mr_pip_responses_item", "item":{
                     "type":"function_call", "id":"fc", "call_id":"a", "name":"fake", "arguments":"{}"}}]})).unwrap())
         }
     }

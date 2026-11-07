@@ -1,5 +1,5 @@
 //! Real HTTP adapter + agent tests. Fake handlers never access the workspace.
-use hey_ben::{
+use mr_pip::{
     agent::{Agent, MessagesClient},
     api::{ApiError, ContentBlock, Message, MessagesRequest, Role},
     responses::{ResponsesClient, function_tool_declarations},
@@ -806,7 +806,7 @@ async fn tool_transport_rejects_invalid_history_before_http() {
     let client = client(&server);
     let registry = registry(Arc::default());
     let native = |item: Value| {
-        serde_json::from_value(json!({"type":"__hey_ben_responses_item", "item":item})).unwrap()
+        serde_json::from_value(json!({"type":"__mr_pip_responses_item", "item":item})).unwrap()
     };
     let output = |id: &str| json!({"type":"function_call_output", "call_id":id, "output":"{}"});
     for items in [

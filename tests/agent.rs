@@ -1,4 +1,4 @@
-use hey_ben::{
+use mr_pip::{
     agent::{Agent, MessagesClient},
     api::{ApiError, ContentBlock, Message, MessagesRequest, MessagesResponse, Role},
 };

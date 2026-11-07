@@ -1,4 +1,4 @@
-use hey_ben::tools::{
+use mr_pip::tools::{
     Approval, Cancellation, Confirmation, ToolCall, ToolContext, ToolFuture, ToolOutcome,
     ToolRegistry,
 };
@@ -72,7 +72,7 @@ fn schemas_names_and_descriptions_are_registered_independently() {
 fn responses_declarations_use_native_shape_and_preserve_generated_schema() {
     let executions = Arc::new(AtomicUsize::new(0));
     let tools = registry(executions.clone());
-    let declarations = hey_ben::responses::function_tool_declarations(tools.definitions());
+    let declarations = mr_pip::responses::function_tool_declarations(tools.definitions());
     let definition = tools.definitions().next().unwrap();
     assert_eq!(
         declarations,
@@ -88,7 +88,7 @@ fn responses_declarations_use_native_shape_and_preserve_generated_schema() {
     assert!(declarations[0].get("input_schema").is_none());
     assert_eq!(executions.load(Ordering::SeqCst), 0);
     assert!(
-        hey_ben::responses::function_tool_declarations(ToolRegistry::default().definitions())
+        mr_pip::responses::function_tool_declarations(ToolRegistry::default().definitions())
             .is_empty()
     );
 }

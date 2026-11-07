@@ -4,7 +4,7 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 
 /// Shared output budget for both inference backends; never includes the raw value in errors.
 pub fn max_tokens_from_env() -> Result<u32, ConfigError> {
-    match env::var("HEY_BEN_MAX_TOKENS") {
+    match env::var("MRPIP_MAX_TOKENS") {
         Ok(value) => parse_max_tokens(Some(&value)),
         Err(env::VarError::NotPresent) => parse_max_tokens(None),
         Err(env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidMaxTokens),
@@ -48,15 +48,15 @@ impl Config {
     // Keep validation independent of process-wide environment mutation in tests.
     fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let set = |name| var(name).filter(|value: &String| !value.trim().is_empty());
-        let api = match set("HEY_BEN_API").as_deref() {
+        let api = match set("MRPIP_API").as_deref() {
             Some("anthropic") => Api::Anthropic,
             Some("responses") => Api::Responses,
             Some(_) => return Err(ConfigError::InvalidApi),
-            None => return Err(ConfigError::Missing("HEY_BEN_API")),
+            None => return Err(ConfigError::Missing("MRPIP_API")),
         };
-        let base_url = set("HEY_BEN_BASE_URL").ok_or(ConfigError::Missing("HEY_BEN_BASE_URL"))?;
-        let api_key = set("HEY_BEN_API_KEY").ok_or(ConfigError::Missing("HEY_BEN_API_KEY"))?;
-        let model = set("HEY_BEN_MODEL").ok_or(ConfigError::Missing("HEY_BEN_MODEL"))?;
+        let base_url = set("MRPIP_BASE_URL").ok_or(ConfigError::Missing("MRPIP_BASE_URL"))?;
+        let api_key = set("MRPIP_API_KEY").ok_or(ConfigError::Missing("MRPIP_API_KEY"))?;
+        let model = set("MRPIP_MODEL").ok_or(ConfigError::Missing("MRPIP_MODEL"))?;
         if model.chars().any(char::is_whitespace) {
             return Err(ConfigError::InvalidModel);
         }
@@ -82,14 +82,14 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Missing(name) => write!(
                 f,
-                "set {name}; hey-ben needs HEY_BEN_API (anthropic or responses), HEY_BEN_BASE_URL, HEY_BEN_API_KEY, and HEY_BEN_MODEL (or use --opencode)"
+                "set {name}; mrpip needs MRPIP_API (anthropic or responses), MRPIP_BASE_URL, MRPIP_API_KEY, and MRPIP_MODEL (or use --opencode)"
             ),
-            Self::InvalidApi => f.write_str("HEY_BEN_API must be `anthropic` or `responses`"),
+            Self::InvalidApi => f.write_str("MRPIP_API must be `anthropic` or `responses`"),
             Self::InvalidModel => {
-                f.write_str("HEY_BEN_MODEL must be a non-empty model ID without whitespace")
+                f.write_str("MRPIP_MODEL must be a non-empty model ID without whitespace")
             }
             Self::InvalidMaxTokens => {
-                f.write_str("HEY_BEN_MAX_TOKENS must be an integer from 1 to 4294967295 (digits only); the provider may impose a lower limit")
+                f.write_str("MRPIP_MAX_TOKENS must be an integer from 1 to 4294967295 (digits only); the provider may impose a lower limit")
             }
         }
     }
@@ -137,10 +137,10 @@ mod tests {
     }
 
     const FULL: [(&str, &str); 4] = [
-        ("HEY_BEN_API", "responses"),
-        ("HEY_BEN_BASE_URL", "http://127.0.0.1:8787/v1"),
-        ("HEY_BEN_API_KEY", "test-key"),
-        ("HEY_BEN_MODEL", "test-model"),
+        ("MRPIP_API", "responses"),
+        ("MRPIP_BASE_URL", "http://127.0.0.1:8787/v1"),
+        ("MRPIP_API_KEY", "test-key"),
+        ("MRPIP_MODEL", "test-model"),
     ];
 
     #[test]

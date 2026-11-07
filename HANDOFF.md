@@ -1,18 +1,22 @@
 # Handoff
 
-State of `hey-ben` as of 2026-11-04, for the next agent picking this up.
+State of Mr. Pip (`mrpip`) as of 2026-11-06, for the next agent picking this up.
 For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
-[README.md](README.md). Issues are tracked at github.com/brombaut/hey-ben.
+[README.md](README.md). Issues are tracked at github.com/brombaut/mr-pip.
+
+The project was renamed from hey-ben on 2026-11-06 (#42): crate `mr-pip`, command
+`mrpip`, env vars `MRPIP_*`, home directory `~/.mrpip/` (not created yet; see #38).
+The old GitHub URL redirects. Local checkouts may still be in a `hey_ben` folder.
 
 ## What exists
 
-`hey-ben` is a small Rust terminal coding agent: one crate and one binary, built
+Mr. Pip (`mrpip`) is a small Rust terminal coding agent: one crate and one binary, built
 on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
 "an LLM in a loop with a few tools".
 
 - **Config is by wire protocol, not provider** (#34). All four of these are
-  required: `HEY_BEN_API` (`anthropic` or `responses`), `HEY_BEN_BASE_URL`,
-  `HEY_BEN_API_KEY` and `HEY_BEN_MODEL`. There's no provider default (#35 was
+  required: `MRPIP_API` (`anthropic` or `responses`), `MRPIP_BASE_URL`,
+  `MRPIP_API_KEY` and `MRPIP_MODEL`. There's no provider default (#35 was
   decided as option (a)). `--opencode` is only a helper: it fills that same
   config from `opencode api get /api/model/default`. See `src/config.rs` and
   `src/opencode.rs`.
@@ -37,7 +41,7 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   characters show as `�` (#36).
 - **`--verbose`** (`display_event` in `src/terminal.rs`): opt-in raw tool
   inputs/outcomes plus API request/response metadata, as one JSON line each on
-  stderr. `bash` and `rg` children run without `HEY_BEN_API_KEY`
+  stderr. `bash` and `rg` children run without `MRPIP_API_KEY`
   (`tests/tool_env.rs`, a separate binary because it mutates the env).
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
@@ -46,7 +50,8 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
 
 ## How to build and check
 
-The toolchain isn't on PATH in this environment:
+The toolchain may not be on PATH. On Ben's machine it's in `~/.cargo/bin`
+(`export PATH=$HOME/.cargo/bin:$PATH`); in the OpenCode sandbox use:
 
 ```sh
 export RUSTUP_HOME=/tmp/opencode/hey-ben-rustup
@@ -61,7 +66,7 @@ For a live check, use only a synthetic workspace in a scratch directory, never
 real files:
 
 ```sh
-printf 'Use code_search to find X\n' | ./target/debug/hey-ben --opencode --tools --workspace /tmp/scratch-ws
+printf 'Use code_search to find X\n' | ./target/debug/mrpip --opencode --tools --workspace /tmp/scratch-ws
 ```
 
 The OpenCode route was verified live for chat and for each of the five tools.
@@ -73,12 +78,25 @@ Epic 5 (#17) is done: #37 (CI ripgrep), #20 (setup docs + live smoke) and #19
 not planned: there's no key, and the OpenCode router has no `/v1/messages`. The
 Anthropic client has still never handled a real response.
 
-1. **#31: subagents.** Future work; design notes only.
+1. **#42: rename to Mr. Pip.** Done in the `rename-mr-pip` PR; closes when it merges.
+2. **#38: installable CLI + `~/.mrpip/config`.** Drop `--opencode` and
+   `src/opencode.rs`; `api` defaults to `responses`; flags > env > file; refuse
+   or warn on a group/other-readable config.
+3. **#41: save sessions** as JSONL under `~/.mrpip/sessions/` (`0700`/`0600`,
+   never the key). Tee from `display_event` in `src/terminal.rs`.
+4. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
+   small (styled stderr) before reaching for ratatui; stay pipe-friendly.
+5. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
+6. **#31: subagents.** Future work; design notes only.
+
+Note: #38–#41 were written before the rename and still say `~/.heyben/` and
+`hey-ben`; read those as `~/.mrpip/` and `mrpip`.
 
 ## Conventions and gotchas
 
 - **Process**:
-  - Work goes straight to `main`, and each commit references its issue.
+  - Work goes straight to `main`, and each commit references its issue. (The
+    #42 rename went through a PR because it renamed the GitHub repo.)
   - Close an issue with a comment that names the commit.
   - Issues labelled `monitor` come from an automated build monitor, which
     re-reads them about every 10 minutes. If one says "needs Ben's decision", ask

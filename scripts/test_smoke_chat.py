@@ -9,8 +9,8 @@ import smoke_chat
 
 
 VALID = (
-    "You: Assistant: HEY_BEN_FIRST_OK\n"
-    "You: Assistant: hey_ben_live_offline\nYou: \n"
+    "You: Assistant: MRPIP_FIRST_OK\n"
+    "You: Assistant: mr_pip_live_offline\nYou: \n"
 )
 
 
@@ -21,9 +21,9 @@ class SmokeChatTests(unittest.TestCase):
         argv = ["smoke_chat.py"] + (["--live"] if live else [])
         if mode is not None:
             argv += ["--mode", mode]
-        env = {"PATH": "/offline", "HEY_BEN_MODEL": "test-model"}
+        env = {"PATH": "/offline", "MRPIP_MODEL": "test-model"}
         if key is not None:
-            env["HEY_BEN_API_KEY"] = key
+            env["MRPIP_API_KEY"] = key
         out, err = io.StringIO(), io.StringIO()
         with (
             patch("sys.argv", argv),
@@ -49,7 +49,7 @@ class SmokeChatTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 run.assert_called_once()
                 self.assertEqual(run.call_args.args[0][-1], "--opencode")
-                self.assertNotIn("HEY_BEN_API_KEY", run.call_args.kwargs["env"])
+                self.assertNotIn("MRPIP_API_KEY", run.call_args.kwargs["env"])
                 self.assertEqual(run.call_args.kwargs["timeout"], 180)
 
     def test_env_uses_no_flag_and_preserves_key_and_model_only_in_env(self):
@@ -57,10 +57,10 @@ class SmokeChatTests(unittest.TestCase):
         self.assertEqual(status, 0)
         run.assert_called_once()
         self.assertEqual(len(run.call_args.args[0]), 1)
-        self.assertEqual(run.call_args.kwargs["env"]["HEY_BEN_API_KEY"], "offline-secret")
-        self.assertEqual(run.call_args.kwargs["env"]["HEY_BEN_MODEL"], "test-model")
+        self.assertEqual(run.call_args.kwargs["env"]["MRPIP_API_KEY"], "offline-secret")
+        self.assertEqual(run.call_args.kwargs["env"]["MRPIP_MODEL"], "test-model")
         self.assertNotIn("offline-secret", repr(run.call_args.args))
-        self.assertIn("hey_ben_live_offline", run.call_args.kwargs["input"])
+        self.assertIn("mr_pip_live_offline", run.call_args.kwargs["input"])
 
     def test_env_missing_or_blank_key_fails_without_launching_binary(self):
         for key in [None, "", " \t\n"]:
@@ -68,7 +68,7 @@ class SmokeChatTests(unittest.TestCase):
                 status, run, output = self.run_smoke(mode="env", key=key)
                 self.assertEqual(status, 1)
                 run.assert_not_called()
-                self.assertIn("non-empty HEY_BEN_API_KEY", output)
+                self.assertIn("non-empty MRPIP_API_KEY", output)
 
     def test_opencode_does_not_require_env_key(self):
         status, run, _ = self.run_smoke(key=None)
@@ -85,8 +85,8 @@ class SmokeChatTests(unittest.TestCase):
     def test_both_modes_reject_wrong_replies_errors_and_unsuccessful_exit(self):
         cases = [
             (VALID.replace("Assistant:", "Claude:"), "", 0),
-            (VALID.replace("HEY_BEN_FIRST_OK", "wrong"), "", 0),
-            (VALID.replace("hey_ben_live_offline", "wrong"), "", 0),
+            (VALID.replace("MRPIP_FIRST_OK", "wrong"), "", 0),
+            (VALID.replace("mr_pip_live_offline", "wrong"), "", 0),
             (VALID.splitlines()[0], "", 0),
             (VALID + "Assistant: extra\n", "", 0),
             (VALID, "offline-secret", 0),

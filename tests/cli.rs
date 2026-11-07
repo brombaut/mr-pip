@@ -1,13 +1,13 @@
 use std::process::Command;
 
 fn command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hey-ben"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mrpip"));
     command
-        .env("HEY_BEN_API", "anthropic")
-        .env("HEY_BEN_BASE_URL", "http://127.0.0.1:9/v1")
-        .env("HEY_BEN_API_KEY", "offline-test-key")
-        .env("HEY_BEN_MODEL", "test-model")
-        .env_remove("HEY_BEN_MAX_TOKENS");
+        .env("MRPIP_API", "anthropic")
+        .env("MRPIP_BASE_URL", "http://127.0.0.1:9/v1")
+        .env("MRPIP_API_KEY", "offline-test-key")
+        .env("MRPIP_MODEL", "test-model")
+        .env_remove("MRPIP_MAX_TOKENS");
     command
 }
 
@@ -24,17 +24,17 @@ fn invalid_output_budget_fails_before_credentials_or_discovery_in_both_modes() {
         ] {
             let output = command()
                 .args(&flags)
-                .env_remove("HEY_BEN_API_KEY")
+                .env_remove("MRPIP_API_KEY")
                 .env("PATH", "")
-                .env("HEY_BEN_MAX_TOKENS", value)
+                .env("MRPIP_MAX_TOKENS", value)
                 .output()
                 .unwrap();
             assert!(!output.status.success());
             assert!(output.stdout.is_empty());
             let error = String::from_utf8_lossy(&output.stderr);
-            assert!(error.contains("HEY_BEN_MAX_TOKENS"));
+            assert!(error.contains("MRPIP_MAX_TOKENS"));
             assert!(!error.contains("private-invalid-budget"));
-            assert!(!error.contains("HEY_BEN_API_KEY"));
+            assert!(!error.contains("MRPIP_API_KEY"));
             assert!(!error.contains("cannot run opencode"));
         }
     }
@@ -45,19 +45,16 @@ fn invalid_output_budget_fails_before_credentials_or_discovery_in_both_modes() {
 fn non_unicode_output_budget_is_rejected_without_printing_it() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     let output = command()
-        .env("HEY_BEN_MAX_TOKENS", OsString::from_vec(vec![0xff]))
+        .env("MRPIP_MAX_TOKENS", OsString::from_vec(vec![0xff]))
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("HEY_BEN_MAX_TOKENS"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MRPIP_MAX_TOKENS"));
 }
 
 #[test]
 fn valid_output_budget_reaches_anthropic_chat_without_an_api_call() {
-    let output = command()
-        .env("HEY_BEN_MAX_TOKENS", "8192")
-        .output()
-        .unwrap();
+    let output = command().env("MRPIP_MAX_TOKENS", "8192").output().unwrap();
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     assert_eq!(output.stdout, b"You: \n");
@@ -66,10 +63,10 @@ fn valid_output_budget_reaches_anthropic_chat_without_an_api_call() {
 #[test]
 fn each_missing_setting_fails_with_actionable_message() {
     for name in [
-        "HEY_BEN_API",
-        "HEY_BEN_BASE_URL",
-        "HEY_BEN_API_KEY",
-        "HEY_BEN_MODEL",
+        "MRPIP_API",
+        "MRPIP_BASE_URL",
+        "MRPIP_API_KEY",
+        "MRPIP_MODEL",
     ] {
         let output = command().env_remove(name).output().unwrap();
         assert!(!output.status.success());
@@ -80,21 +77,18 @@ fn each_missing_setting_fails_with_actionable_message() {
 
 #[test]
 fn responses_api_reaches_chat_and_anthropic_rejects_tools() {
-    let output = command().env("HEY_BEN_API", "responses").output().unwrap();
+    let output = command().env("MRPIP_API", "responses").output().unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"You: \n");
     let output = command().arg("--tools").output().unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("HEY_BEN_API=responses"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MRPIP_API=responses"));
 }
 
 #[test]
 fn invalid_base_url_fails_without_printing_it() {
     let output = command()
-        .env(
-            "HEY_BEN_BASE_URL",
-            "http://user:private-secret@localhost/v1",
-        )
+        .env("MRPIP_BASE_URL", "http://user:private-secret@localhost/v1")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -106,7 +100,7 @@ fn invalid_base_url_fails_without_printing_it() {
 #[test]
 fn blank_or_invalid_key_fails_without_printing_the_key() {
     for key in [" \t", "secret\ninvalid-header"] {
-        let output = command().env("HEY_BEN_API_KEY", key).output().unwrap();
+        let output = command().env("MRPIP_API_KEY", key).output().unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         let diagnostic = String::from_utf8_lossy(&output.stderr);
@@ -143,13 +137,10 @@ fn blank_lines_are_skipped_without_an_api_call() {
 
 #[test]
 fn invalid_model_fails_before_chat_starts() {
-    let output = command()
-        .env("HEY_BEN_MODEL", "two words")
-        .output()
-        .unwrap();
+    let output = command().env("MRPIP_MODEL", "two words").output().unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("HEY_BEN_MODEL"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MRPIP_MODEL"));
 }
 
 #[cfg(unix)]

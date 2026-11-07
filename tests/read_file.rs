@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use hey_ben::{
+use mr_pip::{
     read_file::{MAX_READ_BYTES, register_read_file},
     tools::{Cancellation, ToolCall, ToolContext, ToolOutcome, ToolRegistry},
 };
@@ -21,7 +21,7 @@ impl Fixture {
             std::env::temp_dir()
         };
         let path = base.join(format!(
-            "hey-ben-read-{}-{}",
+            "mrpip-read-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-const NATIVE_ITEM: &str = "__hey_ben_responses_item";
+const NATIVE_ITEM: &str = "__mr_pip_responses_item";
 
 /// Native Responses declarations, not Anthropic tool objects or Chat Completions
 /// wrappers. Only a registry-enabled Agent attaches them. Non-strict preserves

@@ -21,7 +21,7 @@ impl FakeOpenCode {
             std::env::temp_dir()
         };
         let directory = root.join(format!(
-            "hey-ben-cli-{}-{}",
+            "mrpip-cli-{}-{}",
             std::process::id(),
             NEXT_ID.fetch_add(1, Ordering::Relaxed)
         ));
@@ -37,12 +37,12 @@ impl FakeOpenCode {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hey-ben"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mrpip"));
         command
             .arg("--opencode")
             .env("PATH", &self.0)
-            .env_remove("HEY_BEN_API_KEY")
-            .env_remove("HEY_BEN_MAX_TOKENS");
+            .env_remove("MRPIP_API_KEY")
+            .env_remove("MRPIP_MAX_TOKENS");
         command
     }
 }
@@ -95,7 +95,7 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
     let output = tokio::task::spawn_blocking(move || {
         let mut child = fake
             .command()
-            .env("HEY_BEN_MAX_TOKENS", "8192")
+            .env("MRPIP_MAX_TOKENS", "8192")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -423,10 +423,10 @@ fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths
             "/missing-outside-private",
         ],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
+        let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
             .args(args)
             .env("PATH", "")
-            .env_remove("HEY_BEN_API_KEY")
+            .env_remove("MRPIP_API_KEY")
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -437,7 +437,7 @@ fn invalid_tool_flags_and_workspaces_fail_before_discovery_without_leaking_paths
             !error.contains("cannot run opencode"),
             "validation must precede discovery"
         );
-        assert!(!error.contains("HEY_BEN_API_KEY"));
+        assert!(!error.contains("MRPIP_API_KEY"));
     }
 }
 
@@ -450,7 +450,7 @@ fn failed_discovery_does_not_leak_cli_stderr_or_request_an_anthropic_key() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("OpenCode model discovery failed"));
     assert!(!error.contains("private-credential"));
-    assert!(!error.contains("HEY_BEN_API_KEY"));
+    assert!(!error.contains("MRPIP_API_KEY"));
 }
 
 #[test]
@@ -468,10 +468,10 @@ fn unsupported_opencode_provider_is_reported_before_starting_chat() {
 
 #[test]
 fn unavailable_opencode_cli_has_an_actionable_error() {
-    let output = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
         .arg("--opencode")
         .env("PATH", "")
-        .env_remove("HEY_BEN_API_KEY")
+        .env_remove("MRPIP_API_KEY")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -481,9 +481,9 @@ fn unavailable_opencode_cli_has_an_actionable_error() {
 #[test]
 fn help_and_unknown_flags_are_handled_before_loading_credentials() {
     for flag in ["--help", "--unknown"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_hey-ben"))
+        let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
             .arg(flag)
-            .env_remove("HEY_BEN_API_KEY")
+            .env_remove("MRPIP_API_KEY")
             .output()
             .unwrap();
         assert_eq!(output.status.success(), flag == "--help");
@@ -492,6 +492,6 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         } else {
             &output.stderr
         };
-        assert!(String::from_utf8_lossy(message).contains("hey-ben [--opencode]"));
+        assert!(String::from_utf8_lossy(message).contains("mrpip [--opencode]"));
     }
 }

@@ -1,4 +1,4 @@
-# hey-ben architecture plan
+# Mr. Pip architecture plan
 
 Based on Geoffrey Huntley's [workshop](https://ghuntley.com/agent/)
 ([code](https://github.com/ghuntley/how-to-build-a-coding-agent)).
@@ -15,7 +15,7 @@ Add abstractions, configuration, dependencies, or operational machinery only for
 a concrete need in the current milestone. Prefer a direct loop and small modules;
 no generalized provider framework, speculative worker architecture, or production
 operations platform. This decision does not remove runtime features or the tested
-`HEY_BEN_MAX_TOKENS` override. Future changes need a direct need and tests.
+`MRPIP_MAX_TOKENS` override. Future changes need a direct need and tests.
 
 ## Approved direction and current status (#21, #22)
 
@@ -23,8 +23,8 @@ This plan is the source of truth. [PLAN_REVIEW.md](PLAN_REVIEW.md) and
 [DESIGN.md](DESIGN.md) are historical context, not competing implementation plans.
 
 **Existing:** tested, non-streaming terminal text chat with in-memory history.
-Inference is configured by wire protocol, not provider (#34): `HEY_BEN_API`
-(`anthropic` | `responses`), `HEY_BEN_BASE_URL`, `HEY_BEN_API_KEY`, `HEY_BEN_MODEL`,
+Inference is configured by wire protocol, not provider (#34): `MRPIP_API`
+(`anthropic` | `responses`), `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`,
 all required. `--opencode` only fills those from OpenCode discovery. `--tools` opts
 in to workspace-confined `read_file` and recursive `list_files` on the Responses
 protocol, plus `bash` and `edit_file`, which need terminal approval for every
@@ -77,7 +77,7 @@ satisfied by fake confirmation/process-free tests.
 One small client per protocol (`AnthropicClient`, `ResponsesClient`), each taking
 a validated base URL and key; no provider-specific code or provider framework.
 Optional `src/opencode.rs` discovers a Responses route with `opencode api get /api/model/default`;
-hey-ben calls inference directly, not OpenCode agents, sessions, tools, or policy.
+Mr. Pip calls inference directly, not OpenCode agents, sessions, tools, or policy.
 Only `@opencode/ai/providers/openai/responses` and
 `@opencode/ai/providers/openai-compatible/responses` routes with `baseURL` and
 `apiKey` are supported. OAuth-only routes and other protocols are unsupported.
@@ -85,7 +85,7 @@ Never print or persist discovered credentials.
 
 History stays bound to its client/route. Responses native output/reasoning is
 preserved in adapter-private `ContentBlock::Other` wrappers tagged
-`__hey_ben_responses_item`, with duplicate display text suppressed on replay.
+`__mr_pip_responses_item`, with duplicate display text suppressed on replay.
 These are invalid Anthropic content, not a portable history format. No provider
 switching or cross-provider replay; any future conversion needs explicit design
 and tests. Do not advertise tools on a transport without a complete round-trip.
@@ -113,7 +113,7 @@ resent through the selected adapter on every inference call.
 - Test a full declaration/call/result/final-response round-trip, multiple calls,
   exact IDs/order, native reasoning replay, malformed/API failures, and the
   cancellation/history contract below. Preserve both text backends.
-- Live-verify the actual hey-ben agent's safe read-only tool round-trip with #11
+- Live-verify the actual mrpip agent's safe read-only tool round-trip with #11
   through `--opencode`, including native continuation. Text-only smoke tests and
   fake handlers do not satisfy live tool acceptance.
 
@@ -205,7 +205,7 @@ Rust, one crate/binary. `reqwest` for inference, `serde`/`serde_json` for wire d
 `schemars` for typed tool schemas, Tokio for async work. Split modules only when
 needed. Existing modules cover config, API/Responses, discovery, agent, terminal,
 and tools; individual tool modules can follow as implemented. Configuration comes from
-`HEY_BEN_*` or OpenCode discovery. Preserve the validated
+`MRPIP_*` or OpenCode discovery. Preserve the validated
 shared output-budget override and existing secret/control-character-safe display.
 Future verbose output must not leak credentials or private metadata.
 
