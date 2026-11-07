@@ -82,3 +82,56 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_text() {
+    use mr_pip::terminal::{Style, run_chat_with_prompts};
+    use std::time::Duration;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({
+                    "id": "msg", "type": "message", "role": "assistant", "model": "chat-test",
+                    "content": [{"type": "text", "text": "one"}], "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 7, "output_tokens": 2}
+                }))
+                .set_delay(Duration::from_millis(350)),
+        )
+        .mount(&server)
+        .await;
+    let client = AnthropicClient::new("offline-test-key", &format!("{}/v1", server.uri())).unwrap();
+    let mut agent = Agent::new(client, "chat-test", 256);
+    let mut input = spawn_input(Cursor::new(b"first\n")).unwrap();
+    let (_, mut prompts) = tokio::sync::mpsc::channel(1);
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let style = Style {
+        verbose: false,
+        tty: true,
+        color: true,
+    };
+    run_chat_with_prompts(
+        &mut agent,
+        &mut input,
+        &mut prompts,
+        &mut output,
+        &mut errors,
+        pending(),
+        style,
+        None,
+    )
+    .await
+    .unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output.contains("\x1b[1;38;5;208mAssistant:\x1b[0m one\n"),
+        "{output:?}"
+    );
+    let errors = String::from_utf8(errors).unwrap();
+    // The spinner drew at least once and was erased before the footer.
+    assert!(errors.contains("thinking… "), "{errors:?}");
+    let footer = errors.rfind("7 in · 2 out · ").unwrap();
+    assert!(errors[..footer].ends_with("\r\x1b[2K\x1b[2m"), "{errors:?}");
+    assert!(errors.contains("9 tokens this session"));
+    assert!(!errors.contains("offline-test-key"));
+}

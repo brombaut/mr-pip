@@ -48,6 +48,11 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   JSON event per line, recorded from `run_chat_with_prompts`. `turn` lines carry
   committed history; `--resume ID|last` replays them. `sessions = off` disables
   it. Tests that don't cover sessions set `MRPIP_SESSIONS=off`.
+- **Terminal UI** (#39, first slice; `Style` and `banner` in `src/terminal.rs`):
+  Pip start screen (half-block art, ASCII without color), spinner with elapsed
+  time, colored labels, and a token footer per turn. Only when all three
+  streams are TTYs; `NO_COLOR` removes color. Plain output is byte-for-byte
+  unchanged, so the existing exact-output tests still apply.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that
@@ -87,8 +92,9 @@ merged on 2026-11-06, and #38 (installable CLI,
 `~/.mrpip/config`, `--opencode` removed) and #41 (saved and resumable sessions)
 landed the same day.
 
-1. **#39: polished TUI.** Spinner, segmented blocks, Pip start screen. Start
-   small (styled stderr) before reaching for ratatui; stay pipe-friendly.
+1. **#39: polished TUI.** The first slice landed (spinner, Pip, colors, token
+   footer). Still open: diff view at the edit approval, collapsible tool output,
+   markdown rendering, line editing and history (with #40's raw mode), and cost.
 2. **#40: Esc cancels the in-flight turn.** Needs the raw-mode input from #39.
    Log it as a `turn` with `status: "cancelled"` and no committed messages.
 3. **#31: subagents.** Future work; design notes only.

@@ -3,13 +3,124 @@ use crate::api::{ApiError, ContentBlock};
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
 use serde_json::json;
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::future::Future;
 use std::io::{self, BufRead, Write};
+use std::time::{Duration, Instant};
 use tokio::sync::{
     mpsc::{self, Receiver, Sender},
     oneshot,
 };
+
+/// How chat output looks. `tty` (stdin, stdout and stderr are all terminals)
+/// adds the spinner and per-turn token line; `color` (a tty without `NO_COLOR`)
+/// adds ANSI styling. Both off is the plain, pipe-friendly output scripts use.
+#[derive(Clone, Copy, Default)]
+pub struct Style {
+    pub verbose: bool,
+    pub tty: bool,
+    pub color: bool,
+}
+
+const ACCENT: &str = "\x1b[1;38;5;208m";
+const DIM: &str = "\x1b[2m";
+const RESET: &str = "\x1b[0m";
+/// Back to column 0 and erase the line: removes the spinner.
+const CLEAR_LINE: &str = "\r\x1b[2K";
+const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+
+impl Style {
+    fn paint(&self, code: &'static str) -> &'static str {
+        if self.color { code } else { "" }
+    }
+}
+
+/// Pip, the orange tabby (#39), as half-block pixel art: two pixel rows per text
+/// row. O orange, D dark stripe, K eyes, P pink, W cream; anything else is empty.
+const PIP: [&str; 18] = [
+    "..................",
+    ".O..........O.....",
+    ".OO........OO.....",
+    ".OPO.DDDD.OPO.....",
+    ".OOOOODDOOOOO.....",
+    "OOOOOOOOOOOOOO....",
+    "ODKKKOOOOKKKDO....",
+    "OOOOOWPPWOOOOO....",
+    "DOOOOWWWWOOOOD....",
+    ".OOOOOWWOOOOO.....",
+    "...OOOWWOOO.......",
+    "..OODWWWWDOO......",
+    "..OOWWWWWWOO....O.",
+    ".ODOWWWWWWODO...OO",
+    ".OOOWWWWWWOOO....O",
+    ".ODOOWWWWOODO....O",
+    ".OOOOOOOOOOOOOOOOO",
+    "..WWO.OOOO.OWW....",
+];
+
+/// Without color the pixel art means nothing, so plain ASCII stands in.
+const PIP_ASCII: [&str; 5] = [
+    r"   /\_/\",
+    r"  ( -.- )",
+    r"   > ^ <",
+    r"  /     \",
+    r" (  | |  )~",
+];
+
+/// The start screen: Pip beside `info` lines. Shown once, only on a terminal.
+pub fn banner(color: bool, info: &[String]) -> String {
+    let art: Vec<String> = if color {
+        let pixel = |c: u8| match c {
+            b'O' => Some(208),
+            b'D' => Some(166),
+            b'K' => Some(235),
+            b'P' => Some(211),
+            b'W' => Some(223),
+            _ => None,
+        };
+        PIP.chunks(2)
+            .map(|rows| {
+                let mut line = String::new();
+                for (top, bottom) in rows[0].bytes().zip(rows[1].bytes()) {
+                    line += &match (pixel(top), pixel(bottom)) {
+                        (None, None) => format!("{RESET} "),
+                        (Some(t), None) => format!("{RESET}\x1b[38;5;{t}m▀"),
+                        (None, Some(b)) => format!("{RESET}\x1b[38;5;{b}m▄"),
+                        (Some(t), Some(b)) => format!("\x1b[38;5;{t};48;5;{b}m▀"),
+                    };
+                }
+                line + RESET
+            })
+            .collect()
+    } else {
+        PIP_ASCII.iter().map(|line| format!("{line:<12}")).collect()
+    };
+    // Info starts a third of the way down, beside the face.
+    let offset = art.len() / 3;
+    let mut text = String::new();
+    for (row, line) in art.iter().enumerate() {
+        text += line;
+        if let Some(info) = row.checked_sub(offset).and_then(|i| info.get(i)) {
+            text += "   ";
+            text += info;
+        }
+        text += "\n";
+    }
+    text
+}
+
+/// Spinner label while a tool runs; unknown names are not echoed.
+fn running_label(name: &str) -> &'static str {
+    match name {
+        "read_file" => "running read_file",
+        "list_files" => "running list_files",
+        "code_search" => "running code_search",
+        "bash" => "running bash",
+        "edit_file" => "running edit_file",
+        _ => "running a tool",
+    }
+}
 
 /// A proposed action and where to send the user's answer. Dropping the answer
 /// receiver (the tool's confirm future) invalidates the prompt.
@@ -89,7 +200,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
         output,
         errors,
         shutdown,
-        false,
+        Style::default(),
         None,
     )
     .await
@@ -109,12 +220,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
     output: &mut W,
     errors: &mut E,
     shutdown: impl Future<Output = ()>,
-    verbose: bool,
+    style: Style,
     mut session: Option<&mut Session>,
 ) -> io::Result<()> {
     tokio::pin!(shutdown);
+    let mut session_tokens = 0;
     loop {
-        write!(output, "You: ")?;
+        write!(output, "{}You:{} ", style.paint(ACCENT), style.paint(RESET))?;
         output.flush()?;
         let line = tokio::select! {
             biased;
@@ -140,19 +252,47 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
         let committed = agent.history().len();
         let cancellation = Cancellation::default();
         let mut display_error = None;
+        let started = Instant::now();
+        // (spinner on screen, its label) and this turn's (input, output) tokens.
+        let spinner = Cell::new((false, "thinking"));
+        let tokens = Cell::new((0, 0));
         let (response, interrupted) = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
             let terminal = RefCell::new((&mut *output, &mut *errors, session.as_deref_mut()));
             let mut events = |event: AgentEvent<'_>| {
                 let (output, errors, session) = &mut *terminal.borrow_mut();
+                let (shown, _) = spinner.get();
+                match &event {
+                    AgentEvent::Request(_) => spinner.set((shown, "thinking")),
+                    AgentEvent::Response(reply) => {
+                        let (input, output) = tokens.get();
+                        tokens.set((
+                            input + reply.usage.input_tokens,
+                            output + reply.usage.output_tokens,
+                        ));
+                    }
+                    AgentEvent::Tool(ToolEvent::Requested(call)) => {
+                        spinner.set((shown, running_label(&call.name)));
+                    }
+                    _ => {}
+                }
+                // Anything printed replaces the spinner line; the next tick redraws it.
+                let printed = !matches!(event, AgentEvent::Request(_) | AgentEvent::Response(_));
+                let cleared = if shown && printed {
+                    spinner.set((false, spinner.get().1));
+                    write!(errors, "{CLEAR_LINE}")
+                } else {
+                    Ok(())
+                };
                 let logged = match session {
                     Some(session) => session.record_event(&event),
                     None => Ok(()),
                 };
                 if display_error.is_none()
-                    && let Err(error) =
-                        logged.and_then(|()| display_event(event, verbose, *output, *errors))
+                    && let Err(error) = logged
+                        .and(cleared)
+                        .and_then(|()| display_event(event, style, *output, *errors))
                 {
                     display_error = Some(error);
                     cancellation.cancel();
@@ -161,6 +301,10 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
             let turn = agent.send_message_with_events(line, cancellation.clone(), &mut events);
             tokio::pin!(turn);
             let mut interrupted = false;
+            let tick = Duration::from_millis(100);
+            let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + tick, tick);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut frame = 0;
             loop {
                 tokio::select! {
                     biased;
@@ -170,6 +314,21 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                         interrupted = true;
                     }
                     response = &mut turn => break (response, interrupted),
+                    _ = ticker.tick(), if style.tty && !interrupted => {
+                        let (_, errors, _) = &mut *terminal.borrow_mut();
+                        frame += 1;
+                        write!(
+                            errors,
+                            "{CLEAR_LINE}{}{} {}… {:.1}s{}",
+                            style.paint(DIM),
+                            SPINNER[frame % SPINNER.len()],
+                            spinner.get().1,
+                            started.elapsed().as_secs_f32(),
+                            style.paint(RESET)
+                        )?;
+                        errors.flush()?;
+                        spinner.set((true, spinner.get().1));
+                    }
                     Some((action, mut reply)) = prompts.recv() => {
                         if interrupted || reply.is_closed() {
                             continue;
@@ -180,6 +339,10 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                         }
                         {
                             let (_, errors, _) = &mut *terminal.borrow_mut();
+                            if spinner.get().0 {
+                                spinner.set((false, spinner.get().1));
+                                write!(errors, "{CLEAR_LINE}")?;
+                            }
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
@@ -229,6 +392,9 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
         if let Some(error) = display_error {
             return Err(error);
         }
+        if spinner.get().0 {
+            write!(errors, "{CLEAR_LINE}")?;
+        }
         if interrupted {
             writeln!(errors, "interrupted: {}", ApiError::Cancelled)?;
             errors.flush()?;
@@ -241,7 +407,13 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 let mut visible_text = false;
                 for block in &response.content {
                     if let ContentBlock::Text(block) = block {
-                        writeln!(output, "Assistant: {}", display_text(&block.text))?;
+                        writeln!(
+                            output,
+                            "{}Assistant:{} {}",
+                            style.paint(ACCENT),
+                            style.paint(RESET),
+                            display_text(&block.text)
+                        )?;
                         visible_text |= !block.text.is_empty();
                     }
                 }
@@ -260,6 +432,19 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
                 errors.flush()?;
             }
         }
+        if style.tty {
+            // A segment footer: this turn's tokens and time, then a blank line.
+            let (input, output) = tokens.get();
+            session_tokens += input + output;
+            writeln!(
+                errors,
+                "{}{input} in · {output} out · {:.1}s · {session_tokens} tokens this session{}\n",
+                style.paint(DIM),
+                started.elapsed().as_secs_f32(),
+                style.paint(RESET)
+            )?;
+            errors.flush()?;
+        }
     }
 }
 
@@ -269,11 +454,11 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
 /// inputs and outcomes (JSON, one line each) and request/response metadata.
 fn display_event(
     event: AgentEvent<'_>,
-    verbose: bool,
+    style: Style,
     output: &mut impl Write,
     errors: &mut impl Write,
 ) -> io::Result<()> {
-    if verbose {
+    if style.verbose {
         // JSON keeps each record on one line; display_text neutralizes controls.
         let line = match &event {
             AgentEvent::AssistantText(_) => None,
@@ -303,10 +488,17 @@ fn display_event(
     match event {
         AgentEvent::Request(_) | AgentEvent::Response(_) => Ok(()),
         AgentEvent::AssistantText(text) => {
-            writeln!(output, "Assistant: {}", display_text(text))?;
+            writeln!(
+                output,
+                "{}Assistant:{} {}",
+                style.paint(ACCENT),
+                style.paint(RESET),
+                display_text(text)
+            )?;
             output.flush()
         }
         AgentEvent::Tool(ToolEvent::Requested(call)) => {
+            write!(errors, "{}", style.paint(DIM))?;
             let name = match call.name.as_str() {
                 "read_file" | "list_files" | "bash" | "edit_file" | "code_search" => {
                     call.name.as_str()
@@ -336,10 +528,11 @@ fn display_event(
             } else {
                 write!(errors, " inputs=[redacted]")?;
             }
-            writeln!(errors)?;
+            writeln!(errors, "{}", style.paint(RESET))?;
             errors.flush()
         }
         AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
+            write!(errors, "{}", style.paint(DIM))?;
             match outcome {
                 ToolOutcome::Success { output } => {
                     write!(errors, "result: ok")?;
@@ -399,6 +592,7 @@ fn display_event(
                     )?;
                 }
             }
+            write!(errors, "{}", style.paint(RESET))?;
             errors.flush()
         }
     }
@@ -687,6 +881,19 @@ mod tests {
     }
 
     #[test]
+    fn banner_puts_info_beside_pip_and_is_plain_without_color() {
+        let info = ["Mr. Pip v1".to_string(), "model      m".to_string()];
+        let plain = banner(false, &info);
+        assert!(!plain.contains('\x1b'));
+        assert_eq!(plain.lines().count(), PIP_ASCII.len());
+        assert!(plain.lines().nth(1).unwrap().ends_with("   Mr. Pip v1"));
+        let colored = banner(true, &info);
+        assert_eq!(colored.lines().count(), PIP.len() / 2);
+        assert!(colored.lines().nth(3).unwrap().ends_with("   Mr. Pip v1"));
+        assert!(colored.contains("\x1b[38;5;208m"));
+    }
+
+    #[test]
     fn verbose_shows_raw_tool_data_and_api_metadata_one_line_each() {
         use crate::tools::ToolCall;
         let call = ToolCall {
@@ -714,7 +921,7 @@ mod tests {
         };
         let (mut out, mut quiet) = (Vec::new(), Vec::new());
         for event in events() {
-            display_event(event, false, &mut out, &mut quiet).unwrap();
+            display_event(event, Style::default(), &mut out, &mut quiet).unwrap();
         }
         let quiet = String::from_utf8(quiet).unwrap();
         assert!(!quiet.contains("verbose"), "{quiet}");
@@ -722,7 +929,16 @@ mod tests {
 
         let mut loud = Vec::new();
         for event in events() {
-            display_event(event, true, &mut out, &mut loud).unwrap();
+            display_event(
+                event,
+                Style {
+                    verbose: true,
+                    ..Style::default()
+                },
+                &mut out,
+                &mut loud,
+            )
+            .unwrap();
         }
         assert!(out.is_empty());
         let loud = String::from_utf8(loud).unwrap();
@@ -760,7 +976,7 @@ mod tests {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         display_event(
             AgentEvent::Tool(ToolEvent::Requested(&call)),
-            false,
+            Style::default(),
             &mut out,
             &mut err,
         )
@@ -770,7 +986,7 @@ mod tests {
         };
         display_event(
             AgentEvent::Tool(ToolEvent::Finished(&call, &success)),
-            false,
+            Style::default(),
             &mut out,
             &mut err,
         )
@@ -790,7 +1006,7 @@ mod tests {
         ] {
             display_event(
                 AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)),
-                false,
+                Style::default(),
                 &mut out,
                 &mut err,
             )
@@ -801,14 +1017,14 @@ mod tests {
             call.arguments = json!({"path":"shown-write-path", "command":"echo private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
             display_event(
                 AgentEvent::Tool(ToolEvent::Requested(&call)),
-                false,
+                Style::default(),
                 &mut out,
                 &mut err,
             )
             .unwrap();
             display_event(
                 AgentEvent::Tool(ToolEvent::Finished(&call, &success)),
-                false,
+                Style::default(),
                 &mut out,
                 &mut err,
             )
@@ -818,7 +1034,7 @@ mod tests {
         call.arguments = "{}".into();
         display_event(
             AgentEvent::Tool(ToolEvent::Requested(&call)),
-            false,
+            Style::default(),
             &mut out,
             &mut err,
         )
@@ -830,7 +1046,7 @@ mod tests {
                     output: json!({"entries":["private-listed-path"], "secret":"private-output"}),
                 },
             )),
-            false,
+            Style::default(),
             &mut out,
             &mut err,
         )

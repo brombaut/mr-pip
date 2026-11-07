@@ -202,6 +202,14 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 
 - Type a message at `You:` and press Enter; replies appear as `Assistant:` text in both inference modes.
   Blank lines are ignored. Input is one line per turn, without multiline editing.
+- On a terminal (stdin, stdout and stderr all TTYs), mrpip opens with Pip, the
+  orange tabby, next to the version, model, workspace and session id. While a
+  request or tool runs, a spinner on stderr shows what's happening and the elapsed
+  time. Each turn ends with a dim footer: tokens in and out, time, and the session
+  total. Labels are orange and tool lines are dim. `NO_COLOR` (or `TERM=dumb`)
+  drops the colors and swaps Pip for ASCII art. When any stream is piped, output
+  is the plain text shown above, with no banner, spinner or footer (#39). The
+  approval prompt is never styled.
 - Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
   Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.

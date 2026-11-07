@@ -9,11 +9,17 @@ use mr_pip::{
     read_file::register_read_file,
     responses::ResponsesClient,
     session::Session,
-    terminal::{Prompt, TerminalConfirmation, run_chat_with_prompts, spawn_input},
+    terminal::{Prompt, Style, TerminalConfirmation, banner, run_chat_with_prompts, spawn_input},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
 use serde_json::json;
-use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
+use std::{
+    ffi::OsString,
+    io::{self, IsTerminal},
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+};
 use tokio::sync::mpsc::Receiver;
 
 const USAGE: &str = "Usage: mrpip [--verbose] [--tools [--workspace PATH]] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n--tools: opt in to read_file, list_files, code_search, bash, and edit_file (requires the responses API; Linux kernel 5.6+).\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.";
@@ -141,6 +147,48 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         (None, true) => Some(Session::create(settings)?),
         (None, false) => None,
     };
+    // Plain output unless every stream is a terminal: scripts and pipes stay clean.
+    let tty = io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal();
+    let style = Style {
+        verbose: options.verbose,
+        tty,
+        color: tty
+            && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+            && std::env::var_os("TERM").is_none_or(|term| term != "dumb"),
+    };
+    if tty {
+        let (bold, reset) = if style.color {
+            ("\x1b[1m", "\x1b[0m")
+        } else {
+            ("", "")
+        };
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let workspace = tools.as_ref().map(|(_, context)| {
+            match home
+                .as_ref()
+                .and_then(|home| context.workspace.strip_prefix(home).ok())
+            {
+                Some(rest) => format!("~/{}", rest.display()),
+                None => context.workspace.display().to_string(),
+            }
+        });
+        let info = [
+            format!("{bold}Mr. Pip{reset} v{}", env!("CARGO_PKG_VERSION")),
+            format!("model      {} ({api})", config.model),
+            match workspace {
+                Some(workspace) => format!("workspace  {workspace}"),
+                None => "tools      off (start with --tools)".into(),
+            },
+            match (&session, &options.resume) {
+                (Some(session), Some(_)) => {
+                    format!("resumed    {} ({} messages)", session.id, history.len())
+                }
+                (Some(session), None) => format!("session    {}", session.id),
+                (None, _) => "session    not saved".into(),
+            },
+        ];
+        eprintln!("{}", banner(style.color, &info));
+    }
     match (config.api, tools) {
         (Api::Anthropic, Some(_)) => {
             Err("--tools requires api = responses; the anthropic API is text-only".into())
@@ -149,7 +197,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
             let mut agent = Agent::new(client, config.model, max_tokens);
             agent.set_history(history);
-            chat(agent, &mut prompts, options.verbose, session).await
+            chat(agent, &mut prompts, style, session).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
@@ -160,7 +208,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 None => Agent::new(client, config.model, max_tokens),
             };
             agent.set_history(history);
-            chat(agent, &mut prompts, options.verbose, session).await
+            chat(agent, &mut prompts, style, session).await
         }
     }
 }
@@ -168,7 +216,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 async fn chat<C: MessagesClient>(
     mut agent: Agent<C>,
     prompts: &mut Receiver<Prompt>,
-    verbose: bool,
+    style: Style,
     mut session: Option<Session>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
@@ -185,7 +233,7 @@ async fn chat<C: MessagesClient>(
         &mut io::stdout(),
         &mut io::stderr(),
         shutdown,
-        verbose,
+        style,
         session.as_mut(),
     )
     .await?;

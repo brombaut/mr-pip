@@ -3,7 +3,7 @@ use mr_pip::{
     agent::Agent,
     bash::register_bash,
     responses::ResponsesClient,
-    terminal::{TerminalConfirmation, run_chat_with_prompts},
+    terminal::{Style, TerminalConfirmation, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
 use serde_json::{Value, json};
@@ -137,7 +137,7 @@ async fn session(
                 std::future::pending::<()>().await;
             }
         },
-        false,
+        Style::default(),
         None,
     );
     let driver = async move {
