@@ -4,7 +4,10 @@ use mr_pip::{
     bash::register_bash,
     chat::{self, Approvals, Prompt, Stats},
     code_search::register_code_search,
-    config::{self, Api, Config, ConfigFile, context_window, max_tokens, sessions_enabled},
+    config::{
+        self, Api, Config, ConfigFile, context_window, max_tokens, sessions_enabled,
+        web_search_enabled,
+    },
     edit_file::register_edit_file,
     line_editor::{RawMode, spawn_input, spawn_keys},
     list_files::register_list_files,
@@ -19,7 +22,7 @@ use serde_json::json;
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)\nTools are on by default: read_file, list_files, code_search, bash, and edit_file (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
+const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)\n  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;\n              queries go to the provider); off (default)\nTools are on by default: read_file, list_files, code_search, bash, and edit_file (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command and file edit is shown and happens only if you answer y. Its working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
 
 #[derive(Default)]
 struct Options {
@@ -87,6 +90,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let max_tokens = max_tokens(&file)?;
     let save = sessions_enabled(&file)?;
     let context_window = context_window(&file)?;
+    let web_search = web_search_enabled(&file)?;
     if options.resume.is_some() && !save {
         return Err("--resume needs sessions = on".into());
     }
@@ -130,6 +134,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "max_tokens": max_tokens,
         "context_window": context_window,
         "tools": tools.is_some(),
+        // Hosted search rides on tool rounds, so it follows --no-tools (#54).
+        "web_search": web_search && tools.is_some(),
         "workspace": tools.as_ref().map(|(_, context)| &context.workspace),
     });
     let (mut history, mut stats) = (Vec::new(), Stats::default());
@@ -177,7 +183,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             run_chat(agent, &mut prompts, style, session, settings, stats).await
         }
         (Api::Responses, tools) => {
-            let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
+            let client = ResponsesClient::new(&config.api_key, &config.base_url)?
+                .with_web_search(settings["web_search"] == true);
             let workspace = tools.as_ref().map(|(_, context)| context.workspace.clone());
             let mut agent = match tools {
                 Some((registry, context)) => {

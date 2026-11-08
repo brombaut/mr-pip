@@ -5,7 +5,7 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
 
 /// (file key, env var) for every setting the config file may hold.
-const SETTINGS: [(&str, &str); 7] = [
+const SETTINGS: [(&str, &str); 8] = [
     ("api", "MRPIP_API"),
     ("base_url", "MRPIP_BASE_URL"),
     ("api_key", "MRPIP_API_KEY"),
@@ -13,6 +13,7 @@ const SETTINGS: [(&str, &str); 7] = [
     ("max_tokens", "MRPIP_MAX_TOKENS"),
     ("sessions", "MRPIP_SESSIONS"),
     ("context_window", "MRPIP_CONTEXT_WINDOW"),
+    ("web_search", "MRPIP_WEB_SEARCH"),
 ];
 
 /// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
@@ -100,6 +101,16 @@ pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
         Some("on") | None => Ok(true),
         Some("off") => Ok(false),
         Some(_) => Err(ConfigError::InvalidSessions),
+    }
+}
+
+/// Whether to declare the provider's hosted `web_search` tool (#54): `off`
+/// (default) or `on`. Only some Responses servers run it.
+pub fn web_search_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
+    match lookup(&|name| env::var(name).ok(), file, "web_search").as_deref() {
+        Some("off") | None => Ok(false),
+        Some("on") => Ok(true),
+        Some(_) => Err(ConfigError::InvalidWebSearch),
     }
 }
 
@@ -199,6 +210,7 @@ pub enum ConfigError {
     InvalidMaxTokens,
     InvalidSessions,
     InvalidContextWindow,
+    InvalidWebSearch,
     FileUnreadable,
     FilePermissions,
     FileSyntax(usize),
@@ -235,6 +247,10 @@ impl fmt::Display for ConfigError {
                 f,
                 "context_window (MRPIP_CONTEXT_WINDOW or {CONFIG_PATH}) must be a positive number of tokens (digits only)"
             ),
+            Self::InvalidWebSearch => write!(
+                f,
+                "web_search (MRPIP_WEB_SEARCH or {CONFIG_PATH}) must be `on` or `off`"
+            ),
             Self::FileUnreadable => write!(f, "cannot read {CONFIG_PATH}"),
             Self::FilePermissions => write!(
                 f,
@@ -245,7 +261,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, max_tokens, sessions or context_window"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, max_tokens, sessions, context_window or web_search"
             ),
         }
     }

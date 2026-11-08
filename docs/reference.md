@@ -45,6 +45,7 @@ Every session is saved and can be resumed (see Saved sessions below).
    # api = "anthropic"   # default: responses (OpenAI Responses API)
    # max_tokens = 8192    # default: 4096
    # sessions = off       # default: on (see "Saved sessions")
+   # web_search = on      # default: off (see "`web_search`")
    ```
    `base_url`, `api_key` and `model` are required; a missing or blank one is named
    in a clear error with a nonzero exit. To use the local OpenCode router, set
@@ -53,7 +54,7 @@ Every session is saved and can be resumed (see Saved sessions below).
 
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
-`MRPIP_SESSIONS`.
+`MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`.
 A blank env var is ignored. The key is sent only to `base_url` (never to
 redirects), which must be HTTP(S) without embedded credentials, query, or
 fragment. `.env` files are ignored by Git but are **not** loaded by the
@@ -94,6 +95,25 @@ The directory is a file-tool path boundary, **not a shell sandbox**.
 the git root, plus `~/.mrpip/AGENTS.md` for rules across all projects, and adds
 them to the system prompt, nearest first, 32 KiB in total. Symlinked files and
 directories are skipped. They are read once, so restart after editing them.
+
+### `web_search` (#54)
+
+`web_search = on` (or `MRPIP_WEB_SEARCH=on`) adds the provider's hosted
+`web_search` tool to every tool round, so the model can look up docs, error
+messages and current versions. The **provider** runs the search; mrpip only
+declares the tool and replays the `web_search_call` items it returns. It needs
+tools on (it follows `--no-tools` and `api = anthropic`) and needs no approval,
+since it only reads.
+
+- **Queries leave your machine:** the model writes them, possibly from workspace
+  content, and the provider sends them to its search service.
+- Each search shows as `tool: web_search inputs=[redacted]` and `result: ok` (or
+  `failed`). The query and sources show only with `--verbose`. Searches count in
+  `/tools` and are logged like other tool calls.
+- Off by default because only some Responses servers run it. OpenAI's does; a
+  server without it may return an HTTP error (shown as usual), or may ignore the
+  tool silently. The OpenCode router currently drops it silently, so the model
+  answers without searching.
 
 ### `bash` and the approval prompt (#14, #15)
 

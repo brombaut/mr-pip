@@ -265,12 +265,13 @@ fn markdown(text: &str) -> String {
 
 /// The only tool names ever echoed, with their spinner labels. A name the
 /// model invents is never shown. Adding a tool means adding it here.
-const TOOLS: [(&str, &str); 5] = [
+const TOOLS: [(&str, &str); 6] = [
     ("read_file", "running read_file"),
     ("list_files", "running list_files"),
     ("code_search", "running code_search"),
     ("bash", "running bash"),
     ("edit_file", "running edit_file"),
+    ("web_search", "searching the web"),
 ];
 
 pub(crate) fn running_label(name: &str) -> &'static str {

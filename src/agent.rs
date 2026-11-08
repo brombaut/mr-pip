@@ -1,8 +1,11 @@
 use crate::api::{AnthropicClient, ApiError, Item, Request, Response, output_text, user_message};
 use crate::{
     responses::{self, ResponsesClient},
-    tools::{Cancellation, ToolContext, ToolDefinition, ToolEvent, ToolRegistry},
+    tools::{
+        Cancellation, ToolCall, ToolContext, ToolDefinition, ToolEvent, ToolOutcome, ToolRegistry,
+    },
 };
+use serde_json::{Value, json};
 use std::{collections::HashSet, future::Future};
 
 /// Small test seam around inference, not a generalized provider abstraction.
@@ -220,6 +223,7 @@ impl<C: ModelClient> Agent<C> {
             let reply = self.infer(&pending, &cancellation).await?;
             events(AgentEvent::Response(&reply));
             reply.validate()?;
+            web_search_events(&reply.output, events);
             let calls = responses::tool_calls(&reply.output)?;
             if calls.is_empty() {
                 pending.input.extend(reply.output.iter().cloned());
@@ -256,6 +260,33 @@ impl<C: ModelClient> Agent<C> {
                 return Err(ApiError::Cancelled);
             }
         }
+    }
+}
+
+/// The provider runs hosted searches (#54) before replying, so each
+/// `web_search_call` is reported as a `web_search` tool call that already
+/// finished: displayed, counted and logged like the local tools.
+fn web_search_events(output: &[Item], events: &mut impl FnMut(AgentEvent<'_>)) {
+    for item in output
+        .iter()
+        .filter(|item| item["type"] == "web_search_call")
+    {
+        let call = ToolCall {
+            call_id: item["id"].as_str().unwrap_or_default().into(),
+            name: "web_search".into(),
+            arguments: item["action"].to_string(),
+        };
+        let outcome = if item["status"] == "completed" {
+            ToolOutcome::Success {
+                output: Value::Null,
+            }
+        } else {
+            ToolOutcome::Failed {
+                output: json!({"status": item["status"]}),
+            }
+        };
+        events(AgentEvent::Tool(ToolEvent::Requested(&call)));
+        events(AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)));
     }
 }
 

@@ -31,14 +31,28 @@ pub fn function_tool_declarations<'a>(
         .collect()
 }
 
-pub struct ResponsesClient(Endpoint);
+pub struct ResponsesClient {
+    endpoint: Endpoint,
+    web_search: bool,
+}
 
 impl ResponsesClient {
     /// `base_url` is a trusted API root, for example `http://127.0.0.1:8787/v1`.
     pub fn new(api_key: &str, base_url: &str) -> Result<Self, ApiError> {
         require_key(api_key)?;
         let auth = ("authorization", format!("Bearer {api_key}"));
-        Endpoint::new(base_url, "responses", auth, Default::default()).map(Self)
+        let endpoint = Endpoint::new(base_url, "responses", auth, Default::default())?;
+        Ok(Self {
+            endpoint,
+            web_search: false,
+        })
+    }
+
+    /// Also declare the provider's hosted `web_search` tool in tool rounds
+    /// (#54). The provider runs the search; we only see `web_search_call` items.
+    pub fn with_web_search(mut self, on: bool) -> Self {
+        self.web_search = on;
+        self
     }
 
     /// Exactly one HTTP request: no retries, streaming, or server-side history.
@@ -47,7 +61,7 @@ impl ResponsesClient {
     }
 
     async fn post(&self, request: &Request, tools: &[Value]) -> Result<Response, ApiError> {
-        let response = self.0.post(&request_body(request, tools)?).await?;
+        let response = self.endpoint.post(&request_body(request, tools)?).await?;
         translate_response(response, !tools.is_empty())
     }
 }
@@ -62,8 +76,11 @@ impl ModelClient for ResponsesClient {
         request: &Request,
         registry: &ToolRegistry,
     ) -> Result<Response, ApiError> {
-        self.post(request, &function_tool_declarations(registry.definitions()))
-            .await
+        let mut tools = function_tool_declarations(registry.definitions());
+        if self.web_search {
+            tools.push(json!({"type": "web_search"}));
+        }
+        self.post(request, &tools).await
     }
 }
 
@@ -257,6 +274,13 @@ fn validate_item(item: &Value, tools_enabled: bool) -> Result<bool, ApiError> {
         }
         "function_call" if tools_enabled => {
             function_call(item)?;
+            Ok(false)
+        }
+        // A search the provider already ran (#54); kept whole for replay.
+        "web_search_call" if tools_enabled => {
+            if item["id"].as_str().is_none_or(|id| id.trim().is_empty()) {
+                return Err(ApiError::InvalidResponse("web search call has no ID"));
+            }
             Ok(false)
         }
         "reasoning" => {

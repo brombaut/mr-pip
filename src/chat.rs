@@ -297,6 +297,9 @@ impl Stats {
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
             "bash and edit_file ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
         ];
+        if settings["web_search"] == true {
+            lines.push("web_search (no approval): run by the provider (web_search = on); queries go to it and its search service".into());
+        }
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");

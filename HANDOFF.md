@@ -36,6 +36,12 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   - `edit_file` (`src/edit_file.rs`): needs approval. `old_str` must match
     exactly once, or an empty `old_str` creates a new file. The file is re-checked
     after approval, then written with a temp file and a single rename.
+- **Hosted `web_search`** (#54): `web_search = on` makes `ResponsesClient`
+  also declare `{"type":"web_search"}` in tool rounds. The provider runs it;
+  `validate_item` accepts `web_search_call` items with tools on, and
+  `agent::web_search_events` reports each one as a finished `web_search` tool
+  call, so display (redacted), `/tools` counts and session logs reuse the tool
+  paths. Off by default; the OpenCode router drops it silently today.
 - **Approval prompt** (`Approvals`/`Prompt` in `src/chat.rs`,
   `Approval::from_answer` in `src/tools.rs`, `prompt_text` in `src/render.rs`):
   only `y`/`yes` approves. Type-ahead is discarded and EOF denies. Every payload line is prefixed with `  | `, and
@@ -149,6 +155,6 @@ slash commands landed the same day.
   - Every safety-relevant branch has a test. The adversarial tests (symlinks,
     traversal, prompt spoofing, Ctrl-C) are the point; don't weaken them.
 - **Tool count**: adding a tool means updating the declared-tool assertions in
-  `tests/binary.rs` (currently 5), the `TOOLS` list in `src/render.rs`, and
+  `tests/binary.rs` (currently 5, or 6 with `web_search = on`), the `TOOLS` list in `src/render.rs`, and
   the usage text in `src/main.rs`.
 - **Credentials**: never print, echo or log them.

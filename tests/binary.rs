@@ -655,3 +655,87 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
     }
     assert!(!log.contains("test-key"));
 }
+
+/// #54: `web_search = on` declares the provider's hosted tool; a search it ran
+/// shows as one redacted tool line, and the item is replayed next turn.
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn real_binary_hosted_web_search_is_declared_shown_redacted_and_replayed() {
+    use serde_json::{Value, json};
+    use std::{io::Write, process::Stdio};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    let search = json!({"type":"web_search_call", "id":"ws_1", "status":"completed",
+        "action":{"type":"search", "query":"private-query-marker"}});
+    let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text",
+        "text":"FOUND", "annotations":[{"type":"url_citation", "url":"https://example.com", "title":"t", "start_index":0, "end_index":5}]}]});
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"id":"resp", "object":"response",
+            "status":"completed", "model":"auto", "output":[search, text],
+            "usage":{"input_tokens":1,"output_tokens":1}}),
+        ))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let fake = Scratch::new(&server.uri());
+    let workspace = fake.0.join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = fake
+            .command()
+            .env("MRPIP_WEB_SEARCH", "on")
+            .current_dir(&workspace)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"Look it up\nAgain\n")
+            .unwrap();
+        child.wait_with_output().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr,
+        "tool: web_search inputs=[redacted]\nresult: ok\n".repeat(2)
+    );
+    assert!(!stderr.contains("private-query-marker"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Assistant: FOUND"));
+    let bodies: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.body_json().unwrap())
+        .collect();
+    for body in &bodies {
+        let tools = body["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 6);
+        assert_eq!(tools[5], json!({"type":"web_search"}));
+    }
+    assert_eq!(bodies[1]["input"][1]["type"], "web_search_call");
+    assert_eq!(bodies[1]["input"][1]["id"], "ws_1");
+}
+
+#[test]
+fn invalid_web_search_setting_is_a_clear_error() {
+    let fake = Scratch::new("http://127.0.0.1:9/v1");
+    let output = fake
+        .command()
+        .env("MRPIP_WEB_SEARCH", "yes")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("web_search (MRPIP_WEB_SEARCH or ~/.mrpip/config) must be `on` or `off`")
+    );
+}
