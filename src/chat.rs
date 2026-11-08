@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::sync::{
     mpsc::{self, Receiver, Sender},
     oneshot,
@@ -481,6 +481,83 @@ async fn git(workspace: &Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The `# Project instructions` section (#57), appended last, read once at
+/// startup: `AGENTS.md` (else `CLAUDE.md`) in the workspace and each parent up
+/// to the git root (only the workspace if there is none), then
+/// `~/.mrpip/AGENTS.md`. Nearest first; 32 KiB in all, cut at a line break.
+/// Every directory, including parents outside the workspace, is opened with
+/// `workspace::pin` and each file beneath it with `confined_open`, so no
+/// symlink is followed anywhere on the way. Missing or unreadable files are
+/// skipped; with none found this is empty.
+pub fn project_instructions(workspace: &Path, home: Option<&Path>) -> String {
+    use crate::workspace::{confined_open, pin, reopen_readable};
+    use std::io::Read;
+    const LIMIT: usize = 32 * 1024;
+    const BOTH: &[&str] = &["AGENTS.md", "CLAUDE.md"];
+    let Ok(workspace) = std::path::absolute(workspace) else {
+        return String::new();
+    };
+    let mut dirs: Vec<(PathBuf, &[&str])> = Vec::new();
+    let mut git_root = false;
+    for dir in workspace.ancestors() {
+        dirs.push((dir.to_path_buf(), BOTH));
+        if dir.join(".git").symlink_metadata().is_ok() {
+            git_root = true;
+            break;
+        }
+    }
+    if !git_root {
+        dirs.truncate(1);
+    }
+    dirs.extend(home.map(|home| (home.join(".mrpip"), &["AGENTS.md"][..])));
+    let read = |dir: &Path, name: &str| -> Option<Vec<u8>> {
+        let file = confined_open(&*pin(dir).ok()?, Path::new(name), false).ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        reopen_readable(&file)
+            .ok()?
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        Some(bytes).filter(|bytes| !bytes.trim_ascii().is_empty())
+    };
+    let mut out = String::new();
+    let mut room = LIMIT;
+    for (dir, names) in &dirs {
+        let Some((name, mut bytes)) = names.iter().find_map(|name| Some((name, read(dir, name)?)))
+        else {
+            continue;
+        };
+        let cut = bytes.len() > room;
+        if cut {
+            bytes.truncate(
+                bytes[..room]
+                    .iter()
+                    .rposition(|&b| b == b'\n')
+                    .map_or(0, |i| i + 1),
+            );
+        }
+        room -= bytes.len();
+        out += &format!(
+            "\n\n## {}\n{}",
+            dir.join(name).display(),
+            String::from_utf8_lossy(&bytes).trim_end()
+        );
+        if cut {
+            out += "\n(cut here: project instructions are capped at 32 KiB, so the rest of this file and any files after it were left out)";
+            break;
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    format!(
+        "\n\n# Project instructions\nThese files hold the user's and the project's rules for this work, not Mr. Pip's own. The file nearest the workspace comes first, and wins when two disagree.{out}"
+    )
+}
+
 /// Run one user turn. Every event goes to the session log, then `on_event`.
 /// The first failed write cancels the turn; `finish` reports it.
 pub async fn turn<C: ModelClient>(
@@ -845,6 +922,52 @@ mod tests {
         assert!(snapshot.contains("\n M a.txt\n"), "{snapshot}");
         assert!(snapshot.ends_with(" first commit"), "{snapshot}");
         assert_eq!(not_repo, "\n- Git: not a git repository");
+    }
+
+    #[test]
+    fn project_instructions_walk_to_the_git_root_nearest_first() {
+        let dir = std::env::temp_dir().join(format!("mrpip-agents-{}", std::process::id()));
+        let repo = dir.join("outer/repo");
+        let sub = repo.join("sub");
+        let home = dir.join("home");
+        let plain = dir.join("plain");
+        for path in [&sub, &home.join(".mrpip"), &repo.join(".git"), &plain] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let write = |path: PathBuf, text: &str| std::fs::write(path, text).unwrap();
+        write(dir.join("outer/AGENTS.md"), "above the git root");
+        write(sub.join("AGENTS.md"), "sub agents\n");
+        write(sub.join("CLAUDE.md"), "sub claude, shadowed");
+        write(repo.join("CLAUDE.md"), "repo claude");
+        write(home.join(".mrpip/AGENTS.md"), "user wide");
+        let found = project_instructions(&sub, Some(&home));
+        let missing = project_instructions(&home, None);
+        // A symlinked AGENTS.md is never followed; CLAUDE.md is the fallback.
+        std::os::unix::fs::symlink(dir.join("outer/AGENTS.md"), plain.join("AGENTS.md")).unwrap();
+        write(plain.join("CLAUDE.md"), "plain claude");
+        let linked = project_instructions(&plain, None);
+        std::fs::remove_file(plain.join("AGENTS.md")).unwrap();
+        write(plain.join("AGENTS.md"), "x\n".repeat(20_000).as_str());
+        let capped = project_instructions(&plain, Some(&home));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let sections: Vec<&str> = found.split("\n\n## ").skip(1).collect();
+        assert_eq!(
+            sections,
+            [
+                format!("{}\nsub agents", sub.join("AGENTS.md").display()),
+                format!("{}\nrepo claude", repo.join("CLAUDE.md").display()),
+                format!("{}\nuser wide", home.join(".mrpip/AGENTS.md").display()),
+            ],
+            "{found}"
+        );
+        assert!(found.starts_with("\n\n# Project instructions\n"));
+        // No git repo and no files: nothing at all.
+        assert_eq!(missing, "");
+        assert!(linked.ends_with("CLAUDE.md\nplain claude"), "{linked}");
+        // Capped at 32 KiB at a line break; the user-wide file after it is dropped.
+        assert!(capped.ends_with("x\n(cut here: project instructions are capped at 32 KiB, so the rest of this file and any files after it were left out)"), "{}", &capped[capped.len() - 200..]);
+        assert!(capped.matches("x\n").count() == 32 * 1024 / 2 && !capped.contains("user wide"));
     }
 
     #[test]

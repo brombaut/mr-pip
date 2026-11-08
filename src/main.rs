@@ -188,6 +188,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut prompt = chat::system_prompt(workspace.as_deref(), &session::today());
             if let Some(workspace) = &workspace {
                 prompt += &chat::git_snapshot(workspace).await;
+                let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
+                prompt += &chat::project_instructions(
+                    workspace,
+                    home.as_deref().map(std::path::Path::new),
+                );
             }
             agent.set_instructions(prompt);
             agent.set_history(history);

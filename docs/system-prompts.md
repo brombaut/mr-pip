@@ -44,8 +44,19 @@ formatting rules and their own tools.
   a snapshot that won't update, or one "not a git repository" line. git runs
   without a shell, without system/global git config or `MRPIP_API_KEY`, with a
   1-second timeout per command.
+- With tools on, `chat::project_instructions` (#57) adds a `# Project
+  instructions` section last: `AGENTS.md` (or `CLAUDE.md` when a directory has
+  no `AGENTS.md`) from the workspace and each parent directory up to the git
+  root (only the workspace when it isn't in a repo; never up to `$HOME`), then
+  `~/.mrpip/AGENTS.md` for rules that apply to every project. Each file sits
+  under a `## <path>` heading, nearest first, and the section says they are the
+  user's and project's rules, not the harness's. The total is capped at 32 KiB,
+  cut at a line break with a note. Files are read once at startup (`/new` doesn't
+  re-read them). Every directory, including parents above the workspace and
+  `~/.mrpip`, is opened with `workspace::pin` and each file beneath it with
+  `confined_open`, so no symlink is followed anywhere: a symlinked `AGENTS.md`
+  is skipped (falling back to `CLAUDE.md`), and a `$HOME` with a symlink in its
+  path skips the user-wide file.
 - It goes in `Request::instructions`, sent as `instructions` on the Responses
   API and as `system` on Anthropic. It isn't part of history, so `/compact`,
   `/new` and `/resume` keep it, and session logs don't store it.
-
-Not done yet: loading AGENTS.md/CLAUDE.md.

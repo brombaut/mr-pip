@@ -89,6 +89,12 @@ Choose a workspace whose contents you authorize sending, including hidden files
 such as `.env`, credentials, or keys. Reads need no per-call confirmation.
 The directory is a file-tool path boundary, **not a shell sandbox**.
 
+**Project instructions (#57):** with tools on, startup reads `AGENTS.md` (or
+`CLAUDE.md` if a directory has none) from the workspace and each parent up to
+the git root, plus `~/.mrpip/AGENTS.md` for rules across all projects, and adds
+them to the system prompt, nearest first, 32 KiB in total. Symlinked files and
+directories are skipped. They are read once, so restart after editing them.
+
 ### `bash` and the approval prompt (#14, #15)
 
 Before **every** `bash` call the exact command is shown on stderr:

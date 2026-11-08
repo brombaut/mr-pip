@@ -70,6 +70,9 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
     .mount(&server)
     .await;
     let fake = Scratch::new(&format!("{}/v1", server.uri()));
+    // Project instructions are tools-only (#57).
+    fs::create_dir_all(fake.0.join(".mrpip")).unwrap();
+    fs::write(fake.0.join(".mrpip/AGENTS.md"), "user-wide-rule").unwrap();
     let output = tokio::task::spawn_blocking(move || {
         let mut child = fake
             .command()
@@ -101,6 +104,7 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
     let instructions = body["instructions"].as_str().unwrap();
     assert!(instructions.starts_with("You are Mr. Pip"));
     assert!(instructions.contains("Tools are off") && !instructions.contains("# Tools"));
+    assert!(!instructions.contains("user-wide-rule"));
 }
 
 #[tokio::test]
