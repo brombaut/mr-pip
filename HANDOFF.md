@@ -11,7 +11,8 @@ The old GitHub URL redirects. Local checkouts may still be in a `hey_ben` folder
 ## What exists
 
 Mr. Pip (`mrpip`) is a small Rust terminal coding agent: one crate and one binary, built
-on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
+on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls and
+html2text for `web_fetch`. It's
 "an LLM in a loop with a few tools".
 
 - **Config is by wire protocol, not provider** (#34). Settings come from
