@@ -265,13 +265,14 @@ fn markdown(text: &str) -> String {
 
 /// The only tool names ever echoed, with their spinner labels. A name the
 /// model invents is never shown. Adding a tool means adding it here.
-const TOOLS: [(&str, &str); 6] = [
+const TOOLS: [(&str, &str); 7] = [
     ("read_file", "running read_file"),
     ("list_files", "running list_files"),
     ("code_search", "running code_search"),
     ("bash", "running bash"),
     ("edit_file", "running edit_file"),
     ("web_search", "searching the web"),
+    ("web_fetch", "fetching a web page"),
 ];
 
 pub(crate) fn running_label(name: &str) -> &'static str {
@@ -333,16 +334,22 @@ pub(crate) fn display_event(
                 .find(|(tool, _)| *tool == call.name)
                 .map_or("[unrecognized tool]", |(tool, _)| tool);
             write!(errors, "tool: {name}")?;
-            if matches!(call.name.as_str(), "read_file" | "list_files" | "edit_file") {
+            let key = match call.name.as_str() {
+                "read_file" | "list_files" | "edit_file" => Some("path"),
+                // The user approves this exact URL anyway (#59).
+                "web_fetch" => Some("url"),
+                _ => None,
+            };
+            if let Some(key) = key {
                 let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();
-                let path = input.as_ref().and_then(|input| input.get("path"));
-                match path {
-                    Some(serde_json::Value::String(path)) => {
-                        // JSON quoting keeps even newline/tab paths on one line.
+                let value = input.as_ref().and_then(|input| input.get(key));
+                match value {
+                    Some(serde_json::Value::String(value)) => {
+                        // JSON quoting keeps even newline/tab values on one line.
                         write!(
                             errors,
-                            " path={}",
-                            serde_json::Value::String(display_text(path))
+                            " {key}={}",
+                            serde_json::Value::String(display_text(value))
                         )?;
                     }
                     None if call.name == "list_files"
@@ -350,7 +357,7 @@ pub(crate) fn display_event(
                     {
                         write!(errors, " path=\".\"")?;
                     }
-                    _ => write!(errors, " path=[invalid or unavailable]")?,
+                    _ => write!(errors, " {key}=[invalid or unavailable]")?,
                 }
             } else {
                 write!(errors, " inputs=[redacted]")?;
@@ -368,7 +375,7 @@ pub(crate) fn display_event(
                     write!(errors, "result: ok")?;
                     match call.name.as_str() {
                         "bash" => write!(errors, " (exit_code=0)")?,
-                        "read_file" => {
+                        "read_file" | "web_fetch" => {
                             if let Some(content) = output.get("content").and_then(|v| v.as_str()) {
                                 write!(errors, " ({} bytes)", content.len())?;
                             }
@@ -397,7 +404,11 @@ pub(crate) fn display_event(
                         (None, Some(signal)) => {
                             writeln!(errors, "result: failed (signal={signal})")?
                         }
-                        (None, None) => writeln!(errors, "result: failed")?,
+                        // web_fetch: the HTTP status, a number too.
+                        (None, None) => match number("status") {
+                            Some(status) => writeln!(errors, "result: failed (status={status})")?,
+                            None => writeln!(errors, "result: failed")?,
+                        },
                     }
                 }
                 ToolOutcome::Error { .. } => {

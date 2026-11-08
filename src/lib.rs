@@ -13,4 +13,5 @@ pub mod responses;
 pub mod session;
 pub mod terminal;
 pub mod tools;
+pub mod web_fetch;
 mod workspace;

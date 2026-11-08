@@ -106,6 +106,8 @@ pub enum Outcome {
 
 /// Tools that ask before acting; what they do can't be taken back (#40).
 const APPROVED_TOOLS: [&str; 2] = ["bash", "edit_file"];
+/// web_fetch asks first too, but only reads (#59).
+const ASKS_FIRST: [&str; 3] = ["bash", "edit_file", "web_fetch"];
 
 /// Token counts over some requests (#47). `reasoning` and `cached` stay `None`
 /// until the provider reports them.
@@ -295,7 +297,7 @@ impl Stats {
         }
         let mut lines = vec![
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
-            "bash and edit_file ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
+            "bash, edit_file and web_fetch ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
         ];
         if settings["web_search"] == true {
             lines.push("web_search (no approval): run by the provider (web_search = on); queries go to it and its search service".into());
@@ -303,7 +305,7 @@ impl Stats {
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
-            let approval = if APPROVED_TOOLS.contains(&name) {
+            let approval = if ASKS_FIRST.contains(&name) {
                 "asks first"
             } else {
                 "no approval"
@@ -339,7 +341,7 @@ fn plural(count: u64, word: &str) -> String {
 }
 
 fn limits(tool: &str) -> Option<String> {
-    use crate::{bash, code_search, edit_file, list_files, read_file};
+    use crate::{bash, code_search, edit_file, list_files, read_file, web_fetch};
     Some(match tool {
         "read_file" => format!("{} bytes per file", read_file::MAX_READ_BYTES),
         "list_files" => format!(
@@ -358,6 +360,12 @@ fn limits(tool: &str) -> Option<String> {
             bash::STREAM_LIMIT
         ),
         "edit_file" => format!("{} bytes per file", edit_file::MAX_EDIT_BYTES),
+        "web_fetch" => format!(
+            "{} s timeout, {} bytes downloaded, {} bytes of text returned",
+            web_fetch::TIMEOUT.as_secs(),
+            web_fetch::MAX_DOWNLOAD_BYTES,
+            web_fetch::MAX_TEXT_BYTES
+        ),
         _ => return None,
     })
 }

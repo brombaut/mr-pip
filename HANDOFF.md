@@ -22,7 +22,7 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   provider default. `--opencode` was removed in #38. See `src/config.rs`.
 - **Tools are on by default** (2026-11-07); `--no-tools` turns them off and
   `api = anthropic` is always text-only (`--tools` there errors). The loop works only on the Responses protocol
-  and needs Linux with openat2 (kernel 5.6+). Five tools are registered in
+  and needs Linux with openat2 (kernel 5.6+). Six tools are registered in
   `src/main.rs`, in this order:
   - `read_file` and `list_files`: read-only. They're confined by a pinned
     openat2 workspace descriptor with `RESOLVE_BENEATH|NO_SYMLINKS`
@@ -36,6 +36,10 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   - `edit_file` (`src/edit_file.rs`): needs approval. `old_str` must match
     exactly once, or an empty `old_str` creates a new file. The file is re-checked
     after approval, then written with a temp file and a single rename.
+  - `web_fetch` (`src/web_fetch.rs`, #59): needs approval (a URL can exfiltrate).
+    One reqwest GET, http(s) only, 30 s timeout, 2 MiB download cap, 32 KiB
+    text cap. HTML goes through a small hand-rolled `html_to_text`. No search:
+    finding URLs needs a search index someone hosts, deferred on purpose.
 - **Hosted `web_search`** (#54): `web_search = on` makes `ResponsesClient`
   also declare `{"type":"web_search"}` in tool rounds. The provider runs it;
   `validate_item` accepts `web_search_call` items with tools on, and
