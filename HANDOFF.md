@@ -38,7 +38,7 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
     after approval, then written with a temp file and a single rename.
   - `web_fetch` (`src/web_fetch.rs`, #59): needs approval (a URL can exfiltrate).
     One reqwest GET, http(s) only, 30 s timeout, 2 MiB download cap, 32 KiB
-    text cap. HTML goes through a small hand-rolled `html_to_text`. No search:
+    text cap. HTML goes through `html2text` (html5ever), links as footnotes. No search:
     finding URLs needs a search index someone hosts, deferred on purpose.
 - **Hosted `web_search`** (#54): `web_search = on` makes `ResponsesClient`
   also declare `{"type":"web_search"}` in tool rounds. The provider runs it;

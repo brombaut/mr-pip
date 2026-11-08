@@ -112,8 +112,10 @@ releases, official docs).
 - Only `http`/`https`. Redirects are followed (the final URL is returned). 30 s
   timeout, at most 2 MiB downloaded and 32 KiB of text returned (truncation is
   reported).
-- HTML is reduced to plain text (tags, comments, scripts and styles dropped,
-  entities decoded). Text, JSON and XML are returned as-is; anything else is
+- HTML becomes markdown-ish plain text via `html2text` (html5ever): scripts and
+  styles dropped, headings, lists, tables and `<pre>` kept, and links listed as
+  numbered footnotes the model can follow. Text, JSON and XML are returned
+  as-is; anything else is
   refused. A non-2xx status is a `failed` result that still carries the body.
 - Shows as `tool: web_fetch url="…"` then `result: ok (N bytes)` or
   `result: failed (status=404)`. The page text appears only with `--verbose`,

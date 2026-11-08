@@ -129,121 +129,15 @@ async fn fetch(client: &Client, url: Url) -> ToolOutcome {
     }
 }
 
-/// Elements whose contents are never text.
-const SKIPPED: [&str; 5] = ["script", "style", "noscript", "svg", "template"];
-/// Elements that start a new line.
-const BLOCKS: [&str; 25] = [
-    "address",
-    "article",
-    "aside",
-    "blockquote",
-    "br",
-    "dd",
-    "div",
-    "dt",
-    "footer",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "header",
-    "hr",
-    "li",
-    "main",
-    "nav",
-    "p",
-    "pre",
-    "section",
-    "title",
-    "tr",
-];
-
-/// Rough HTML to text: drops tags, comments and script/style bodies, breaks
-/// lines at block elements, decodes common entities, collapses whitespace.
-// ponytail: not a real parser; malformed pages can leak markup and <pre> loses
-// its indentation. Add an HTML parser crate if pages come out garbled.
+/// HTML to plain text with html5ever (via html2text): scripts and styles
+/// dropped, lists, tables and <pre> laid out, links listed as footnotes so the
+/// model can follow them. Wide lines, since a model doesn't need wrapping.
 fn html_to_text(html: &str) -> String {
-    // ASCII lowercasing keeps byte offsets identical to `html`.
-    let lower = html.to_ascii_lowercase();
-    let (mut text, mut i) = (String::new(), 0);
-    while let Some(open) = html[i..].find('<').map(|offset| i + offset) {
-        text.push_str(&html[i..open]);
-        if html[open..].starts_with("<!--") {
-            i = html[open..]
-                .find("-->")
-                .map_or(html.len(), |end| open + end + 3);
-            continue;
-        }
-        let Some(close) = html[open..].find('>').map(|offset| open + offset) else {
-            i = html.len();
-            break;
-        };
-        let tag = &lower[open + 1..close];
-        let name = tag.trim_start_matches('/');
-        let name = &name[..name
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(name.len())];
-        i = close + 1;
-        if !tag.starts_with('/') && SKIPPED.contains(&name) {
-            let end = format!("</{name}");
-            i = lower[i..]
-                .find(&end)
-                .and_then(|at| lower[i + at..].find('>').map(|gt| i + at + gt + 1))
-                .unwrap_or(html.len());
-        } else if BLOCKS.contains(&name) {
-            text.push('\n');
-        } else if matches!(name, "td" | "th") {
-            text.push(' ');
-        }
-    }
-    text.push_str(&html[i..]);
-    decode_entities(&text)
-        .lines()
-        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn decode_entities(text: &str) -> String {
-    let (mut out, mut rest) = (String::with_capacity(text.len()), text);
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        rest = &rest[amp..];
-        let entity = rest[1..]
-            .find(';')
-            .filter(|&len| len <= 10)
-            .map(|len| &rest[1..1 + len]);
-        let decoded = entity.and_then(|entity| match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some(' '),
-            _ => entity
-                .strip_prefix('#')
-                .and_then(|number| match number.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                    None => number.parse().ok(),
-                })
-                .and_then(char::from_u32),
-        });
-        match (entity, decoded) {
-            (Some(entity), Some(c)) => {
-                out.push(c);
-                rest = &rest[entity.len() + 2..];
-            }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
+    html2text::config::plain()
+        .no_link_wrapping()
+        .string_from_read(html.as_bytes(), 200)
+        // It only fails on output errors, impossible when writing to a String.
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -254,21 +148,19 @@ mod tests {
 
     #[test]
     fn html_becomes_text() {
-        let html = "<!DOCTYPE html><html><head><title>Rust 1.91</title><style>p{x:1}</style>\
-            <SCRIPT>alert('<p>no</p>')</SCRIPT></head><body><!-- hidden --><h1>Release&nbsp;notes</h1>\
-            <p>Fish &amp; <b>chips</b> &lt;3 &#x1F980; &#65;</p><ul><li>one</li><li>two</li></ul>\
-            <table><tr><td>a</td><td>b</td></tr></table></body></html>";
-        assert_eq!(
-            html_to_text(html),
-            "Rust 1.91\nRelease notes\nFish & chips <3 🦀 A\none\ntwo\na b"
+        let html = "<html><head><title>T</title><style>p{x:1}</style><script>alert(1)</script></head>\
+            <body><h1>Release notes</h1><p>Fish &amp; <b>chips</b></p>\
+            <pre>fn main() {\n    hi();\n}</pre><a href=\"https://example.com/next\">next</a></body></html>";
+        let text = html_to_text(html);
+        assert!(!text.contains("alert") && !text.contains("x:1"), "{text}");
+        assert!(
+            text.contains("# Release notes\n\nFish & **chips**"),
+            "{text}"
         );
-        // Unclosed bits never panic or loop.
-        assert_eq!(html_to_text("a <b"), "a");
-        assert_eq!(html_to_text("a <!-- b"), "a");
-        assert_eq!(html_to_text("<script>x"), "");
-        assert_eq!(
-            decode_entities("&bogus; & &#xZZ; &amp"),
-            "&bogus; & &#xZZ; &amp"
+        assert!(text.contains("    hi();"), "pre keeps indentation: {text}");
+        assert!(
+            text.contains("https://example.com/next"),
+            "links listed: {text}"
         );
     }
 
