@@ -12,7 +12,7 @@ The old GitHub URL redirects. Local checkouts may still be in a `hey_ben` folder
 
 Mr. Pip (`mrpip`) is a small Rust terminal coding agent: one crate and one binary, built
 on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls and
-html2text for `web_fetch`. It's
+htmd for `web_fetch`. It's
 "an LLM in a loop with a few tools".
 
 - **Config is by wire protocol, not provider** (#34). Settings come from
@@ -39,7 +39,7 @@ html2text for `web_fetch`. It's
     after approval, then written with a temp file and a single rename.
   - `web_fetch` (`src/web_fetch.rs`, #59): needs approval (a URL can exfiltrate).
     One reqwest GET, http(s) only, 30 s timeout, 2 MiB download cap, 32 KiB
-    text cap. HTML goes through `html2text` (html5ever), links as footnotes. No search:
+    text cap. HTML goes through `htmd` to Markdown, links inline. No search:
     finding URLs needs a search index someone hosts, deferred on purpose.
 - **Hosted `web_search`** (#54): `web_search = on` makes `ResponsesClient`
   also declare `{"type":"web_search"}` in tool rounds. The provider runs it;

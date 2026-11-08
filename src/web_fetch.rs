@@ -129,14 +129,18 @@ async fn fetch(client: &Client, url: Url) -> ToolOutcome {
     }
 }
 
-/// HTML to plain text with html5ever (via html2text): scripts and styles
-/// dropped, lists, tables and <pre> laid out, links listed as footnotes so the
-/// model can follow them. Wide lines, since a model doesn't need wrapping.
+/// HTML to Markdown with htmd (html5ever underneath). Links stay inline as
+/// `[text](url)`, so truncation never strips them and the model can follow
+/// them. Footers and non-content elements are dropped; nav is kept, since a
+/// docs sidebar is often the only way to find the next page.
 fn html_to_text(html: &str) -> String {
-    html2text::config::plain()
-        .no_link_wrapping()
-        .string_from_read(html.as_bytes(), 200)
-        // It only fails on output errors, impossible when writing to a String.
+    htmd::HtmlToMarkdown::builder()
+        .skip_tags(vec![
+            "head", "script", "style", "noscript", "svg", "template", "footer",
+        ])
+        .build()
+        .convert(html)
+        // Only fails on write errors, which can't happen for a String.
         .unwrap_or_default()
 }
 
@@ -149,18 +153,23 @@ mod tests {
     #[test]
     fn html_becomes_text() {
         let html = "<html><head><title>T</title><style>p{x:1}</style><script>alert(1)</script></head>\
-            <body><h1>Release notes</h1><p>Fish &amp; <b>chips</b></p>\
+            <body><footer>fine print</footer><h1>Release notes</h1><p>Fish &amp; <b>chips</b></p>\
             <pre>fn main() {\n    hi();\n}</pre><a href=\"https://example.com/next\">next</a></body></html>";
         let text = html_to_text(html);
-        assert!(!text.contains("alert") && !text.contains("x:1"), "{text}");
+        assert!(
+            !["alert", "x:1", "fine print"]
+                .iter()
+                .any(|s| text.contains(s)),
+            "{text}"
+        );
         assert!(
             text.contains("# Release notes\n\nFish & **chips**"),
             "{text}"
         );
         assert!(text.contains("    hi();"), "pre keeps indentation: {text}");
         assert!(
-            text.contains("https://example.com/next"),
-            "links listed: {text}"
+            text.contains("[next](https://example.com/next)"),
+            "links stay inline: {text}"
         );
     }
 

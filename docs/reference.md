@@ -112,11 +112,10 @@ releases, official docs).
 - Only `http`/`https`. Redirects are followed (the final URL is returned). 30 s
   timeout, at most 2 MiB downloaded and 32 KiB of text returned (truncation is
   reported).
-- HTML becomes markdown-ish plain text via `html2text` (html5ever): scripts and
-  styles dropped, headings, lists, tables and `<pre>` kept, and links listed as
-  numbered footnotes the model can follow. Text, JSON and XML are returned
-  as-is; anything else is
-  refused. A non-2xx status is a `failed` result that still carries the body.
+- HTML becomes Markdown via `htmd` (html5ever): headings, lists, code blocks
+  and inline `[text](url)` links kept, so the model can follow links and a
+  truncated page keeps its URLs; `<head>`, scripts, styles and footers dropped.
+  Text, JSON and XML are returned as-is; anything else is refused. A non-2xx status is a `failed` result that still carries the body.
 - Shows as `tool: web_fetch url="…"` then `result: ok (N bytes)` or
   `result: failed (status=404)`. The page text appears only with `--verbose`,
   and is in the session log like other tool results.
