@@ -1,7 +1,7 @@
 //! The terminal frontend: reads lines or keystrokes, draws the spinner and
 //! prompts, and prints replies. Turn and approval rules come from `chat`.
-use crate::agent::{Agent, AgentEvent, MessagesClient};
-use crate::api::{ApiError, ContentBlock};
+use crate::agent::{Agent, AgentEvent, ModelClient};
+use crate::api::{ApiError, output_text};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
@@ -38,7 +38,7 @@ const APPROVAL_HINT: &str = "y/n · esc denies";
 
 /// The status bar's lines: where (model, workspace or tools off, session),
 /// then how much (tokens and context share).
-fn status_items<C: MessagesClient>(agent: &Agent<C>, options: &ChatOptions) -> [String; 2] {
+fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [String; 2] {
     let settings = &options.settings;
     let mut place = vec![agent.model().to_owned()];
     match settings["workspace"].as_str() {
@@ -93,7 +93,7 @@ async fn resized(winch: &mut Option<tokio::signal::unix::Signal>) {
 }
 
 /// Text-only/no-approval chat: any confirmation request is unavailable.
-pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
+pub async fn run_chat<C: ModelClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
     input: &mut Receiver<io::Result<Input>>,
     output: &mut W,
@@ -118,7 +118,7 @@ pub async fn run_chat<C: MessagesClient, W: Write, E: Write>(
 /// Approval prompts read the same input, so only `y`/`yes` typed AFTER the prompt
 /// appears approves; earlier type-ahead is discarded, never taken as an answer.
 /// A failed session log write stops the chat like a failed display write.
-pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
+pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
     input: &mut Receiver<io::Result<Input>>,
     prompts: &mut Receiver<Prompt>,
@@ -452,25 +452,23 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
         match response {
             Ok(response) => {
                 let mut visible_text = false;
-                for block in &response.content {
-                    if let ContentBlock::Text(block) = block {
-                        write!(output, "{}", reply_block(style, &block.text))?;
-                        visible_text |= !block.text.is_empty();
-                    }
+                for text in output_text(&response.output) {
+                    write!(output, "{}", reply_block(style, text))?;
+                    visible_text |= !text.is_empty();
                 }
                 output.flush()?;
                 if !visible_text {
                     writeln!(errors, "warning: response contained no visible text")?;
                     errors.flush()?;
                 }
-                if response.stop_reason.as_deref() == Some("max_tokens") {
+                if response.status == "incomplete" {
                     writeln!(errors, "warning: response truncated (max_tokens reached)")?;
                     errors.flush()?;
                 }
                 if let Ask::Compact = ask {
                     writeln!(
                         errors,
-                        "compacted: this summary replaces {before} history messages"
+                        "compacted: this summary replaces {before} history items"
                     )?;
                     errors.flush()?;
                 }
@@ -499,7 +497,7 @@ pub async fn run_chat_with_prompts<C: MessagesClient, W: Write, E: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{ApiError, MessagesRequest, MessagesResponse};
+    use crate::api::{ApiError, Request, Response};
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
     use std::future::pending;
@@ -507,7 +505,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     enum Step {
-        Reply(Result<MessagesResponse, ApiError>),
+        Reply(Result<Response, ApiError>),
         Pending {
             started: oneshot::Sender<()>,
             dropped: Rc<Cell<bool>>,
@@ -517,7 +515,7 @@ mod tests {
     #[derive(Clone)]
     struct FakeClient {
         steps: Rc<RefCell<VecDeque<Step>>>,
-        requests: Rc<RefCell<Vec<MessagesRequest>>>,
+        requests: Rc<RefCell<Vec<Request>>>,
     }
 
     impl FakeClient {
@@ -537,11 +535,8 @@ mod tests {
         }
     }
 
-    impl MessagesClient for FakeClient {
-        async fn create_message(
-            &self,
-            request: &MessagesRequest,
-        ) -> Result<MessagesResponse, ApiError> {
+    impl ModelClient for FakeClient {
+        async fn create(&self, request: &Request) -> Result<Response, ApiError> {
             self.requests.borrow_mut().push(request.clone());
             let step = self
                 .steps
@@ -559,20 +554,28 @@ mod tests {
         }
     }
 
-    fn reply(content: serde_json::Value, stop_reason: &str) -> Step {
+    fn reply(output: serde_json::Value, status: &str) -> Step {
         Step::Reply(Ok(serde_json::from_value(serde_json::json!({
-            "id": "msg_test", "type": "message", "role": "assistant",
-            "model": "test", "content": content, "stop_reason": stop_reason,
+            "id": "resp_test", "model": "test", "status": status, "output": output,
             "usage": { "input_tokens": 1, "output_tokens": 1 }
         }))
         .unwrap()))
     }
 
+    fn message(texts: &[&str]) -> serde_json::Value {
+        let parts: Vec<_> = texts
+            .iter()
+            .map(|text| serde_json::json!({ "type": "output_text", "text": text }))
+            .collect();
+        serde_json::json!({ "type": "message", "role": "assistant", "content": parts })
+    }
+
+    fn reasoning() -> serde_json::Value {
+        serde_json::json!({ "type": "reasoning", "id": "rs", "summary": [], "encrypted_content": "secret" })
+    }
+
     fn text_reply(text: &str) -> Step {
-        reply(
-            serde_json::json!([{ "type": "text", "text": text }]),
-            "end_turn",
-        )
+        reply(serde_json::json!([message(&[text])]), "completed")
     }
 
     fn input(lines: &[&str]) -> Receiver<io::Result<Input>> {
@@ -618,9 +621,7 @@ mod tests {
             assert!(displayed.contains('\u{fffd}'));
         }
         assert_eq!(agent.history().len(), 2);
-        assert!(
-            matches!(&agent.history()[1].content[0], ContentBlock::Text(block) if block.text == text)
-        );
+        assert!(crate::api::output_text(&agent.history()[1..]).eq([text]));
     }
 
     #[tokio::test]
@@ -663,12 +664,12 @@ mod tests {
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].model, "m1");
         assert_eq!(
-            requests[0].messages[0],
-            crate::api::Message::user("/etc is a path")
+            requests[0].input[0],
+            crate::api::user_message("/etc is a path")
         );
         // `/new` dropped the first turn; `/model` applies from the next request.
         assert_eq!(requests[1].model, "m2");
-        assert_eq!(requests[1].messages, [crate::api::Message::user("after")]);
+        assert_eq!(requests[1].input, [crate::api::user_message("after")]);
         assert!(String::from_utf8(output).unwrap().ends_with("You: \n"));
     }
 
@@ -710,12 +711,8 @@ mod tests {
     #[tokio::test]
     async fn several_turns_preserve_text_and_history_without_duplicate_blocks() {
         let first = reply(
-            serde_json::json!([
-                { "type": "thinking", "thinking": "private", "signature": "secret" },
-                { "type": "text", "text": "first" },
-                { "type": "text", "text": "second" }
-            ]),
-            "end_turn",
+            serde_json::json!([reasoning(), message(&["first", "second"])]),
+            "completed",
         );
         let client = FakeClient::new([first, text_reply("third")]);
         let mut agent = Agent::new(client.clone(), "test", 100);
@@ -734,17 +731,12 @@ mod tests {
             b"You: Assistant: first\nAssistant: second\nYou: Assistant: third\nYou: \n"
         );
         assert!(errors.is_empty());
-        assert_eq!(agent.history().len(), 4);
-        assert!(matches!(
-            &agent.history()[1].content[0],
-            ContentBlock::Other(_)
-        ));
+        assert_eq!(agent.history().len(), 5);
+        assert_eq!(agent.history()[1], reasoning());
         let requests = client.requests.borrow();
         assert_eq!(requests.len(), 2);
-        assert_eq!(requests[1].messages.len(), 3);
-        assert!(
-            matches!(&requests[0].messages[0].content[0], ContentBlock::Text(block) if block.text == "  hello  ")
-        );
+        assert_eq!(requests[1].input.len(), 4);
+        assert_eq!(requests[0].input[0], crate::api::user_message("  hello  "));
     }
 
     #[tokio::test]
@@ -767,18 +759,13 @@ mod tests {
         assert_eq!(errors, b"error: invalid model API response: test failure\n");
         assert_eq!(output, b"You: You: Assistant: recovered\nYou: \n");
         assert_eq!(client.requests.borrow().len(), 2);
-        assert_eq!(client.requests.borrow()[1].messages.len(), 1);
+        assert_eq!(client.requests.borrow()[1].input.len(), 1);
         assert_eq!(agent.history().len(), 2);
     }
 
     #[tokio::test]
     async fn nontext_and_truncated_responses_warn_without_exposing_thinking() {
-        let client = FakeClient::new([reply(
-            serde_json::json!([
-                { "type": "thinking", "thinking": "private", "signature": "secret" }
-            ]),
-            "max_tokens",
-        )]);
+        let client = FakeClient::new([reply(serde_json::json!([reasoning()]), "incomplete")]);
         let mut agent = Agent::new(client, "test", 100);
         let (mut output, mut errors) = (Vec::new(), Vec::new());
         run_chat(

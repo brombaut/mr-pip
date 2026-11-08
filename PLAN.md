@@ -79,12 +79,15 @@ a validated base URL and key; no provider-specific code or provider framework.
 OpenCode discovery (`--opencode`, `src/opencode.rs`) was removed in #38; the
 local OpenCode router is just another `base_url`. Never print credentials.
 
-History stays bound to its client/route. Responses native output/reasoning is
-preserved in adapter-private `ContentBlock::Other` wrappers tagged
-`__mr_pip_responses_item`, with duplicate display text suppressed on replay.
-These are invalid Anthropic content, not a portable history format. No provider
-switching or cross-provider replay; any future conversion needs explicit design
-and tests. Do not advertise tools on a transport without a complete round-trip.
+Internal types use OpenAI Responses names (#55): `api::Request` has
+`instructions` (the system prompt), `max_output_tokens` and `input`, and history
+is a list of raw Responses items (`api::Item`), kept whole so reasoning
+signatures and unknown fields survive replay. `ResponsesClient` sends them
+almost unchanged; `AnthropicClient` renames (`instructions` → `system`, items →
+`messages`, `input_text`/`output_text` → `text`) and turns each reply into one
+assistant `message` item. History stays bound to its client/route: an Anthropic
+session holds Anthropic-only parts (thinking) and a Responses one holds native
+items. No provider switching or cross-provider replay. Do not advertise tools on a transport without a complete round-trip.
 
 Requests send no provider-specific headers. The former OpenCode compatibility
 identifiers (`User-Agent: opencode/hey-ben`, `originator: opencode`) were removed

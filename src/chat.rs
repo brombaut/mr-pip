@@ -3,8 +3,8 @@
 //! input, shows events, answers prompts and decides when to cancel; the rules
 //! for history, the session log and approvals live here so every frontend gets
 //! the same ones.
-use crate::agent::{Agent, AgentEvent, MessagesClient};
-use crate::api::{ApiError, MessagesResponse, Usage};
+use crate::agent::{Agent, AgentEvent, ModelClient};
+use crate::api::{ApiError, Response, Usage};
 use crate::session::{Resumed, Session};
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
 use serde_json::{Value, json};
@@ -70,7 +70,7 @@ impl Confirmation for Approvals {
 #[must_use]
 pub struct Turn {
     committed: usize,
-    response: Result<MessagesResponse, ApiError>,
+    response: Result<Response, ApiError>,
     /// bash or edit_file ran (or may have): the turn can't be taken back (#40).
     changed: bool,
     /// The first failed log or display write; it cancelled the turn.
@@ -93,7 +93,7 @@ pub enum Ending {
 }
 
 pub enum Outcome {
-    Reply(MessagesResponse),
+    Reply(Response),
     Failed(ApiError),
     /// `kept`: the turn stayed in history because something already changed.
     /// Otherwise it was removed whole and the message can be given back.
@@ -284,7 +284,7 @@ impl Stats {
         lines.join("\n")
     }
 
-    fn tools<C: MessagesClient>(&self, agent: &Agent<C>, settings: &Value) -> String {
+    fn tools<C: ModelClient>(&self, agent: &Agent<C>, settings: &Value) -> String {
         if settings["tools"] != true {
             return if settings["api"] == "anthropic" {
                 "tools are off: api = anthropic is text-only".into()
@@ -371,7 +371,7 @@ const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md").trim_ascii
 
 /// Run one user turn. Every event goes to the session log, then `on_event`.
 /// The first failed write cancels the turn; `finish` reports it.
-pub async fn turn<C: MessagesClient>(
+pub async fn turn<C: ModelClient>(
     agent: &mut Agent<C>,
     session: Option<&Session>,
     stats: &mut Stats,
@@ -454,7 +454,7 @@ pub async fn turn<C: MessagesClient>(
 
 /// Settle a turn: a cancelled turn that changed nothing is removed from
 /// history, and the session log gets a `turn` line with what was committed.
-pub fn finish<C: MessagesClient>(
+pub fn finish<C: ModelClient>(
     agent: &mut Agent<C>,
     session: Option<&Session>,
     turn: Turn,
@@ -480,11 +480,11 @@ pub fn finish<C: MessagesClient>(
         };
         if turn.compacted {
             // Replaces everything before it when resumed (#46).
-            session.record("compact", json!({"messages": agent.history()}))?;
+            session.record("compact", json!({"items": agent.history()}))?;
         } else {
             session.record(
                 "turn",
-                json!({"status": status, "error": error, "messages": &agent.history()[turn.committed..]}),
+                json!({"status": status, "error": error, "items": &agent.history()[turn.committed..]}),
             )?;
         }
     }
@@ -587,7 +587,7 @@ pub fn resume(id: &str, settings: &Value) -> Result<Resumed, Box<dyn std::error:
 
 /// Run a command between turns. `Ok(Err(text))` is a failed command to show;
 /// `Err` is a failed session log write, which stops the chat like in a turn.
-pub fn command<C: MessagesClient>(
+pub fn command<C: ModelClient>(
     agent: &mut Agent<C>,
     session: &mut Option<Session>,
     stats: &mut Stats,
@@ -618,7 +618,7 @@ pub fn command<C: MessagesClient>(
         Command::Resume(id) => resume(id, settings)
             .map(|resumed| {
                 let text = format!(
-                    "resumed {} ({} messages)",
+                    "resumed {} ({} items)",
                     resumed.session.id,
                     resumed.history.len()
                 );
@@ -717,13 +717,11 @@ mod tests {
 
     #[test]
     fn stats_count_tokens_by_model_and_tool_outcomes() {
-        let reply = |model: &str, usage: Usage| MessagesResponse {
+        let reply = |model: &str, usage: Usage| Response {
             id: "r".into(),
-            message_type: "message".into(),
-            role: crate::api::Role::Assistant,
-            content: Vec::new(),
             model: model.into(),
-            stop_reason: None,
+            status: "completed".into(),
+            output: Vec::new(),
             usage,
         };
         let mut stats = Stats::resumed(&[usage(json!({"input_tokens": 5, "output_tokens": 1}))]);

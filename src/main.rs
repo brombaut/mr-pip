@@ -1,5 +1,5 @@
 use mr_pip::{
-    agent::{Agent, MessagesClient},
+    agent::{Agent, ModelClient},
     api::AnthropicClient,
     bash::register_bash,
     chat::{self, Approvals, Prompt, Stats},
@@ -157,7 +157,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
             match (&session, &options.resume) {
                 (Some(session), Some(_)) => {
-                    format!("resumed    {} ({} messages)", session.id, history.len())
+                    format!("resumed    {} ({} items)", session.id, history.len())
                 }
                 (Some(session), None) => format!("session    {}", session.id),
                 (None, _) => "session    not saved".into(),
@@ -189,7 +189,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-async fn run_chat<C: MessagesClient>(
+async fn run_chat<C: ModelClient>(
     mut agent: Agent<C>,
     prompts: &mut Receiver<Prompt>,
     style: Style,

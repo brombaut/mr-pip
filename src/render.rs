@@ -294,15 +294,13 @@ pub(crate) fn display_event(
         // JSON keeps each record on one line; display_text neutralizes controls.
         let line = match &event {
             AgentEvent::AssistantText(_) => None,
-            AgentEvent::Request(messages) => {
-                Some(format!("api request ({messages} history messages)"))
-            }
+            AgentEvent::Request(items) => Some(format!("api request ({items} history items)")),
             AgentEvent::Response(reply) => Some(format!(
-                "api response (stop_reason={}, input_tokens={}, output_tokens={}, blocks={})",
-                reply.stop_reason.as_deref().unwrap_or("none"),
+                "api response (status={}, input_tokens={}, output_tokens={}, items={})",
+                reply.status,
                 reply.usage.input_tokens,
                 reply.usage.output_tokens,
-                reply.content.len()
+                reply.output.len()
             )),
             AgentEvent::Tool(ToolEvent::Requested(call)) => Some(format!(
                 "tool input {}",
@@ -496,7 +494,7 @@ pub(crate) fn display_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::MessagesResponse;
+    use crate::api::Response;
 
     #[test]
     fn prompt_shows_hidden_payloads_instead_of_scrolling_or_reordering_them() {
@@ -651,10 +649,10 @@ mod tests {
         let outcome = ToolOutcome::Success {
             output: json!({"stdout": "line1\nline2\u{7}"}),
         };
-        let reply: MessagesResponse = serde_json::from_value(json!({
-            "id": "r", "type": "message", "role": "assistant", "model": "m",
-            "content": [{"type": "text", "text": "private-reply-text"}],
-            "stop_reason": "end_turn",
+        let reply: Response = serde_json::from_value(json!({
+            "id": "r", "model": "m", "status": "completed",
+            "output": [{"type": "message", "role": "assistant",
+                "content": [{"type": "output_text", "text": "private-reply-text"}]}],
             "usage": {"input_tokens": 12, "output_tokens": 3}
         }))
         .unwrap();
@@ -694,10 +692,10 @@ mod tests {
             .filter(|l| l.starts_with("verbose: "))
             .collect();
         assert_eq!(verbose.len(), 4, "{loud}");
-        assert_eq!(verbose[0], "verbose: api request (4 history messages)");
+        assert_eq!(verbose[0], "verbose: api request (4 history items)");
         assert_eq!(
             verbose[1],
-            "verbose: api response (stop_reason=end_turn, input_tokens=12, output_tokens=3, blocks=1)"
+            "verbose: api response (status=completed, input_tokens=12, output_tokens=3, items=1)"
         );
         assert!(verbose[2].contains(r#"echo a\\nb\\u001b[2J"#), "{loud}");
         assert!(verbose[3].contains(r#"line1\nline2\u0007"#), "{loud}");

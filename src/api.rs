@@ -1,123 +1,63 @@
 use reqwest::{Client, StatusCode, Url, header};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize, de};
+use serde_json::{Map, Value, json};
 use std::{fmt, time::Duration};
 
 const API_VERSION: &str = "2023-06-01";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    User,
-    Assistant,
+/// One OpenAI Responses item: a `message`, `function_call`,
+/// `function_call_output`, `reasoning`, ... History is a list of these. Raw
+/// JSON, so fields we don't model (signatures, annotations, ids) survive replay.
+pub type Item = Value;
+
+/// A user `message` item holding one `input_text` part.
+pub fn user_message(text: impl Into<String>) -> Item {
+    json!({
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": text.into()}],
+    })
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Message {
-    pub role: Role,
-    pub content: Vec<ContentBlock>,
+/// The visible text of assistant `message` items, in order: `output_text`
+/// parts and refusals.
+pub fn output_text(items: &[Item]) -> impl Iterator<Item = &str> {
+    items
+        .iter()
+        .filter(|item| item["type"] == "message" && item["role"] == "assistant")
+        .filter_map(|item| item["content"].as_array())
+        .flatten()
+        .filter_map(|part| match part["type"].as_str()? {
+            "output_text" => part["text"].as_str(),
+            "refusal" => part["refusal"].as_str(),
+            _ => None,
+        })
 }
 
-impl Message {
-    pub fn user(text: impl Into<String>) -> Self {
-        Self {
-            role: Role::User,
-            content: vec![ContentBlock::Text(TextBlock {
-                text: text.into(),
-                extra: Map::new(),
-            })],
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TextBlock {
-    pub text: String,
-    /// Preserve metadata such as citations when replaying the conversation.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolUseBlock {
-    pub id: String,
-    pub name: String,
-    pub input: Map<String, Value>,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Known blocks are typed; other block kinds (including thinking signatures)
-/// retain their complete JSON rather than being silently dropped on replay.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ContentBlock {
-    Text(TextBlock),
-    ToolUse(ToolUseBlock),
-    Other(Map<String, Value>),
-}
-
-impl<'de> Deserialize<'de> for ContentBlock {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut object = Map::<String, Value>::deserialize(deserializer)?;
-        let kind = object
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| de::Error::custom("content block must have a string type"))?;
-        match kind {
-            "text" => {
-                object.remove("type");
-                serde_json::from_value(Value::Object(object))
-                    .map(Self::Text)
-                    .map_err(de::Error::custom)
-            }
-            "tool_use" => {
-                object.remove("type");
-                serde_json::from_value(Value::Object(object))
-                    .map(Self::ToolUse)
-                    .map_err(de::Error::custom)
-            }
-            _ => Ok(Self::Other(object)),
-        }
-    }
-}
-
-impl Serialize for ContentBlock {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (kind, value) = match self {
-            Self::Text(block) => ("text", serde_json::to_value(block)),
-            Self::ToolUse(block) => ("tool_use", serde_json::to_value(block)),
-            Self::Other(object) => return object.serialize(serializer),
-        };
-        let mut value = value.map_err(serde::ser::Error::custom)?;
-        value
-            .as_object_mut()
-            .expect("block structs serialize as objects")
-            .insert("type".into(), Value::String(kind.into()));
-        value.serialize(serializer)
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct MessagesRequest {
+/// One inference request, in OpenAI Responses terms. The Responses client
+/// sends it almost unchanged; the Anthropic client renames it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Request {
     pub model: String,
-    pub max_tokens: u32,
-    pub messages: Vec<Message>,
+    /// The system prompt (#55).
+    pub instructions: Option<String>,
+    pub max_output_tokens: u32,
+    pub input: Vec<Item>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MessagesResponse {
+/// One reply. `status` is `completed`, or `incomplete` when the output budget
+/// ran out; clients reject anything else.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Response {
     pub id: String,
-    #[serde(rename = "type")]
-    pub message_type: String,
-    pub role: Role,
-    pub content: Vec<ContentBlock>,
     pub model: String,
-    pub stop_reason: Option<String>,
+    pub status: String,
+    pub output: Vec<Item>,
     pub usage: Usage,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -125,21 +65,17 @@ pub struct Usage {
     pub extra: Map<String, Value>,
 }
 
-impl MessagesResponse {
-    /// Shared envelope invariant, checked by public clients and again before the
-    /// agent commits history from an arbitrary MessagesClient implementation.
-    pub(crate) fn validate_assistant_message(&self) -> Result<(), ApiError> {
-        if self.message_type != "message" || self.role != Role::Assistant {
-            return Err(ApiError::InvalidResponse("expected an assistant message"));
+impl Response {
+    /// Checked by the clients, and again by the agent before it commits history
+    /// from an arbitrary `ModelClient`.
+    pub(crate) fn validate(&self) -> Result<(), ApiError> {
+        if !matches!(self.status.as_str(), "completed" | "incomplete") {
+            return Err(ApiError::InvalidResponse("unsupported response status"));
+        }
+        if self.output.is_empty() {
+            return Err(ApiError::InvalidResponse("response has no output"));
         }
         Ok(())
-    }
-
-    pub fn into_message(self) -> Message {
-        Message {
-            role: self.role,
-            content: self.content,
-        }
     }
 }
 
@@ -271,13 +207,107 @@ impl AnthropicClient {
     }
 
     /// A single request, without automatic retries or conversation mutation.
-    pub async fn create_message(
-        &self,
-        request: &MessagesRequest,
-    ) -> Result<MessagesResponse, ApiError> {
-        let reply: MessagesResponse = self.0.post(request).await?;
-        reply.validate_assistant_message()?;
-        Ok(reply)
+    /// Text only: history must be `message` items, and a tool call is refused.
+    pub async fn create(&self, request: &Request) -> Result<Response, ApiError> {
+        let reply: AnthropicReply = self.0.post(&anthropic_body(request)?).await?;
+        reply.into_response()
+    }
+}
+
+/// `instructions` → `system`, items → `messages`, `input_text`/`output_text`
+/// parts → `text`. Other parts (thinking, citations) pass through untouched.
+fn anthropic_body(request: &Request) -> Result<Value, ApiError> {
+    let mut messages = Vec::new();
+    for item in &request.input {
+        let (Some("message"), Some(role @ ("user" | "assistant")), Some(content)) = (
+            item["type"].as_str(),
+            item["role"].as_str(),
+            item["content"].as_array(),
+        ) else {
+            return Err(ApiError::InvalidResponse(
+                "Anthropic history holds only user and assistant messages",
+            ));
+        };
+        let content: Vec<Value> = content
+            .iter()
+            .map(|part| {
+                let mut part = part.clone();
+                if matches!(part["type"].as_str(), Some("input_text" | "output_text")) {
+                    part["type"] = json!("text");
+                }
+                part
+            })
+            .collect();
+        messages.push(json!({"role": role, "content": content}));
+    }
+    let mut body = json!({
+        "model": request.model,
+        "max_tokens": request.max_output_tokens,
+        "messages": messages,
+    });
+    if let Some(system) = &request.instructions {
+        body["system"] = json!(system);
+    }
+    Ok(body)
+}
+
+#[derive(Deserialize)]
+struct AnthropicReply {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    role: String,
+    model: String,
+    content: Vec<Map<String, Value>>,
+    stop_reason: Option<String>,
+    usage: Usage,
+}
+
+impl AnthropicReply {
+    /// One assistant `message` item; `text` blocks become `output_text`.
+    fn into_response(self) -> Result<Response, ApiError> {
+        if self.kind != "message" || self.role != "assistant" {
+            return Err(ApiError::InvalidResponse("expected an assistant message"));
+        }
+        let malformed = |message| ApiError::MalformedResponse(de::Error::custom(message));
+        let mut content = Vec::new();
+        for mut block in self.content {
+            match block.get("type").and_then(Value::as_str) {
+                Some("text") if block.get("text").is_some_and(Value::is_string) => {
+                    block.insert("type".into(), json!("output_text"));
+                }
+                Some("text") => return Err(malformed("text block needs a string text")),
+                Some("tool_use") => {
+                    return Err(ApiError::InvalidResponse(
+                        "Anthropic tool use is not supported",
+                    ));
+                }
+                Some(_) => {}
+                None => return Err(malformed("content block must have a string type")),
+            }
+            content.push(Value::Object(block));
+        }
+        let status = match self.stop_reason.as_deref() {
+            Some("tool_use") => {
+                return Err(ApiError::InvalidResponse(
+                    "Anthropic tool use is not supported",
+                ));
+            }
+            Some("max_tokens") => "incomplete",
+            _ => "completed",
+        };
+        if content.is_empty() {
+            return Err(ApiError::InvalidResponse(
+                "assistant response has no content",
+            ));
+        }
+        Ok(Response {
+            id: self.id,
+            model: self.model,
+            status: status.into(),
+            output: vec![json!({"type": "message", "role": "assistant", "content": content})],
+            usage: self.usage,
+        })
     }
 }
 

@@ -4,12 +4,12 @@
 //! `session_start`/`resume` (settings, never the key), `user`, `request`,
 //! `response` (the full reply), `assistant_text`, `tool_call`, `approval`,
 //! `tool_result`, `command` (a slash command, #44), `turn` and `compact`. A `turn` line ends each user turn with its status
-//! and the history messages it committed; `--resume` replays exactly those. A
+//! and the history items it committed; `--resume` replays exactly those. A
 //! `compact` line (#46) holds the whole history after `/compact` and replaces
 //! everything before it.
 use crate::{
     agent::AgentEvent,
-    api::{Message, Usage},
+    api::{Item, Usage},
     tools::{Approval, ToolEvent},
 };
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ pub struct Session {
 pub struct Resumed {
     pub session: Session,
     pub start: Value,
-    pub history: Vec<Message>,
+    pub history: Vec<Item>,
     pub usage: Vec<Usage>,
 }
 
@@ -141,9 +141,7 @@ impl Session {
     pub fn record_event(&self, event: &AgentEvent<'_>) -> io::Result<()> {
         match event {
             AgentEvent::AssistantText(text) => self.record("assistant_text", json!({"text": text})),
-            AgentEvent::Request(messages) => {
-                self.record("request", json!({"history_messages": messages}))
-            }
+            AgentEvent::Request(items) => self.record("request", json!({"history_items": items})),
             AgentEvent::Response(reply) => self.record("response", json!({"reply": reply})),
             AgentEvent::Tool(ToolEvent::Requested(call)) => self.record(
                 "tool_call",
@@ -162,10 +160,10 @@ impl Session {
     }
 }
 
-/// First line must be `session_start`; history is every `turn`'s messages in
+/// First line must be `session_start`; history is every `turn`'s items in
 /// order. Only an unterminated last line (a crash mid-write) may be malformed.
 /// Usage is only for display, so a `response` line without it is skipped.
-fn parse(text: &str) -> Result<(Value, Vec<Message>, Vec<Usage>), SessionError> {
+fn parse(text: &str) -> Result<(Value, Vec<Item>, Vec<Usage>), SessionError> {
     let mut lines = text.split_terminator('\n').peekable();
     let mut start = None;
     let mut history = Vec::new();
@@ -181,12 +179,12 @@ fn parse(text: &str) -> Result<(Value, Vec<Message>, Vec<Usage>), SessionError> 
             (Some("session_start"), None) => start = Some(value),
             (_, None) => return Err(SessionError::Corrupt),
             (Some("turn"), Some(_)) => {
-                let messages = serde_json::from_value::<Vec<Message>>(value["messages"].clone())
+                let items = serde_json::from_value::<Vec<Item>>(value["items"].clone())
                     .map_err(|_| SessionError::Corrupt)?;
-                history.extend(messages);
+                history.extend(items);
             }
             (Some("compact"), Some(_)) => {
-                history = serde_json::from_value::<Vec<Message>>(value["messages"].clone())
+                history = serde_json::from_value::<Vec<Item>>(value["items"].clone())
                     .map_err(|_| SessionError::Corrupt)?;
             }
             (Some("response"), Some(_)) => {
@@ -303,14 +301,14 @@ mod tests {
     #[test]
     fn parse_replays_turns_and_tolerates_only_a_partial_last_line() {
         let start = r#"{"type":"session_start","api":"responses"}"#;
-        let turn = r#"{"type":"turn","status":"ok","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}"#;
+        let turn = r#"{"type":"turn","status":"ok","items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}]}"#;
         let text = format!(
             "{start}\n{{\"type\":\"user\",\"text\":\"hi\"}}\n{turn}\n{turn}\n{{\"type\":\"tu"
         );
         let (value, history, _) = parse(&text).unwrap();
         assert_eq!(value["api"], "responses");
         assert_eq!(history.len(), 2);
-        assert_eq!(history[0], Message::user("hi"));
+        assert_eq!(history[0], crate::api::user_message("hi"));
         // The same garbage anywhere else, or a missing start line, is refused.
         assert_eq!(
             parse(&format!("{start}\n{{\"type\":\"tu\n{turn}\n")).err(),
@@ -335,17 +333,23 @@ mod tests {
         // A compact line replaces the history before it; later turns extend it.
         let turn = |text: &str| {
             format!(
-                r#"{{"type":"turn","messages":[{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+                r#"{{"type":"turn","items":[{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{text}"}}]}}]}}"#
             )
         };
-        let compact = r#"{"type":"compact","messages":[{"role":"user","content":[{"type":"text","text":"note"}]}]}"#;
+        let compact = r#"{"type":"compact","items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"note"}]}]}"#;
         let text = format!(
             "{{\"type\":\"session_start\"}}\n{}\n{compact}\n{}\n",
             turn("old"),
             turn("new")
         );
         let (_, history, _) = parse(&text).unwrap();
-        assert_eq!(history, [Message::user("note"), Message::user("new")]);
+        assert_eq!(
+            history,
+            [
+                crate::api::user_message("note"),
+                crate::api::user_message("new")
+            ]
+        );
         assert_eq!((usage[0].input_tokens, usage[0].output_tokens), (4, 2));
     }
 }

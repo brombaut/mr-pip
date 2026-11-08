@@ -1,4 +1,4 @@
-use mr_pip::api::{AnthropicClient, ApiError, ContentBlock, Message, MessagesRequest, Role};
+use mr_pip::api::{AnthropicClient, ApiError, Request, user_message};
 use serde_json::{Value, json};
 use std::net::TcpListener;
 use wiremock::{
@@ -9,11 +9,12 @@ use wiremock::{
 const KEY: &str = "offline-test-key";
 const FIXTURE: &str = include_str!("fixtures/message.json");
 
-fn request() -> MessagesRequest {
-    MessagesRequest {
+fn request() -> Request {
+    Request {
         model: "claude-test-model".into(),
-        max_tokens: 256,
-        messages: vec![Message::user("Weather in London?")],
+        instructions: None,
+        max_output_tokens: 256,
+        input: vec![user_message("Weather in London?")],
     }
 }
 
@@ -33,10 +34,7 @@ async fn respond_with(template: ResponseTemplate) -> ApiError {
         .expect(1)
         .mount(&server)
         .await;
-    client(&server)
-        .create_message(&request())
-        .await
-        .unwrap_err()
+    client(&server).create(&request()).await.unwrap_err()
 }
 
 #[tokio::test]
@@ -44,9 +42,11 @@ async fn sends_headers_and_body_and_replays_all_content_without_metadata_loss() 
     let server = MockServer::start().await;
     let client = client(&server);
     let mut request = request();
+    request.instructions = Some("You are a test.".into());
     let initial_body = json!({
         "model": "claude-test-model",
         "max_tokens": 256,
+        "system": "You are a test.",
         "messages": [{
             "role": "user",
             "content": [{"type": "text", "text": "Weather in London?"}]
@@ -63,45 +63,29 @@ async fn sends_headers_and_body_and_replays_all_content_without_metadata_loss() 
         .mount(&server)
         .await;
 
-    let reply = client.create_message(&request).await.unwrap();
+    let reply = client.create(&request).await.unwrap();
     assert_eq!(reply.id, "msg_offline");
-    assert_eq!(reply.message_type, "message");
-    assert_eq!(reply.role, Role::Assistant);
     assert_eq!(reply.model, request.model);
-    assert_eq!(reply.stop_reason.as_deref(), Some("tool_use"));
+    assert_eq!(reply.status, "completed");
     assert_eq!(
         (reply.usage.input_tokens, reply.usage.output_tokens),
         (12, 34)
     );
     assert_eq!(reply.usage.extra["cache_read_input_tokens"], 7);
     assert_eq!(reply.usage.extra["future_usage"], json!({"count": 1}));
-    let ContentBlock::Text(text) = &reply.content[0] else {
-        panic!("expected typed text")
-    };
-    assert_eq!(text.text, "Checking the weather.");
-    let ContentBlock::ToolUse(tool) = &reply.content[1] else {
-        panic!("expected typed tool use")
-    };
-    assert_eq!(tool.id, "toolu_weather");
-    assert_eq!(tool.name, "get_weather");
+    // One assistant message item: text becomes output_text, keeping its
+    // citations; thinking and unknown blocks pass through whole.
+    let mut content = response()["content"].clone();
+    content[0]["type"] = json!("output_text");
     assert_eq!(
-        tool.input,
-        response()["content"][1]["input"]
-            .as_object()
-            .unwrap()
-            .clone()
+        reply.output,
+        [json!({"type": "message", "role": "assistant", "content": content})]
     );
-    assert!(matches!(&reply.content[2], ContentBlock::Other(_)));
-    assert!(matches!(&reply.content[3], ContentBlock::Other(_)));
-
-    let message = reply.into_message();
     assert_eq!(
-        serde_json::to_value(&message).unwrap(),
-        json!({
-            "role": "assistant", "content": response()["content"]
-        })
+        mr_pip::api::output_text(&reply.output).collect::<Vec<_>>(),
+        ["Checking the weather."]
     );
-    request.messages.push(message);
+    request.input.extend(reply.output);
     let mut replay_body = initial_body;
     replay_body["messages"].as_array_mut().unwrap().push(json!({
         "role": "assistant", "content": response()["content"]
@@ -115,7 +99,7 @@ async fn sends_headers_and_body_and_replays_all_content_without_metadata_loss() 
         .expect(1)
         .mount(&server)
         .await;
-    client.create_message(&request).await.unwrap();
+    client.create(&request).await.unwrap();
     for request in server.received_requests().await.unwrap() {
         let body: Value = request.body_json().unwrap();
         assert!(
@@ -130,7 +114,7 @@ async fn sends_headers_and_body_and_replays_all_content_without_metadata_loss() 
 async fn sends_custom_output_budget_without_clamping() {
     let server = MockServer::start().await;
     let mut request = request();
-    request.max_tokens = 8192;
+    request.max_output_tokens = 8192;
     Mock::given(method("POST"))
         .and(wiremock::matchers::body_partial_json(
             json!({"max_tokens": 8192}),
@@ -139,7 +123,11 @@ async fn sends_custom_output_budget_without_clamping() {
         .expect(1)
         .mount(&server)
         .await;
-    client(&server).create_message(&request).await.unwrap();
+    client(&server).create(&request).await.unwrap();
+    let body: Value = server.received_requests().await.unwrap()[0]
+        .body_json()
+        .unwrap();
+    assert!(body.get("system").is_none(), "no instructions, no system");
 }
 
 #[tokio::test]
@@ -151,18 +139,8 @@ async fn rejects_malformed_json() {
 }
 
 #[tokio::test]
-async fn rejects_missing_known_fields_and_invalid_tool_inputs() {
-    let mut invalid_blocks = vec![json!({"type": "text"})];
-    for field in ["id", "name", "input"] {
-        let mut block = response()["content"][1].clone();
-        block.as_object_mut().unwrap().remove(field);
-        invalid_blocks.push(block);
-    }
-    for input in [Value::Null, json!([]), json!("not an object"), json!(42)] {
-        invalid_blocks.push(json!({
-            "type": "tool_use", "id": "toolu_test", "name": "test", "input": input
-        }));
-    }
+async fn rejects_malformed_content_blocks() {
+    let mut invalid_blocks = vec![json!({"type": "text"}), json!({"type": "text", "text": 1})];
     invalid_blocks.extend([
         json!({"text": "missing type"}),
         json!({"type": 42}),
@@ -177,6 +155,52 @@ async fn rejects_missing_known_fields_and_invalid_tool_inputs() {
             "block {block}: {error:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn refuses_tool_use_and_empty_replies() {
+    let mut tool_block = response();
+    tool_block["content"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {}}));
+    // Refused even when the server did not mark the stop reason, and vice versa.
+    let mut tool_stop = response();
+    tool_stop["stop_reason"] = json!("tool_use");
+    let mut empty = response();
+    empty["content"] = json!([]);
+    for body in [tool_block, tool_stop, empty] {
+        let error = respond_with(ResponseTemplate::new(200).set_body_json(&body)).await;
+        assert!(
+            matches!(error, ApiError::InvalidResponse(_)),
+            "{body}: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn truncated_reply_is_incomplete() {
+    let server = MockServer::start().await;
+    let mut body = response();
+    body["stop_reason"] = json!("max_tokens");
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let reply = client(&server).create(&request()).await.unwrap();
+    assert_eq!(reply.status, "incomplete");
+}
+
+#[tokio::test]
+async fn non_message_history_is_refused_before_any_request() {
+    let server = MockServer::start().await;
+    let mut request = request();
+    request
+        .input
+        .push(json!({"type": "function_call_output", "call_id": "c", "output": "{}"}));
+    let error = client(&server).create(&request).await.unwrap_err();
+    assert!(matches!(error, ApiError::InvalidResponse(_)), "{error:?}");
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -295,7 +319,7 @@ async fn connection_failure_is_a_transport_error() {
     let address = listener.local_addr().unwrap();
     drop(listener);
     let client = AnthropicClient::new(KEY, &format!("http://{address}/v1")).unwrap();
-    let error = client.create_message(&request()).await.unwrap_err();
+    let error = client.create(&request()).await.unwrap_err();
     assert!(
         matches!(&error, ApiError::Transport(source) if source.is_connect()),
         "{error:?}"

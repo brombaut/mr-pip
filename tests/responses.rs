@@ -1,11 +1,11 @@
 use mr_pip::{
     agent::Agent,
-    api::{ApiError, ContentBlock, Message, MessagesRequest, Role, TextBlock},
+    api::{ApiError, Request, user_message},
     line_editor::spawn_input,
     responses::ResponsesClient,
     terminal::run_chat,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::net::TcpListener;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -14,11 +14,12 @@ use wiremock::{
 
 const KEY: &str = "offline-responses-key";
 
-fn request() -> MessagesRequest {
-    MessagesRequest {
+fn request() -> Request {
+    Request {
         model: "gpt-test-model".into(),
-        max_tokens: 256,
-        messages: vec![Message::user("Hello")],
+        instructions: None,
+        max_output_tokens: 256,
+        input: vec![user_message("Hello")],
     }
 }
 
@@ -62,7 +63,7 @@ fn initial_body() -> Value {
     json!({
         "model": "gpt-test-model", "max_output_tokens": 256,
         "store": false, "stream": false, "include": ["reasoning.encrypted_content"],
-        "input": [{"role": "user", "content": [{"type": "input_text", "text": "Hello"}]}]
+        "input": [user_message("Hello")]
     })
 }
 
@@ -74,10 +75,7 @@ async fn respond_with(template: ResponseTemplate) -> ApiError {
         .expect(1)
         .mount(&server)
         .await;
-    client(&server)
-        .create_message(&request())
-        .await
-        .unwrap_err()
+    client(&server).create(&request()).await.unwrap_err()
 }
 
 #[tokio::test]
@@ -107,10 +105,11 @@ async fn responses_terminal_uses_neutral_labels_without_exposing_native_metadata
         b"You: Assistant: Hi there.\nAssistant: Not that request.\nYou: \n"
     );
     assert!(errors.is_empty());
-    assert_eq!(agent.history().len(), 2);
-    assert!(agent.history()[1].content.iter().any(|block| {
-        matches!(block, ContentBlock::Other(object) if object["item"]["encrypted_content"] == "encrypted-signature-do-not-change")
-    }));
+    assert_eq!(agent.history().len(), 3);
+    assert_eq!(
+        agent.history()[1]["encrypted_content"],
+        "encrypted-signature-do-not-change"
+    );
 }
 
 #[tokio::test]
@@ -127,12 +126,10 @@ async fn sends_native_headers_and_body_and_preserves_output_for_replay() {
         .mount(&server)
         .await;
     let mut request = request();
-    let reply = client.create_message(&request).await.unwrap();
+    let reply = client.create(&request).await.unwrap();
     assert_eq!(reply.id, "resp_offline");
-    assert_eq!(reply.message_type, "message");
-    assert_eq!(reply.role, Role::Assistant);
     assert_eq!(reply.model, "gpt-test-model");
-    assert_eq!(reply.stop_reason.as_deref(), Some("end_turn"));
+    assert_eq!(reply.status, "completed");
     assert_eq!(
         (reply.usage.input_tokens, reply.usage.output_tokens),
         (12, 34)
@@ -142,38 +139,24 @@ async fn sends_native_headers_and_body_and_preserves_output_for_replay() {
         reply.usage.extra["output_tokens_details"]["reasoning_tokens"],
         7
     );
-    let text: Vec<_> = reply
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(block) => Some(block.text.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(text, ["Hi there.", "Not that request."]);
-    let native: Vec<_> = reply
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Other(block) => {
-                assert_eq!(block["type"], "__mr_pip_responses_item");
-                Some(block["item"].clone())
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(json!(native), response()["output"]);
+    assert_eq!(
+        mr_pip::api::output_text(&reply.output).collect::<Vec<_>>(),
+        ["Hi there.", "Not that request."]
+    );
+    // Output items are kept whole, and go back exactly as they came.
+    assert_eq!(json!(reply.output), response()["output"]);
 
-    // Serialization through the shared history model must not lose native items.
-    let message =
-        serde_json::from_value(serde_json::to_value(reply.into_message()).unwrap()).unwrap();
-    request.messages.push(message);
-    request.messages.push(Message::user("Continue"));
+    // Serialization through the session log must not lose them either.
+    let output: Vec<Value> =
+        serde_json::from_value(serde_json::to_value(&reply.output).unwrap()).unwrap();
+    request.input.extend(output.clone());
+    request.input.push(user_message("Continue"));
     let mut expected = initial_body();
-    expected["input"].as_array_mut().unwrap().extend(native);
-    expected["input"].as_array_mut().unwrap().push(json!({
-        "role": "user", "content": [{"type": "input_text", "text": "Continue"}]
-    }));
+    expected["input"].as_array_mut().unwrap().extend(output);
+    expected["input"]
+        .as_array_mut()
+        .unwrap()
+        .push(user_message("Continue"));
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
         .and(body_json(expected.clone()))
@@ -181,7 +164,7 @@ async fn sends_native_headers_and_body_and_preserves_output_for_replay() {
         .expect(1)
         .mount(&server)
         .await;
-    client.create_message(&request).await.unwrap();
+    client.create(&request).await.unwrap();
     let received = server.received_requests().await.unwrap();
     let body: Value = received[1].body_json().unwrap();
     assert_eq!(body, expected);
@@ -204,7 +187,7 @@ async fn retains_the_agents_own_multi_turn_loop() {
     let mut agent = Agent::new(client(&server), "gpt-test-model", 256);
     agent.send_message("Hello").await.unwrap();
     agent.send_message("Continue").await.unwrap();
-    assert_eq!(agent.history().len(), 4);
+    assert_eq!(agent.history().len(), 6);
     let requests = server.received_requests().await.unwrap();
     let body: Value = requests[1].body_json().unwrap();
     assert_eq!(body["input"][1], response()["output"][0]);
@@ -222,27 +205,19 @@ async fn retains_the_agents_own_multi_turn_loop() {
 }
 
 #[tokio::test]
-async fn translates_plain_assistant_text_without_native_items() {
+async fn sends_instructions_only_when_set() {
     let server = MockServer::start().await;
     let mut request = request();
-    request.messages.push(Message {
-        role: Role::Assistant,
-        content: vec![ContentBlock::Text(TextBlock {
-            text: "Earlier reply".into(),
-            extra: Map::new(),
-        })],
-    });
+    request.instructions = Some("You are a test.".into());
     let mut expected = initial_body();
-    expected["input"].as_array_mut().unwrap().push(json!({
-        "role": "assistant", "content": [{"type": "output_text", "text": "Earlier reply"}]
-    }));
+    expected["instructions"] = json!("You are a test.");
     Mock::given(method("POST"))
         .and(body_json(expected))
         .respond_with(ResponseTemplate::new(200).set_body_json(response()))
         .expect(1)
         .mount(&server)
         .await;
-    client(&server).create_message(&request).await.unwrap();
+    client(&server).create(&request).await.unwrap();
 }
 
 #[tokio::test]
@@ -334,8 +309,8 @@ async fn accepts_only_token_limit_incomplete_responses_with_text() {
         .expect(1)
         .mount(&server)
         .await;
-    let reply = client(&server).create_message(&request()).await.unwrap();
-    assert_eq!(reply.stop_reason.as_deref(), Some("max_tokens"));
+    let reply = client(&server).create(&request()).await.unwrap();
+    assert_eq!(reply.status, "incomplete");
     for details in [
         Value::Null,
         json!({"reason": "content_filter"}),
@@ -431,41 +406,32 @@ async fn refuses_all_redirects_without_forwarding_credentials() {
 async fn rejects_incompatible_history_before_making_http_requests() {
     let server = MockServer::start().await;
     let client = client(&server);
-    for block in [
-        json!({"type": "thinking", "thinking": "Anthropic reasoning", "signature": "sig"}),
-        json!({"type": "tool_use", "id": "t", "name": "test", "input": {}}),
-        json!({"type": "__mr_pip_responses_item"}),
-        json!({"type": "__mr_pip_responses_item", "item": {"type": "function_call"}}),
+    let mut anthropic = response()["output"][1].clone();
+    anthropic["content"] = json!([{"type": "thinking", "thinking": "x", "signature": "sig"}]);
+    for item in [
+        anthropic,
+        json!({"type": "message", "role": "user", "content": [{"type": "text", "text": "x"}]}),
+        json!({"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "x", "hidden": true}]}),
+        json!({"type": "message", "role": "user", "content": []}),
+        json!({"type": "message", "role": "system", "content": [{"type": "input_text", "text": "x"}]}),
+        json!({"type": "function_call", "id": "fc", "call_id": "c", "name": "t", "arguments": "{}"}),
+        json!({"type": "function_call_output", "call_id": "c", "output": "{}"}),
+        json!({"type": "future_item"}),
+        json!({"role": "assistant"}),
+        json!("not an item"),
     ] {
         let mut request = request();
-        // Native items do not permit hiding a second unsupported block.
-        request.messages.push(Message {
-            role: Role::Assistant,
-            content: vec![
-                serde_json::from_value(
-                    json!({"type": "__mr_pip_responses_item", "item": response()["output"][1]}),
-                )
-                .unwrap(),
-                serde_json::from_value(block.clone()).unwrap(),
-            ],
-        });
-        let error = client.create_message(&request).await.unwrap_err();
+        request.input.push(item.clone());
+        let error = client.create(&request).await.unwrap_err();
         assert!(
-            matches!(error, ApiError::InvalidResponse(_)),
-            "{block}: {error:?}"
+            matches!(
+                error,
+                ApiError::InvalidResponse(_) | ApiError::MalformedResponse(_)
+            ),
+            "{item}: {error:?}"
         );
     }
-    let mut request = request();
-    request.messages[0].content.push(
-        serde_json::from_value(json!({
-            "type": "__mr_pip_responses_item", "item": response()["output"][1]
-        }))
-        .unwrap(),
-    );
-    assert!(matches!(
-        client.create_message(&request).await,
-        Err(ApiError::InvalidResponse(_))
-    ));
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
@@ -510,7 +476,7 @@ async fn connection_failure_is_a_transport_error() {
     let address = listener.local_addr().unwrap();
     drop(listener);
     let client = ResponsesClient::new(KEY, &format!("http://{address}/v1/")).unwrap();
-    let error = client.create_message(&request()).await.unwrap_err();
+    let error = client.create(&request()).await.unwrap_err();
     assert!(
         matches!(&error, ApiError::Transport(source) if source.is_connect()),
         "{error:?}"

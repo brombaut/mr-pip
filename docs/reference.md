@@ -437,8 +437,8 @@ descendants, mutation, or real permission UI.
 ### `--verbose` (#19)
 
 `--verbose` is an explicit opt-in that lifts the redacted display above. Each
-inference request logs its history length, and each reply logs `stop_reason`,
-token usage and block count. Every tool call's raw arguments and full outcome are
+inference request logs its history length, and each reply logs its `status`,
+token usage and item count. Every tool call's raw arguments and full outcome are
 logged as one JSON line (`verbose: tool input …` / `verbose: tool output …`).
 That means bash commands and output, file contents, edit text and search results
 **are printed** to stderr. Control characters show as `�`. The normal `tool:` and
@@ -469,14 +469,14 @@ Every line has `ts` (Unix milliseconds) and `type`:
 |---|---|
 | `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `tools`, `workspace` |
 | `user` | `text` |
-| `request` | `history_messages` (pair with the next `response` for latency) |
-| `response` | `reply`: the full reply, with `id`, `stop_reason`, `usage` and content |
+| `request` | `history_items` (pair with the next `response` for latency) |
+| `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items |
 | `assistant_text` | `text` shown between tool rounds |
 | `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
 | `command` | `text`: the slash command as typed (#44); `/new` and `/resume` then switch to another file |
 | `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`) |
 | `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
-| `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `messages`: the history this turn committed |
+| `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `items`: the history this turn committed, as Responses items |
 
 `mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
 every `turn`'s `messages` as history, so failed turns are logged but never

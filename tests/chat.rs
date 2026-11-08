@@ -69,11 +69,12 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
     assert_eq!(errors.lines().count(), 1);
     assert_eq!(
         serde_json::to_value(agent.history()).unwrap(),
+        // History is Responses items even on the Anthropic wire (#55).
         json!([
-            user("first"),
-            assistant("one"),
-            user("second"),
-            assistant("two")
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "first"}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "one"}]},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "second"}]},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "two"}]},
         ])
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 3);

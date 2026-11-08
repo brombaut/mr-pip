@@ -1,6 +1,6 @@
 use mr_pip::{
-    agent::{Agent, MessagesClient},
-    api::{ApiError, ContentBlock, Message, MessagesRequest, MessagesResponse, Role},
+    agent::{Agent, ModelClient},
+    api::{ApiError, Item, Request, Response, user_message},
 };
 use serde_json::{Value, json};
 use std::{
@@ -14,13 +14,13 @@ use std::{
 // Record the request at the client boundary, not a reconstruction from history.
 // Pending is explicitly polled by the cancellation test: no timers or sockets.
 enum Outcome {
-    Reply(Result<MessagesResponse, ApiError>),
+    Reply(Result<Response, ApiError>),
     Pending,
 }
 
 #[derive(Clone)]
 struct MockClient {
-    requests: Rc<RefCell<Vec<MessagesRequest>>>,
+    requests: Rc<RefCell<Vec<Request>>>,
     outcomes: Rc<RefCell<VecDeque<Outcome>>>,
 }
 
@@ -33,11 +33,8 @@ impl MockClient {
     }
 }
 
-impl MessagesClient for MockClient {
-    async fn create_message(
-        &self,
-        request: &MessagesRequest,
-    ) -> Result<MessagesResponse, ApiError> {
+impl ModelClient for MockClient {
+    async fn create(&self, request: &Request) -> Result<Response, ApiError> {
         self.requests.borrow_mut().push(request.clone());
         let outcome = self
             .outcomes
@@ -53,17 +50,15 @@ impl MessagesClient for MockClient {
 
 fn response_json(text: &str) -> Value {
     json!({
-        "id": "msg_test",
-        "type": "message",
-        "role": "assistant",
-        "content": [{"type": "text", "text": text}],
+        "id": "resp_test",
         "model": "response-model",
-        "stop_reason": "end_turn",
+        "status": "completed",
+        "output": [assistant(text)],
         "usage": {"input_tokens": 17, "output_tokens": 9}
     })
 }
 
-fn response(text: &str) -> MessagesResponse {
+fn response(text: &str) -> Response {
     serde_json::from_value(response_json(text)).unwrap()
 }
 
@@ -71,8 +66,9 @@ fn reply(text: &str) -> Outcome {
     Outcome::Reply(Ok(response(text)))
 }
 
-fn assistant(text: &str) -> Message {
-    response(text).into_message()
+fn assistant(text: &str) -> Item {
+    json!({"type": "message", "id": "msg_test", "role": "assistant",
+        "content": [{"type": "output_text", "text": text}]})
 }
 
 #[tokio::test]
@@ -94,16 +90,17 @@ async fn multiple_turns_send_complete_ordered_history_and_preserve_request_confi
     .into_iter()
     .enumerate()
     {
-        expected.push(Message::user(user));
+        expected.push(user_message(user));
         let result = agent.send_message(user).await.unwrap();
-        assert_eq!(result.content, response(answer).content);
+        assert_eq!(result.output, response(answer).output);
         {
             let requests = client.requests.borrow();
             assert_eq!(requests.len(), index + 1);
             let request = &requests[index];
             assert_eq!(request.model, "configured-model-not-response-model");
-            assert_eq!(request.max_tokens, 731);
-            assert_eq!(request.messages, expected);
+            assert_eq!(request.max_output_tokens, 731);
+            assert_eq!(request.instructions, None);
+            assert_eq!(request.input, expected);
         }
         expected.push(assistant(answer));
         assert_eq!(agent.history(), expected);
@@ -113,7 +110,7 @@ async fn multiple_turns_send_complete_ordered_history_and_preserve_request_confi
 
 #[tokio::test]
 async fn api_transport_and_malformed_failures_roll_back_without_retry_or_failed_turn_replay() {
-    let malformed = serde_json::from_str::<MessagesResponse>("{not JSON").unwrap_err();
+    let malformed = serde_json::from_str::<Response>("{not JSON").unwrap_err();
     // Building an invalid URL produces a real reqwest error without network I/O.
     let transport = reqwest::Client::new()
         .get("http://[invalid")
@@ -146,15 +143,15 @@ async fn api_transport_and_malformed_failures_roll_back_without_retry_or_failed_
         assert_eq!(agent.history(), before);
         assert_eq!(client.requests.borrow().len(), 2, "failure must not retry");
         let mut failed_request = before.clone();
-        failed_request.push(Message::user("failed question"));
-        assert_eq!(client.requests.borrow()[1].messages, failed_request);
+        failed_request.push(user_message("failed question"));
+        assert_eq!(client.requests.borrow()[1].input, failed_request);
 
         agent.send_message("new valid question").await.unwrap();
         let mut next_request = before;
-        next_request.push(Message::user("new valid question"));
+        next_request.push(user_message("new valid question"));
         let requests = client.requests.borrow();
         assert_eq!(requests.len(), 3);
-        assert_eq!(requests[2].messages, next_request);
+        assert_eq!(requests[2].input, next_request);
         next_request.push(assistant("recovered answer"));
         assert_eq!(agent.history(), next_request);
         assert!(client.outcomes.borrow().is_empty());
@@ -162,86 +159,89 @@ async fn api_transport_and_malformed_failures_roll_back_without_retry_or_failed_
 }
 
 #[tokio::test]
-async fn response_metadata_and_unknown_blocks_survive_return_history_and_replay() {
+async fn response_metadata_and_unknown_items_survive_return_history_and_replay() {
     let mut raw = response_json("answer with citations");
-    raw["id"] = json!("msg_structured");
-    raw["stop_reason"] = json!("max_tokens");
+    raw["id"] = json!("resp_structured");
+    raw["status"] = json!("incomplete");
     raw["usage"] = json!({
         "input_tokens": 42,
         "output_tokens": 11,
-        "cache_read_input_tokens": 37,
+        "input_tokens_details": {"cached_tokens": 37},
         "future_usage": {"nested": true}
     });
-    raw["content"] = json!([
-        {"type": "thinking", "thinking": "reasoning", "signature": "signed-value"},
-        {"type": "text", "text": "answer with citations", "citations": [{"source": "doc"}]},
-        {"type": "future_block", "nested": {"items": [1, true, null]}, "signature": "opaque"}
+    raw["output"] = json!([
+        {"type": "reasoning", "id": "rs", "summary": [], "encrypted_content": "signed-value"},
+        {"type": "message", "id": "msg", "role": "assistant", "content": [
+            {"type": "output_text", "text": "answer with citations", "annotations": [{"source": "doc"}]}]},
+        {"type": "future_item", "nested": {"items": [1, true, null]}, "signature": "opaque"}
     ]);
-    let expected: MessagesResponse = serde_json::from_value(raw.clone()).unwrap();
+    let expected: Response = serde_json::from_value(raw.clone()).unwrap();
     let client = MockClient::new([Outcome::Reply(Ok(expected.clone())), reply("follow-up")]);
     let mut agent = Agent::new(client.clone(), "test-model", 500);
 
     let returned = agent.send_message("question").await.unwrap();
-    assert_eq!(returned.id, "msg_structured");
-    assert_eq!(returned.message_type, "message");
-    assert_eq!(returned.role, Role::Assistant);
-    assert_eq!(returned.model, "response-model");
-    assert_eq!(returned.stop_reason.as_deref(), Some("max_tokens"));
-    assert_eq!(returned.usage.input_tokens, 42);
-    assert_eq!(returned.usage.output_tokens, 11);
-    assert_eq!(returned.usage.extra["cache_read_input_tokens"], json!(37));
+    assert_eq!(returned, expected);
     assert_eq!(
         returned.usage.extra["future_usage"],
         json!({"nested": true})
     );
-    assert_eq!(
-        serde_json::to_value(&returned.content).unwrap(),
-        raw["content"]
-    );
-    assert_eq!(agent.history()[1], expected.clone().into_message());
+    assert_eq!(json!(agent.history()[1..]), raw["output"]);
 
     agent.send_message("follow-up question").await.unwrap();
     let requests = client.requests.borrow();
-    assert_eq!(requests[1].messages[1], expected.into_message());
-    assert_eq!(
-        serde_json::to_value(&requests[1].messages[1].content).unwrap(),
-        raw["content"]
-    );
+    assert_eq!(json!(requests[1].input[1..4]), raw["output"]);
 }
 
 #[tokio::test]
-async fn unknown_only_content_is_not_mistaken_for_empty_or_tool_content() {
+async fn unknown_only_output_is_not_mistaken_for_empty_or_tool_output() {
     let mut raw = response_json("unused");
-    raw["content"] = json!([{"type": "future_block", "payload": ["opaque"]}]);
-    let expected: MessagesResponse = serde_json::from_value(raw).unwrap();
-    assert!(matches!(expected.content[0], ContentBlock::Other(_)));
+    raw["output"] = json!([{"type": "future_item", "payload": ["opaque"]}]);
+    let expected: Response = serde_json::from_value(raw).unwrap();
     let client = MockClient::new([Outcome::Reply(Ok(expected.clone()))]);
     let mut agent = Agent::new(client, "test-model", 100);
 
     let returned = agent.send_message("question").await.unwrap();
-    assert_eq!(returned.content, expected.content);
-    assert_eq!(agent.history()[1], expected.into_message());
+    assert_eq!(returned.output, expected.output);
+    assert_eq!(agent.history()[1..], expected.output[..]);
+}
+
+#[tokio::test]
+async fn instructions_go_with_every_request_and_survive_compact() {
+    use mr_pip::tools::Cancellation;
+    let client = MockClient::new([reply("one"), reply("summary"), reply("two")]);
+    let mut agent = Agent::new(client.clone(), "m", 64);
+    agent.set_instructions("You are a test.");
+    agent.send_message("first").await.unwrap();
+    agent
+        .compact("summarize", "note", Cancellation::default(), &mut |_| {})
+        .await
+        .unwrap();
+    agent.send_message("second").await.unwrap();
+    for request in client.requests.borrow().iter() {
+        assert_eq!(request.instructions.as_deref(), Some("You are a test."));
+    }
+    // The system prompt is never part of history.
+    assert!(
+        !json!(agent.history())
+            .to_string()
+            .contains("You are a test.")
+    );
 }
 
 #[tokio::test]
 async fn invalid_responses_leave_history_unchanged_and_are_not_replayed() {
-    let mut tool_block = response_json("unused");
-    tool_block["content"] = json!([
-        {"type": "text", "text": "calling a tool"},
-        {"type": "tool_use", "id": "tool_1", "name": "unexpected", "input": {}}
-    ]);
-    // Reject a tool block even when the server did not mark the stop reason.
-    let mut tool_stop = response_json("not a tool block");
-    tool_stop["stop_reason"] = json!("tool_use");
+    // A tool call in text-only chat, no output, and an unknown status.
+    let mut tool_call = response_json("calling a tool");
+    tool_call["output"].as_array_mut().unwrap().push(json!(
+        {"type": "function_call", "id": "fc", "call_id": "c", "name": "unexpected", "arguments": "{}"}
+    ));
     let mut empty = response_json("unused");
-    empty["content"] = json!([]);
-    let mut wrong_role = response_json("not an assistant");
-    wrong_role["role"] = json!("user");
-    let mut wrong_type = response_json("not a message");
-    wrong_type["type"] = json!("unexpected");
+    empty["output"] = json!([]);
+    let mut failed = response_json("failed");
+    failed["status"] = json!("failed");
 
-    for raw in [tool_block, tool_stop, empty, wrong_role, wrong_type] {
-        let invalid: MessagesResponse = serde_json::from_value(raw.clone()).unwrap();
+    for raw in [tool_call, empty, failed] {
+        let invalid: Response = serde_json::from_value(raw.clone()).unwrap();
         let client = MockClient::new([
             reply("existing answer"),
             Outcome::Reply(Ok(invalid)),
@@ -261,8 +261,8 @@ async fn invalid_responses_leave_history_unchanged_and_are_not_replayed() {
 
         agent.send_message("valid question").await.unwrap();
         let mut expected = before;
-        expected.push(Message::user("valid question"));
-        assert_eq!(client.requests.borrow()[2].messages, expected, "{raw}");
+        expected.push(user_message("valid question"));
+        assert_eq!(client.requests.borrow()[2].input, expected, "{raw}");
         expected.push(assistant("valid answer"));
         assert_eq!(agent.history(), expected, "{raw}");
         assert_eq!(client.requests.borrow().len(), 3);
@@ -293,16 +293,16 @@ async fn dropping_an_in_flight_send_preserves_history_and_next_request() {
             "must reach the client before cancellation"
         );
         let mut attempted = before.clone();
-        attempted.push(Message::user("cancelled question"));
-        assert_eq!(client.requests.borrow()[1].messages, attempted);
+        attempted.push(user_message("cancelled question"));
+        assert_eq!(client.requests.borrow()[1].input, attempted);
         // Dropping this future is cancellation, without completing the response.
     }
     assert_eq!(agent.history(), before);
 
     agent.send_message("next question").await.unwrap();
     let mut expected = before;
-    expected.push(Message::user("next question"));
-    assert_eq!(client.requests.borrow()[2].messages, expected);
+    expected.push(user_message("next question"));
+    assert_eq!(client.requests.borrow()[2].input, expected);
     expected.push(assistant("next answer"));
     assert_eq!(agent.history(), expected);
     assert_eq!(client.requests.borrow().len(), 3);
@@ -354,11 +354,11 @@ async fn blank_inputs_are_rejected_before_calling_client_or_changing_history() {
     agent.send_message("next question").await.unwrap();
     assert_eq!(client.requests.borrow().len(), 2);
     assert_eq!(
-        client.requests.borrow()[1].messages,
+        client.requests.borrow()[1].input,
         vec![
-            Message::user("existing question"),
+            user_message("existing question"),
             assistant("existing answer"),
-            Message::user("next question"),
+            user_message("next question"),
         ]
     );
 }
@@ -367,7 +367,7 @@ async fn blank_inputs_are_rejected_before_calling_client_or_changing_history() {
 async fn compact_replaces_history_only_with_a_complete_text_summary() {
     use mr_pip::tools::Cancellation;
     let mut truncated = response("half a summ");
-    truncated.stop_reason = Some("max_tokens".into());
+    truncated.status = "incomplete".into();
     let client = MockClient::new([
         reply("one"),
         reply("two"),
@@ -410,14 +410,14 @@ async fn compact_replaces_history_only_with_a_complete_text_summary() {
     assert_eq!(agent.history(), history);
     let (a, result) = compact(&mut agent, Cancellation::default()).await;
     agent = a;
-    assert_eq!(result.unwrap().into_message(), assistant("the summary"));
+    assert_eq!(result.unwrap().output, [assistant("the summary")]);
     assert_eq!(
         agent.history(),
-        [Message::user("note"), assistant("the summary")]
+        [user_message("note"), assistant("the summary")]
     );
     // The summary request carried the whole history plus the prompt.
-    let last = requests.borrow().last().unwrap().messages.clone();
+    let last = requests.borrow().last().unwrap().input.clone();
     assert_eq!(last.len(), history.len() + 1);
     assert_eq!(last[..history.len()], history[..]);
-    assert_eq!(last[history.len()], Message::user("summarize"));
+    assert_eq!(last[history.len()], user_message("summarize"));
 }

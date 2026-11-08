@@ -522,7 +522,7 @@ async fn sessions_are_logged_live_privately_without_the_key_and_resume_replays_h
     assert_eq!(lines[0]["tools"], true);
     assert_eq!(lines[5]["outcome"]["output"]["content"], "synthetic-marker");
     assert_eq!(lines[8]["status"], "ok");
-    assert_eq!(lines[8]["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(lines[8]["items"].as_array().unwrap().len(), 4);
 
     // A tools session can't be resumed with --no-tools; a loose sessions dir is refused.
     let output = run(&["--no-tools", "--resume", "last"], b"").await.unwrap();
@@ -602,7 +602,7 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
         "/resume {first}\n/model m2\nsecond\n/config\n/new\nthird\n/sessions\n/exit\nignored\n"
     ));
     for expected in [
-        format!("resumed {first} (2 messages)"),
+        format!("resumed {first} (2 items)"),
         "model is now m2".into(),
         "model      m2".into(),
         format!("session    {first}"),

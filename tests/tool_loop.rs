@@ -1,7 +1,7 @@
 //! Real HTTP adapter + agent tests. Fake handlers never access the workspace.
 use mr_pip::{
-    agent::{Agent, MessagesClient},
-    api::{ApiError, ContentBlock, Message, MessagesRequest, Role},
+    agent::{Agent, ModelClient},
+    api::{ApiError, Request, user_message},
     line_editor::spawn_input,
     responses::{ResponsesClient, function_tool_declarations},
     terminal::run_chat,
@@ -145,13 +145,8 @@ fn history_outcomes(agent: &Agent<ResponsesClient>) -> Vec<Value> {
     agent
         .history()
         .iter()
-        .flat_map(|m| &m.content)
-        .filter_map(|b| match b {
-            ContentBlock::Other(o) if o["item"]["type"] == "function_call_output" => {
-                Some(serde_json::from_str(o["item"]["output"].as_str().unwrap()).unwrap())
-            }
-            _ => None,
-        })
+        .filter(|item| item["type"] == "function_call_output")
+        .map(|item| serde_json::from_str(item["output"].as_str().unwrap()).unwrap())
         .collect()
 }
 
@@ -194,7 +189,7 @@ async fn native_rounds_declarations_ids_order_reasoning_and_terminal_final_text(
     );
     assert_eq!(err, b"tool: [unrecognized tool] inputs=[redacted]\nresult: ok\ntool: [unrecognized tool] inputs=[redacted]\nresult: ok\ntool: [unrecognized tool] inputs=[redacted]\nresult: ok\n");
     assert_eq!(*log.lock().unwrap(), ["one", "two", "three"]);
-    assert_eq!(agent.history().len(), 6);
+    assert_eq!(agent.history().len(), 10);
     let requests = bodies(&server).await;
     assert_eq!(requests.len(), 3);
     for body in &requests {
@@ -304,7 +299,7 @@ async fn intermediate_text_and_safe_tool_events_are_visible_before_execution_and
             assert!(!display.contains("opaque-private-signature"));
             assert!(!display.contains('\u{1b}'));
         }
-        assert_eq!(agent.history().len(), if fail_final { 3 } else { 4 });
+        assert_eq!(agent.history().len(), if fail_final { 7 } else { 8 });
     }
 }
 
@@ -352,7 +347,7 @@ async fn event_writer_failure_cancels_but_finalizes_unexecuted_calls_and_history
         .unwrap_err();
         assert_eq!(error.to_string(), "event display failed");
         assert!(log.lock().unwrap().is_empty());
-        assert_eq!(agent.history().len(), 3);
+        assert_eq!(agent.history().len(), 4);
         assert_eq!(
             history_outcomes(&agent)[0],
             json!({"status":"interrupted", "output":null, "reason":"cancelled; not executed", "side_effects_uncertain":false})
@@ -441,13 +436,13 @@ async fn completed_round_survives_later_http_or_malformed_failure_and_explicit_n
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut agent = agent(&server, registry(log.clone()), context());
         assert!(agent.send_message("go").await.is_err());
-        assert_eq!(agent.history().len(), 3);
+        assert_eq!(agent.history().len(), 4);
         let retained = agent.history().to_vec();
         agent
             .send_message("new request, not a retry")
             .await
             .unwrap();
-        assert_eq!(&agent.history()[..3], &retained);
+        assert_eq!(&agent.history()[..4], &retained);
         assert_eq!(*log.lock().unwrap(), ["one"]);
         let requests = bodies(&server).await;
         assert_eq!(requests.len(), 3);
@@ -570,7 +565,7 @@ async fn cancellation_between_calls_keeps_completed_result_and_valid_next_reques
         agent.send_message("go").await,
         Err(ApiError::Cancelled)
     ));
-    assert_eq!(agent.history().len(), 3);
+    assert_eq!(agent.history().len(), 5);
     let results = history_outcomes(&agent);
     assert_eq!(
         results[0],
@@ -687,7 +682,7 @@ async fn terminal_shutdown_awaits_execution_cleanup_or_invalidates_confirmation_
             "abandoned fake prompt invalidated"
         );
         assert_eq!(starts.load(Ordering::SeqCst), 1);
-        assert_eq!(agent.history().len(), 3);
+        assert_eq!(agent.history().len(), 6);
         let results = history_outcomes(&agent);
         assert_eq!(results[0]["output"], "observed partial output");
         assert_eq!(results[0]["side_effects_uncertain"], !confirmation);
@@ -806,9 +801,6 @@ async fn tool_transport_rejects_invalid_history_before_http() {
     let server = MockServer::start().await;
     let client = client(&server);
     let registry = registry(Arc::default());
-    let native = |item: Value| {
-        serde_json::from_value(json!({"type":"__mr_pip_responses_item", "item":item})).unwrap()
-    };
     let output = |id: &str| json!({"type":"function_call_output", "call_id":id, "output":"{}"});
     for items in [
         vec![],
@@ -816,29 +808,14 @@ async fn tool_transport_rejects_invalid_history_before_http() {
         vec![output("a"), output("a")],
         vec![output("a"), output("b")],
     ] {
-        let mut request = MessagesRequest {
+        let mut request = Request {
             model: "test".into(),
-            max_tokens: 256,
-            messages: vec![
-                Message::user("go"),
-                Message {
-                    role: Role::Assistant,
-                    content: vec![native(fake_call("a", "one"))],
-                },
-            ],
+            instructions: None,
+            max_output_tokens: 256,
+            input: vec![user_message("go"), fake_call("a", "one")],
         };
-        if !items.is_empty() {
-            request.messages.push(Message {
-                role: Role::User,
-                content: items.into_iter().map(&native).collect(),
-            });
-        }
-        assert!(
-            client
-                .create_tool_message(&request, &registry)
-                .await
-                .is_err()
-        );
+        request.input.extend(items);
+        assert!(client.create_with_tools(&request, &registry).await.is_err());
     }
     assert!(bodies(&server).await.is_empty());
 }

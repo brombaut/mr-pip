@@ -1,19 +1,15 @@
 //! Native, non-streaming transport for any OpenAI Responses-compatible server.
-//! The agent still owns conversation history; native output items are retained
-//! alongside display text so reasoning IDs and encrypted signatures survive replay.
+//! History is already Responses items (`api::Item`), so a request sends them
+//! as they are, after checking them; reasoning IDs and encrypted signatures
+//! survive replay because the items are kept whole.
 use crate::{
-    agent::MessagesClient,
-    api::{
-        ApiError, ContentBlock, Endpoint, MessagesRequest, MessagesResponse, Role, TextBlock,
-        Usage, require_key,
-    },
+    agent::ModelClient,
+    api::{ApiError, Endpoint, Item, Request, Response, Usage, require_key},
     tools::{ToolCall, ToolDefinition, ToolRegistry, ToolResult},
 };
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
-
-const NATIVE_ITEM: &str = "__mr_pip_responses_item";
 
 /// Native Responses declarations, not Anthropic tool objects or Chat Completions
 /// wrappers. Only a registry-enabled Agent attaches them. Non-strict preserves
@@ -46,136 +42,97 @@ impl ResponsesClient {
     }
 
     /// Exactly one HTTP request: no retries, streaming, or server-side history.
-    pub async fn create_message(
-        &self,
-        request: &MessagesRequest,
-    ) -> Result<MessagesResponse, ApiError> {
-        self.create(request, &[]).await
+    pub async fn create(&self, request: &Request) -> Result<Response, ApiError> {
+        self.post(request, &[]).await
     }
 
-    async fn create(
-        &self,
-        request: &MessagesRequest,
-        tools: &[Value],
-    ) -> Result<MessagesResponse, ApiError> {
+    async fn post(&self, request: &Request, tools: &[Value]) -> Result<Response, ApiError> {
         let response = self.0.post(&request_body(request, tools)?).await?;
         translate_response(response, !tools.is_empty())
     }
 }
 
-impl MessagesClient for ResponsesClient {
-    async fn create_message(
-        &self,
-        request: &MessagesRequest,
-    ) -> Result<MessagesResponse, ApiError> {
-        ResponsesClient::create_message(self, request).await
+impl ModelClient for ResponsesClient {
+    async fn create(&self, request: &Request) -> Result<Response, ApiError> {
+        ResponsesClient::create(self, request).await
     }
 
-    async fn create_tool_message(
+    async fn create_with_tools(
         &self,
-        request: &MessagesRequest,
+        request: &Request,
         registry: &ToolRegistry,
-    ) -> Result<MessagesResponse, ApiError> {
-        self.create(request, &function_tool_declarations(registry.definitions()))
+    ) -> Result<Response, ApiError> {
+        self.post(request, &function_tool_declarations(registry.definitions()))
             .await
     }
 }
 
-fn request_body(request: &MessagesRequest, tools: &[Value]) -> Result<Value, ApiError> {
-    if request.model.trim().is_empty() || request.max_tokens == 0 || request.messages.is_empty() {
+fn request_body(request: &Request, tools: &[Value]) -> Result<Value, ApiError> {
+    if request.model.trim().is_empty() || request.max_output_tokens == 0 || request.input.is_empty()
+    {
         return Err(ApiError::Configuration(
-            "Responses requests need a model, positive token limit, and messages",
+            "Responses requests need a model, positive token limit, and input",
         ));
     }
-    let mut input = Vec::new();
-    for message in &request.messages {
-        let has_native = message.content.iter().any(|block| {
-            matches!(block, ContentBlock::Other(object) if object.get("type").and_then(Value::as_str) == Some(NATIVE_ITEM))
-        });
-        let mut text = Vec::new();
-        let mut native = Vec::new();
-        for block in &message.content {
-            match block {
-                // The native message already contains this display text and metadata.
-                ContentBlock::Text(_) if has_native && message.role == Role::Assistant => {}
-                ContentBlock::Text(block) if block.extra.is_empty() => {
-                    text.push(json!({
-                        "type": if message.role == Role::User { "input_text" } else { "output_text" },
-                        "text": block.text,
-                    }));
-                }
-                ContentBlock::Other(object)
-                    if object.get("type").and_then(Value::as_str) == Some(NATIVE_ITEM) =>
-                {
-                    if object.len() != 2 {
-                        return Err(ApiError::InvalidResponse(
-                            "invalid native Responses item wrapper",
-                        ));
-                    }
-                    let item = object.get("item").ok_or(ApiError::InvalidResponse(
-                        "native Responses item wrapper has no item",
-                    ))?;
-                    if message.role == Role::User {
-                        if tools.is_empty()
-                            || item["type"] != "function_call_output"
-                            || item["output"].as_str().is_none()
-                            || item["call_id"]
-                                .as_str()
-                                .is_none_or(|id| id.trim().is_empty())
-                        {
-                            return Err(ApiError::InvalidResponse("invalid native tool output"));
-                        }
-                    } else {
-                        validate_item(item, !tools.is_empty())?;
-                    }
-                    native.push(item.clone());
-                }
-                _ => {
-                    return Err(ApiError::InvalidResponse(
-                        "content block is not supported by text-only Responses chat",
-                    ));
-                }
-            }
-        }
-        if has_native {
-            if native.is_empty() {
-                return Err(ApiError::InvalidResponse(
-                    "assistant has no native Responses items",
-                ));
-            }
-            if !text.is_empty() {
-                return Err(ApiError::InvalidResponse(
-                    "native tool outputs cannot contain user text",
-                ));
-            }
-            input.extend(native);
-        } else {
-            if text.is_empty() {
-                return Err(ApiError::InvalidResponse("message has no text content"));
-            }
-            input.push(json!({
-                "role": if message.role == Role::User { "user" } else { "assistant" },
-                "content": text,
-            }));
-        }
+    for item in &request.input {
+        validate_input(item, !tools.is_empty())?;
     }
-    validate_rounds(&input)?;
+    validate_rounds(&request.input)?;
     let mut body = json!({
         "model": request.model,
-        "max_output_tokens": request.max_tokens,
+        "max_output_tokens": request.max_output_tokens,
         "store": false,
         "stream": false,
         "include": ["reasoning.encrypted_content"],
-        "input": input,
+        "input": request.input,
     });
+    if let Some(instructions) = &request.instructions {
+        body["instructions"] = json!(instructions);
+    }
     if !tools.is_empty() {
         body["tools"] = json!(tools);
     }
     Ok(body)
 }
 
+/// One history item about to be sent: our own user text, a tool output, or an
+/// output item the server returned earlier.
+fn validate_input(item: &Item, tools_enabled: bool) -> Result<(), ApiError> {
+    match (item["type"].as_str(), item["role"].as_str()) {
+        (Some("message"), Some("user")) => {
+            let text = item["content"].as_array().is_some_and(|parts| {
+                !parts.is_empty()
+                    && parts.iter().all(|part| {
+                        part["type"] == "input_text"
+                            && part["text"].is_string()
+                            && part.as_object().is_some_and(|part| part.len() == 2)
+                    })
+            });
+            if !text {
+                return Err(ApiError::InvalidResponse(
+                    "user messages must hold only input_text",
+                ));
+            }
+        }
+        (Some("function_call_output"), _) => {
+            if !tools_enabled
+                || item["output"].as_str().is_none()
+                || item["call_id"]
+                    .as_str()
+                    .is_none_or(|id| id.trim().is_empty())
+            {
+                return Err(ApiError::InvalidResponse("invalid native tool output"));
+            }
+        }
+        _ => {
+            validate_item(item, tools_enabled)?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
-struct Response {
+struct Wire {
     id: String,
     #[serde(rename = "object", alias = "type")]
     response_type: String,
@@ -192,10 +149,7 @@ struct IncompleteDetails {
     reason: String,
 }
 
-fn translate_response(
-    response: Response,
-    tools_enabled: bool,
-) -> Result<MessagesResponse, ApiError> {
+fn translate_response(response: Wire, tools_enabled: bool) -> Result<Response, ApiError> {
     if response.response_type != "response" || response.id.is_empty() || response.model.is_empty() {
         return Err(ApiError::InvalidResponse(
             "expected a Responses API response",
@@ -206,8 +160,8 @@ fn translate_response(
             "Responses result contains an error",
         ));
     }
-    let stop_reason = match response.status.as_str() {
-        "completed" if response.incomplete_details.is_none() => "end_turn",
+    let status = match response.status.as_str() {
+        "completed" if response.incomplete_details.is_none() => "completed",
         "incomplete"
             if response
                 .incomplete_details
@@ -215,7 +169,7 @@ fn translate_response(
                 .map(|details| details.reason.as_str())
                 == Some("max_output_tokens") =>
         {
-            "max_tokens"
+            "incomplete"
         }
         _ => {
             return Err(ApiError::InvalidResponse(
@@ -223,55 +177,40 @@ fn translate_response(
             ));
         }
     };
-    let mut content = Vec::new();
     let mut has_text = false;
     let mut call_ids = HashSet::new();
-    for item in response.output {
+    for item in &response.output {
         if item["type"] == "function_call" {
-            let call = function_call(&item)?;
-            if !tools_enabled || stop_reason != "end_turn" || !call_ids.insert(call.call_id) {
+            let call = function_call(item)?;
+            if !tools_enabled || status != "completed" || !call_ids.insert(call.call_id) {
                 return Err(ApiError::InvalidResponse(
                     "disabled, incomplete, or duplicate tool call",
                 ));
             }
         }
-        for text in validate_item(&item, tools_enabled)? {
-            has_text |= !text.is_empty();
-            content.push(ContentBlock::Text(TextBlock {
-                text,
-                extra: Map::new(),
-            }));
-        }
-        content.push(ContentBlock::Other(Map::from_iter([
-            ("type".into(), Value::String(NATIVE_ITEM.into())),
-            ("item".into(), item),
-        ])));
+        has_text |= validate_item(item, tools_enabled)?;
     }
     if !has_text && call_ids.is_empty() {
         return Err(ApiError::InvalidResponse(
             "Responses result has no text output",
         ));
     }
-    Ok(MessagesResponse {
+    Ok(Response {
         id: response.id,
-        message_type: "message".into(),
-        role: Role::Assistant,
-        content,
         model: response.model,
-        stop_reason: Some(stop_reason.into()),
+        status: status.into(),
+        output: response.output,
         usage: response.usage,
     })
 }
 
 // Validate known fields, while preserving the original JSON (including new
 // metadata fields) for replay. Unknown item/content kinds must not disappear.
-fn validate_item(item: &Value, tools_enabled: bool) -> Result<Vec<String>, ApiError> {
-    let kind = item
-        .get("type")
-        .and_then(Value::as_str)
-        .ok_or(ApiError::InvalidResponse(
-            "Responses output item must have a string type",
-        ))?;
+// True when the item carries nonempty text.
+fn validate_item(item: &Value, tools_enabled: bool) -> Result<bool, ApiError> {
+    let kind = item["type"].as_str().ok_or(ApiError::InvalidResponse(
+        "Responses output item must have a string type",
+    ))?;
     match kind {
         "message" => {
             let message: OutputMessage =
@@ -293,31 +232,32 @@ fn validate_item(item: &Value, tools_enabled: bool) -> Result<Vec<String>, ApiEr
             if message.content.is_empty() {
                 return Err(ApiError::InvalidResponse("output message has no content"));
             }
-            let mut text = Vec::new();
+            let mut has_text = false;
             for block in message.content {
-                match block.get("type").and_then(Value::as_str) {
+                let text = match block["type"].as_str() {
                     Some("output_text") => {
-                        let block: OutputText =
-                            serde_json::from_value(block).map_err(ApiError::MalformedResponse)?;
-                        text.push(block.text);
+                        serde_json::from_value::<OutputText>(block)
+                            .map_err(ApiError::MalformedResponse)?
+                            .text
                     }
                     Some("refusal") => {
-                        let block: Refusal =
-                            serde_json::from_value(block).map_err(ApiError::MalformedResponse)?;
-                        text.push(block.refusal);
+                        serde_json::from_value::<Refusal>(block)
+                            .map_err(ApiError::MalformedResponse)?
+                            .refusal
                     }
                     _ => {
                         return Err(ApiError::InvalidResponse(
                             "unsupported Responses message content",
                         ));
                     }
-                }
+                };
+                has_text |= !text.is_empty();
             }
-            Ok(text)
+            Ok(has_text)
         }
         "function_call" if tools_enabled => {
             function_call(item)?;
-            Ok(Vec::new())
+            Ok(false)
         }
         "reasoning" => {
             let reasoning: Reasoning =
@@ -339,7 +279,7 @@ fn validate_item(item: &Value, tools_enabled: bool) -> Result<Vec<String>, ApiEr
                     }
                 }
             }
-            Ok(Vec::new())
+            Ok(false)
         }
         _ => Err(ApiError::InvalidResponse(
             "tool calls and other Responses output items are not supported in text-only chat",
@@ -347,41 +287,24 @@ fn validate_item(item: &Value, tools_enabled: bool) -> Result<Vec<String>, ApiEr
     }
 }
 
-/// Adapter-private extraction; never translate native calls to Anthropic blocks.
-pub(crate) fn tool_calls(content: &[ContentBlock]) -> Result<Vec<ToolCall>, ApiError> {
-    content
+/// The `function_call` items, in order.
+pub(crate) fn tool_calls(items: &[Item]) -> Result<Vec<ToolCall>, ApiError> {
+    items
         .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Other(object)
-                if object.get("type").and_then(Value::as_str) == Some(NATIVE_ITEM)
-                    && object
-                        .get("item")
-                        .is_some_and(|item| item["type"] == "function_call") =>
-            {
-                Some(function_call(&object["item"]))
-            }
-            _ => None,
-        })
+        .filter(|item| item["type"] == "function_call")
+        .map(function_call)
         .collect()
 }
 
-pub(crate) fn tool_outputs(results: Vec<ToolResult>) -> crate::api::Message {
-    crate::api::Message {
-        role: Role::User,
-        content: results
-            .into_iter()
-            .map(|result| {
-                ContentBlock::Other(Map::from_iter([
-                    ("type".into(), json!(NATIVE_ITEM)),
-                    (
-                        "item".into(),
-                        json!({"type":"function_call_output", "call_id":result.call_id,
-                "output":serde_json::to_string(&result.outcome).expect("tool outcome is JSON")}),
-                    ),
-                ]))
-            })
-            .collect(),
-    }
+/// One `function_call_output` item per result.
+pub(crate) fn tool_outputs(results: Vec<ToolResult>) -> Vec<Item> {
+    results
+        .into_iter()
+        .map(|result| {
+            json!({"type":"function_call_output", "call_id":result.call_id,
+                "output":serde_json::to_string(&result.outcome).expect("tool outcome is JSON")})
+        })
+        .collect()
 }
 
 fn function_call(item: &Value) -> Result<ToolCall, ApiError> {
@@ -492,23 +415,17 @@ struct ReasoningText {
 #[cfg(test)]
 mod protocol_tests {
     use super::*;
-    use crate::api::Message;
+    use crate::api::user_message;
 
     fn call(id: &str) -> Value {
         json!({"type":"function_call", "id":format!("fc_{id}"), "call_id":id,
             "name":"fake", "arguments":"{malformed", "status":"completed", "future":true})
     }
-    fn envelope(output: Value) -> Response {
+    fn envelope(output: Value) -> Wire {
         serde_json::from_value(json!({"id":"r", "object":"response", "model":"m",
             "status":"completed", "output":output,
             "usage":{"input_tokens":1,"output_tokens":2}}))
         .unwrap()
-    }
-    fn native(item: Value) -> ContentBlock {
-        ContentBlock::Other(Map::from_iter([
-            ("type".into(), json!(NATIVE_ITEM)),
-            ("item".into(), item),
-        ]))
     }
     fn output(id: &str) -> Value {
         json!({"type":"function_call_output", "call_id":id,
@@ -523,20 +440,19 @@ mod protocol_tests {
         ]);
         assert!(translate_response(envelope(items.clone()), false).is_err());
         let reply = translate_response(envelope(items.clone()), true).unwrap();
-        let mut request = MessagesRequest {
+        let mut request = Request {
             model: "m".into(),
-            max_tokens: 42,
-            messages: vec![Message::user("go"), reply.into_message()],
+            instructions: None,
+            max_output_tokens: 42,
+            input: vec![user_message("go")],
         };
+        request.input.extend(reply.output);
         let declarations = vec![json!({"type":"function", "name":"fake"})];
         assert!(
             request_body(&request, &declarations).is_err(),
             "unanswered calls"
         );
-        request.messages.push(Message {
-            role: Role::User,
-            content: vec![native(output("a")), native(output("b"))],
-        });
+        request.input.extend([output("a"), output("b")]);
         let body = request_body(&request, &declarations).unwrap();
         assert_eq!(
             &body["input"].as_array().unwrap()[1..4],

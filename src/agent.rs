@@ -1,6 +1,4 @@
-use crate::api::{
-    AnthropicClient, ApiError, ContentBlock, Message, MessagesRequest, MessagesResponse,
-};
+use crate::api::{AnthropicClient, ApiError, Item, Request, Response, output_text, user_message};
 use crate::{
     responses::{self, ResponsesClient},
     tools::{Cancellation, ToolContext, ToolDefinition, ToolEvent, ToolRegistry},
@@ -8,18 +6,15 @@ use crate::{
 use std::{collections::HashSet, future::Future};
 
 /// Small test seam around inference, not a generalized provider abstraction.
-pub trait MessagesClient {
-    fn create_message(
-        &self,
-        request: &MessagesRequest,
-    ) -> impl Future<Output = Result<MessagesResponse, ApiError>>;
+pub trait ModelClient {
+    fn create(&self, request: &Request) -> impl Future<Output = Result<Response, ApiError>>;
 
     /// Responses-only loop seam. Text clients fail closed, never advertise tools.
-    fn create_tool_message(
+    fn create_with_tools(
         &self,
-        _request: &MessagesRequest,
+        _request: &Request,
         _registry: &ToolRegistry,
-    ) -> impl Future<Output = Result<MessagesResponse, ApiError>> {
+    ) -> impl Future<Output = Result<Response, ApiError>> {
         async {
             Err(ApiError::Configuration(
                 "this client does not support tool rounds",
@@ -28,12 +23,9 @@ pub trait MessagesClient {
     }
 }
 
-impl MessagesClient for AnthropicClient {
-    async fn create_message(
-        &self,
-        request: &MessagesRequest,
-    ) -> Result<MessagesResponse, ApiError> {
-        AnthropicClient::create_message(self, request).await
+impl ModelClient for AnthropicClient {
+    async fn create(&self, request: &Request) -> Result<Response, ApiError> {
+        AnthropicClient::create(self, request).await
     }
 }
 
@@ -41,16 +33,16 @@ impl MessagesClient for AnthropicClient {
 /// Observers run synchronously and must not panic or expose raw tool data.
 pub enum AgentEvent<'a> {
     AssistantText(&'a str),
-    /// About to send an inference request carrying this many history messages.
+    /// About to send an inference request carrying this many history items.
     Request(usize),
     /// A received reply, before validation.
-    Response(&'a MessagesResponse),
+    Response(&'a Response),
     Tool(ToolEvent<'a>),
 }
 
 pub struct Agent<C> {
     client: C,
-    request: MessagesRequest,
+    request: Request,
     tools: Option<(ToolRegistry, ToolContext)>,
 }
 
@@ -61,7 +53,7 @@ impl Agent<ResponsesClient> {
     pub fn with_tools(
         client: ResponsesClient,
         model: impl Into<String>,
-        max_tokens: u32,
+        max_output_tokens: u32,
         registry: ToolRegistry,
         context: ToolContext,
     ) -> Result<Self, ApiError> {
@@ -70,38 +62,45 @@ impl Agent<ResponsesClient> {
                 "tool loop needs a nonempty registry",
             ));
         }
-        let mut agent = Self::new(client, model, max_tokens);
+        let mut agent = Self::new(client, model, max_output_tokens);
         agent.tools = Some((registry, context));
         Ok(agent)
     }
 }
 
-impl<C: MessagesClient> Agent<C> {
-    pub fn new(client: C, model: impl Into<String>, max_tokens: u32) -> Self {
+impl<C: ModelClient> Agent<C> {
+    pub fn new(client: C, model: impl Into<String>, max_output_tokens: u32) -> Self {
         Self {
             client,
-            request: MessagesRequest {
+            request: Request {
                 model: model.into(),
-                max_tokens,
-                messages: Vec::new(),
+                instructions: None,
+                max_output_tokens,
+                input: Vec::new(),
             },
             tools: None,
         }
     }
 
-    pub fn history(&self) -> &[Message] {
-        &self.request.messages
+    /// The system prompt sent with every request (#55). It lives outside
+    /// history, so `/compact`, `/new` and `/resume` keep it.
+    pub fn set_instructions(&mut self, instructions: impl Into<String>) {
+        self.request.instructions = Some(instructions.into());
     }
 
-    /// Drop everything after the first `len` messages: back to an earlier
+    pub fn history(&self) -> &[Item] {
+        &self.request.input
+    }
+
+    /// Drop everything after the first `len` items: back to an earlier
     /// complete state, e.g. before a turn cancelled with Esc (#40).
     pub fn truncate_history(&mut self, len: usize) {
-        self.request.messages.truncate(len);
+        self.request.input.truncate(len);
     }
 
     /// Continue a saved session (#41). History is native to one wire protocol.
-    pub fn set_history(&mut self, messages: Vec<Message>) {
-        self.request.messages = messages;
+    pub fn set_history(&mut self, items: Vec<Item>) {
+        self.request.input = items;
     }
 
     /// Empty when tools are off.
@@ -123,16 +122,16 @@ impl<C: MessagesClient> Agent<C> {
     /// One inference request; only it is dropped on cancellation.
     async fn infer(
         &self,
-        pending: &MessagesRequest,
+        pending: &Request,
         cancellation: &Cancellation,
-    ) -> Result<MessagesResponse, ApiError> {
+    ) -> Result<Response, ApiError> {
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(ApiError::Cancelled),
             reply = async {
                 match &self.tools {
-                    Some((registry, _)) => self.client.create_tool_message(pending, registry).await,
-                    None => self.client.create_message(pending).await,
+                    Some((registry, _)) => self.client.create_with_tools(pending, registry).await,
+                    None => self.client.create(pending).await,
                 }
             } => reply,
         }
@@ -148,44 +147,34 @@ impl<C: MessagesClient> Agent<C> {
         note: &str,
         cancellation: Cancellation,
         events: &mut impl FnMut(AgentEvent<'_>),
-    ) -> Result<MessagesResponse, ApiError> {
-        if self.request.messages.is_empty() {
+    ) -> Result<Response, ApiError> {
+        if self.request.input.is_empty() {
             return Err(ApiError::InvalidInput("nothing to compact yet"));
         }
         let mut pending = self.request.clone();
-        pending.messages.push(Message::user(prompt));
-        events(AgentEvent::Request(pending.messages.len()));
+        pending.input.push(user_message(prompt));
+        events(AgentEvent::Request(pending.input.len()));
         let reply = self.infer(&pending, &cancellation).await?;
         events(AgentEvent::Response(&reply));
-        reply.validate_assistant_message()?;
-        let text = reply
-            .content
-            .iter()
-            .any(|block| matches!(block, ContentBlock::Text(text) if !text.text.trim().is_empty()));
-        if !text
-            || reply
-                .content
-                .iter()
-                .any(|block| matches!(block, ContentBlock::ToolUse(_)))
-            || !responses::tool_calls(&reply.content)?.is_empty()
+        reply.validate()?;
+        if !output_text(&reply.output).any(|text| !text.trim().is_empty())
+            || !responses::tool_calls(&reply.output)?.is_empty()
         {
             return Err(ApiError::InvalidResponse(
                 "the summary must be text only; history is unchanged",
             ));
         }
-        if reply.stop_reason.as_deref() != Some("end_turn") {
+        if reply.status != "completed" {
             return Err(ApiError::InvalidResponse(
                 "the summary was cut off (raise max_tokens); history is unchanged",
             ));
         }
-        self.request.messages = vec![Message::user(note), reply.clone().into_message()];
+        self.request.input = vec![user_message(note)];
+        self.request.input.extend(reply.output.iter().cloned());
         Ok(reply)
     }
 
-    pub async fn send_message(
-        &mut self,
-        text: impl Into<String>,
-    ) -> Result<MessagesResponse, ApiError> {
+    pub async fn send_message(&mut self, text: impl Into<String>) -> Result<Response, ApiError> {
         self.send_message_with_cancellation(text, Cancellation::default())
             .await
     }
@@ -197,7 +186,7 @@ impl<C: MessagesClient> Agent<C> {
         &mut self,
         text: impl Into<String>,
         cancellation: Cancellation,
-    ) -> Result<MessagesResponse, ApiError> {
+    ) -> Result<Response, ApiError> {
         self.send_message_with_events(text, cancellation, &mut |_| {})
             .await
     }
@@ -209,50 +198,31 @@ impl<C: MessagesClient> Agent<C> {
         text: impl Into<String>,
         cancellation: Cancellation,
         events: &mut impl FnMut(AgentEvent<'_>),
-    ) -> Result<MessagesResponse, ApiError> {
+    ) -> Result<Response, ApiError> {
         let text = text.into();
         if text.trim().is_empty() {
             return Err(ApiError::InvalidInput("message must not be blank"));
         }
-        if self.request.model.trim().is_empty() || self.request.max_tokens == 0 {
+        if self.request.model.trim().is_empty() || self.request.max_output_tokens == 0 {
             return Err(ApiError::Configuration(
                 "turn needs a model and positive token limit",
             ));
         }
         let mut pending = self.request.clone();
-        pending.messages.push(Message::user(text));
-        let mut seen = HashSet::new();
-        for message in &self.request.messages {
-            seen.extend(
-                responses::tool_calls(&message.content)?
-                    .into_iter()
-                    .map(|c| c.call_id),
-            );
-        }
+        pending.input.push(user_message(text));
+        let mut seen: HashSet<String> = responses::tool_calls(&self.request.input)?
+            .into_iter()
+            .map(|call| call.call_id)
+            .collect();
         loop {
-            events(AgentEvent::Request(pending.messages.len()));
+            events(AgentEvent::Request(pending.input.len()));
             // Only inference is dropped on cancellation, never dispatch/cleanup.
             let reply = self.infer(&pending, &cancellation).await?;
             events(AgentEvent::Response(&reply));
-            reply.validate_assistant_message()?;
-            if reply.stop_reason.as_deref() == Some("tool_use")
-                || reply
-                    .content
-                    .iter()
-                    .any(|block| matches!(block, ContentBlock::ToolUse(_)))
-            {
-                return Err(ApiError::InvalidResponse(
-                    "Anthropic tool use is not supported",
-                ));
-            }
-            if reply.content.is_empty() {
-                return Err(ApiError::InvalidResponse(
-                    "assistant response has no content",
-                ));
-            }
-            let calls = responses::tool_calls(&reply.content)?;
+            reply.validate()?;
+            let calls = responses::tool_calls(&reply.output)?;
             if calls.is_empty() {
-                pending.messages.push(reply.clone().into_message());
+                pending.input.extend(reply.output.iter().cloned());
                 self.request = pending;
                 return Ok(reply);
             }
@@ -270,10 +240,8 @@ impl<C: MessagesClient> Agent<C> {
             }
             let mut context = template.clone();
             context.cancellation = cancellation.clone();
-            for block in &reply.content {
-                if let ContentBlock::Text(block) = block {
-                    events(AgentEvent::AssistantText(&block.text));
-                }
+            for text in output_text(&reply.output) {
+                events(AgentEvent::AssistantText(text));
             }
             let results = registry
                 .dispatch_all_with_events(&calls, &context, &mut |event| {
@@ -281,8 +249,8 @@ impl<C: MessagesClient> Agent<C> {
                 })
                 .await;
             // No await between finalization and the complete-round commit.
-            pending.messages.push(reply.into_message());
-            pending.messages.push(responses::tool_outputs(results));
+            pending.input.extend(reply.output);
+            pending.input.extend(responses::tool_outputs(results));
             self.request = pending.clone();
             if cancellation.is_cancelled() {
                 return Err(ApiError::Cancelled);
@@ -309,23 +277,22 @@ mod cancellation_tests {
         cancellation: Cancellation,
         calls: Cell<usize>,
     }
-    impl MessagesClient for CancelOnReply {
-        async fn create_message(&self, _: &MessagesRequest) -> Result<MessagesResponse, ApiError> {
+    impl ModelClient for CancelOnReply {
+        async fn create(&self, _: &Request) -> Result<Response, ApiError> {
             unreachable!("tool-enabled test uses the registry seam")
         }
-        async fn create_tool_message(
+        async fn create_with_tools(
             &self,
-            _: &MessagesRequest,
+            _: &Request,
             _: &ToolRegistry,
-        ) -> Result<MessagesResponse, ApiError> {
+        ) -> Result<Response, ApiError> {
             self.calls.set(self.calls.get() + 1);
             // Cancellation races acceptance of a VALID reply, after select's
             // cancellation branch was polled. Dispatch must finalize even here.
             self.cancellation.cancel();
-            Ok(serde_json::from_value(json!({"id":"r", "type":"message", "role":"assistant",
-                "model":"m", "stop_reason":"end_turn", "usage":{"input_tokens":1,"output_tokens":1},
-                "content":[{"type":"__mr_pip_responses_item", "item":{
-                    "type":"function_call", "id":"fc", "call_id":"a", "name":"fake", "arguments":"{}"}}]})).unwrap())
+            Ok(serde_json::from_value(json!({"id":"r", "model":"m", "status":"completed",
+                "usage":{"input_tokens":1,"output_tokens":1},
+                "output":[{"type":"function_call", "id":"fc", "call_id":"a", "name":"fake", "arguments":"{}"}]})).unwrap())
         }
     }
 
@@ -373,11 +340,8 @@ mod cancellation_tests {
         assert_eq!(agent.client.calls.get(), 1);
         assert_eq!(starts.load(Ordering::SeqCst), 0);
         assert_eq!(agent.history().len(), 3);
-        let ContentBlock::Other(output) = &agent.history()[2].content[0] else {
-            panic!("native output expected")
-        };
         let result: Value =
-            serde_json::from_str(output["item"]["output"].as_str().unwrap()).unwrap();
+            serde_json::from_str(agent.history()[2]["output"].as_str().unwrap()).unwrap();
         assert_eq!(
             result,
             json!({"status":"interrupted", "output":null, "reason":"cancelled; not executed", "side_effects_uncertain":false})

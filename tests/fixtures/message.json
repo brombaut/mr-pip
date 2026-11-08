@@ -7,32 +7,49 @@
     {
       "type": "text",
       "text": "Checking the weather.",
-      "citations": [{ "type": "web_search_result_location", "url": "https://example.test/weather" }],
-      "future_text_metadata": { "nested": [1, true, null] }
-    },
-    {
-      "type": "tool_use",
-      "id": "toolu_weather",
-      "name": "get_weather",
-      "input": { "city": "London", "options": { "units": "celsius" } },
-      "future_tool_metadata": { "version": 2 }
+      "citations": [
+        {
+          "type": "web_search_result_location",
+          "url": "https://example.test/weather"
+        }
+      ],
+      "future_text_metadata": {
+        "nested": [
+          1,
+          true,
+          null
+        ]
+      }
     },
     {
       "type": "thinking",
       "thinking": "Private reasoning placeholder",
       "signature": "opaque-signature",
-      "future_metadata": [null, { "preserve": true }]
+      "future_metadata": [
+        null,
+        {
+          "preserve": true
+        }
+      ]
     },
     {
       "type": "future_block",
-      "payload": { "items": [1, "two", false] }
+      "payload": {
+        "items": [
+          1,
+          "two",
+          false
+        ]
+      }
     }
   ],
-  "stop_reason": "tool_use",
+  "stop_reason": "end_turn",
   "usage": {
     "input_tokens": 12,
     "output_tokens": 34,
     "cache_read_input_tokens": 7,
-    "future_usage": { "count": 1 }
+    "future_usage": {
+      "count": 1
+    }
   }
 }
