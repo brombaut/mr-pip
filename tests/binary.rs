@@ -135,6 +135,8 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
             // No flag at all: tools are on by default.
             let mut command = fake.command();
             if explicit {
+                // git missing from PATH must not fail startup (#58).
+                command.env("PATH", "/nonexistent");
                 command.args([std::ffi::OsStr::new("--workspace"), workspace.as_os_str()]);
             } else {
                 command.current_dir(&workspace);
@@ -178,6 +180,7 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
             let instructions = body["instructions"].as_str().unwrap();
             assert!(instructions.starts_with("You are Mr. Pip"));
             assert!(instructions.contains("# Tools\n") && instructions.contains(&place));
+            assert!(instructions.ends_with("\n- Git: not a git repository"));
             assert_eq!(body["tools"].as_array().unwrap().len(), 5);
             assert_eq!(body["tools"][0]["name"], "read_file");
             assert_eq!(body["tools"][1]["name"], "list_files");

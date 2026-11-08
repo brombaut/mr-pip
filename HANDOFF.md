@@ -82,7 +82,8 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   `input`. `ResponsesClient` sends them almost unchanged; `AnthropicClient`
   renames them and turns each reply into one assistant `message` item. The system
   prompt (`prompts/system.md`, plus `prompts/system-tools.md` with tools, plus
-  workspace/OS/date from `chat::system_prompt`) is `instructions`, so it lives
+  workspace/OS/date from `chat::system_prompt`, plus a startup git snapshot
+  from `chat::git_snapshot` with tools, #58) is `instructions`, so it lives
   outside history. Research notes are in `docs/system-prompts.md`.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as

@@ -185,7 +185,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => Agent::new(client, config.model, max_tokens),
             };
-            let prompt = chat::system_prompt(workspace.as_deref(), &session::today());
+            let mut prompt = chat::system_prompt(workspace.as_deref(), &session::today());
+            if let Some(workspace) = &workspace {
+                prompt += &chat::git_snapshot(workspace).await;
+            }
             agent.set_instructions(prompt);
             agent.set_history(history);
             run_chat(agent, &mut prompts, style, session, settings, stats).await

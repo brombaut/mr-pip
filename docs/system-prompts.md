@@ -38,9 +38,14 @@ formatting rules and their own tools.
 - `prompts/system-tools.md`: how to use the tools, approvals, testing, and
   destructive commands. Sent only when tools are on.
 - `chat::system_prompt` adds an `# Environment` section: the workspace (or a
-  line saying tools are off), the OS, and today's UTC date.
+  line saying tools are off), the OS, and today's UTC date. With tools on,
+  `chat::git_snapshot` (#58) adds git facts read once at startup: the branch,
+  `git status --short` and the last 5 commits, each capped at 2 KiB and marked as
+  a snapshot that won't update, or one "not a git repository" line. git runs
+  without a shell, without system/global git config or `MRPIP_API_KEY`, with a
+  1-second timeout per command.
 - It goes in `Request::instructions`, sent as `instructions` on the Responses
   API and as `system` on Anthropic. It isn't part of history, so `/compact`,
   `/new` and `/resume` keep it, and session logs don't store it.
 
-Not done yet: loading AGENTS.md/CLAUDE.md, and git status in the environment section.
+Not done yet: loading AGENTS.md/CLAUDE.md.

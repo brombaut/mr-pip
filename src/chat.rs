@@ -399,6 +399,88 @@ pub fn system_prompt(workspace: Option<&Path>, today: &str) -> String {
     )
 }
 
+/// Lines for the Environment section (#58), appended after `system_prompt`'s:
+/// a git snapshot of `workspace` taken once at startup. A missing git, a
+/// non-repo, or a slow repo is one line, never an error.
+pub async fn git_snapshot(workspace: &Path) -> String {
+    if git(workspace, &["rev-parse", "--is-inside-work-tree"])
+        .await
+        .as_deref()
+        != Some("true\n")
+    {
+        return "\n- Git: not a git repository".into();
+    }
+    let (branch, status, log) = tokio::join!(
+        git(workspace, &["branch", "--show-current"]),
+        git(workspace, &["status", "--short"]),
+        git(workspace, &["log", "--oneline", "-5"]),
+    );
+    let branch = branch.unwrap_or_default();
+    let status = status.unwrap_or_default();
+    let log = log.unwrap_or_default();
+    format!(
+        "\n- Git: a repository. This is a snapshot from session start; it won't update, so run git for the current state.
+- Current branch: {}
+- Status (`git status --short`):{}
+- Recent commits:{}",
+        match branch.trim() {
+            "" => "(detached HEAD)",
+            name => name,
+        },
+        match status.trim_end() {
+            "" => " clean".into(),
+            status => format!("\n{status}"),
+        },
+        match log.trim_end() {
+            "" => " none".into(),
+            log => format!("\n{log}"),
+        },
+    )
+}
+
+/// Run git without a shell, the way `code_search` runs rg: no system or global
+/// git config, no `MRPIP_API_KEY`, a short timeout. Stdout is cut to 2 KiB at a
+/// line break; `None` if git is missing, fails or is too slow.
+// ponytail: repo-local config can still run clean filters during `status`
+// (fsmonitor is turned off); drop `status` for untrusted repos if that matters.
+async fn git(workspace: &Path, args: &[&str]) -> Option<String> {
+    use crate::bash::capture;
+    use std::process::Stdio;
+    use tokio::{process::Command, time::timeout};
+    const LIMIT: usize = 2048;
+    let mut command = Command::new("git");
+    command
+        .env_remove("MRPIP_API_KEY")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+        .args(args)
+        .current_dir(workspace)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = command.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let run = async { (capture(stdout).await, child.wait().await) };
+    let ((mut bytes, _), status) = timeout(std::time::Duration::from_secs(1), run).await.ok()?;
+    if !status.ok()?.success() {
+        return None;
+    }
+    if bytes.len() > LIMIT {
+        bytes.truncate(
+            bytes[..LIMIT]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |i| i + 1),
+        );
+        bytes.extend_from_slice(b"(cut at 2 KiB)\n");
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Run one user turn. Every event goes to the session log, then `on_event`.
 /// The first failed write cancels the turn; `finish` reports it.
 pub async fn turn<C: ModelClient>(
@@ -727,6 +809,42 @@ mod tests {
         assert!(with.contains("- Workspace (tools run here): /work/demo\n"));
         assert!(!without.contains("# Tools") && !without.contains("Workspace"));
         assert!(without.contains("Tools are off"));
+    }
+
+    #[tokio::test]
+    async fn git_snapshot_shows_a_repo_and_one_line_for_a_non_repo() {
+        let dir = std::env::temp_dir().join(format!("mrpip-git-{}", std::process::id()));
+        let repo = dir.join("repo");
+        let plain = dir.join("plain");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&plain).unwrap();
+        let run = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        run(&["init", "-q", "-b", "trunk"]);
+        std::fs::write(repo.join("a.txt"), "one").unwrap();
+        run(&["add", "a.txt"]);
+        run(&["commit", "-q", "-m", "first commit"]);
+        std::fs::write(repo.join("a.txt"), "two").unwrap();
+        let snapshot = git_snapshot(&repo).await;
+        let not_repo = git_snapshot(&plain).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            snapshot.contains("snapshot from session start"),
+            "{snapshot}"
+        );
+        assert!(snapshot.contains("- Current branch: trunk\n"), "{snapshot}");
+        assert!(snapshot.contains("\n M a.txt\n"), "{snapshot}");
+        assert!(snapshot.ends_with(" first commit"), "{snapshot}");
+        assert_eq!(not_repo, "\n- Git: not a git repository");
     }
 
     #[test]
