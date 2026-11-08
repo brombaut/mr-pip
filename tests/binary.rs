@@ -98,6 +98,9 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
         body.get("tools").is_none(),
         "--no-tools must not advertise tools"
     );
+    let instructions = body["instructions"].as_str().unwrap();
+    assert!(instructions.starts_with("You are Mr. Pip"));
+    assert!(instructions.contains("Tools are off") && !instructions.contains("# Tools"));
 }
 
 #[tokio::test]
@@ -127,6 +130,7 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
         let workspace = fake.0.join("workspace");
         fs::create_dir(&workspace).unwrap();
         fs::write(workspace.join("fixture.txt"), "synthetic-🦀-marker").unwrap();
+        let place = format!("- Workspace (tools run here): {}\n", workspace.display());
         let output = tokio::task::spawn_blocking(move || {
             // No flag at all: tools are on by default.
             let mut command = fake.command();
@@ -170,6 +174,10 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
             .map(|request| request.body_json().unwrap())
             .collect();
         for body in &bodies {
+            // The system prompt goes with every request, with the tool rules.
+            let instructions = body["instructions"].as_str().unwrap();
+            assert!(instructions.starts_with("You are Mr. Pip"));
+            assert!(instructions.contains("# Tools\n") && instructions.contains(&place));
             assert_eq!(body["tools"].as_array().unwrap().len(), 5);
             assert_eq!(body["tools"][0]["name"], "read_file");
             assert_eq!(body["tools"][1]["name"], "list_files");

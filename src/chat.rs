@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io;
+use std::path::Path;
 use tokio::sync::{
     mpsc::{self, Receiver, Sender},
     oneshot,
@@ -369,6 +370,35 @@ const COMPACT_PROMPT: &str = include_str!("../prompts/compact.md").trim_ascii_en
 
 const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md").trim_ascii_end();
 
+const SYSTEM: &str = include_str!("../prompts/system.md").trim_ascii_end();
+
+const SYSTEM_TOOLS: &str = include_str!("../prompts/system-tools.md").trim_ascii_end();
+
+/// The system prompt (#55): `prompts/system.md`, the tool rules when tools are
+/// on (`workspace` is then where they run), and this session's environment.
+pub fn system_prompt(workspace: Option<&Path>, today: &str) -> String {
+    let place = match workspace {
+        Some(workspace) => format!(
+            "{SYSTEM_TOOLS}
+
+# Environment
+- Workspace (tools run here): {}",
+            workspace.display()
+        ),
+        None => "# Environment
+- Tools are off: you can't read files or run commands, so ask the user to paste what you need."
+            .into(),
+    };
+    format!(
+        "{SYSTEM}
+
+{place}
+- OS: {}
+- Today's date (UTC): {today}",
+        std::env::consts::OS
+    )
+}
+
 /// Run one user turn. Every event goes to the session log, then `on_event`.
 /// The first failed write cancels the turn; `finish` reports it.
 pub async fn turn<C: ModelClient>(
@@ -680,6 +710,24 @@ pub fn command<C: ModelClient>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_prompt_has_tool_rules_only_with_tools_and_always_the_environment() {
+        let with = system_prompt(Some(Path::new("/work/demo")), "2026-11-08");
+        let without = system_prompt(None, "2026-11-08");
+        for prompt in [&with, &without] {
+            assert!(prompt.starts_with("You are Mr. Pip"), "{prompt}");
+            assert!(
+                prompt.ends_with("- Today's date (UTC): 2026-11-08"),
+                "{prompt}"
+            );
+            assert!(prompt.contains(&format!("- OS: {}", std::env::consts::OS)));
+        }
+        assert!(with.contains("# Tools\n"));
+        assert!(with.contains("- Workspace (tools run here): /work/demo\n"));
+        assert!(!without.contains("# Tools") && !without.contains("Workspace"));
+        assert!(without.contains("Tools are off"));
+    }
 
     #[test]
     fn parse_tells_messages_commands_and_mistakes_apart() {

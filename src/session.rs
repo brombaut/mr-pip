@@ -235,6 +235,16 @@ fn sessions_dir() -> Result<PathBuf, SessionError> {
     Ok(dir)
 }
 
+/// Today's date in UTC, `YYYY-MM-DD`, for the system prompt (#55).
+pub fn today() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let stamp = utc_stamp(secs);
+    format!("{}-{}-{}", &stamp[..4], &stamp[4..6], &stamp[6..8])
+}
+
 /// `YYYYMMDD-HHMMSS` in UTC (Hinnant's civil-from-days), so ids sort by time.
 fn utc_stamp(secs: u64) -> String {
     let (days, rem) = ((secs / 86400) as i64, secs % 86400);

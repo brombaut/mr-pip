@@ -76,6 +76,14 @@ on Tokio, reqwest, serde and schemars, with rustix for Linux syscalls. It's
   `chat::Stats`, which `chat::turn` fills from events (tokens per answering
   model, tool outcomes); `/new` and `/resume` reset it, and a resumed session's
   logged `response` usage is shown separately. Per-model totals are there for #49.
+- **System prompt and history types** (#55, `src/api.rs`): internal types use
+  OpenAI Responses names. History is a list of raw Responses items
+  (`api::Item`), and `api::Request` has `instructions`, `max_output_tokens` and
+  `input`. `ResponsesClient` sends them almost unchanged; `AnthropicClient`
+  renames them and turns each reply into one assistant `message` item. The system
+  prompt (`prompts/system.md`, plus `prompts/system-tools.md` with tools, plus
+  workspace/OS/date from `chat::system_prompt`) is `instructions`, so it lives
+  outside history. Research notes are in `docs/system-prompts.md`.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
   `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
   `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that

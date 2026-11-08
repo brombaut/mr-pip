@@ -11,7 +11,7 @@ use mr_pip::{
     read_file::register_read_file,
     render::{Style, banner, short_path},
     responses::ResponsesClient,
-    session::Session,
+    session::{self, Session},
     terminal::{ChatOptions, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
 };
@@ -172,17 +172,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         (Api::Anthropic, None) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
             let mut agent = Agent::new(client, config.model, max_tokens);
+            agent.set_instructions(chat::system_prompt(None, &session::today()));
             agent.set_history(history);
             run_chat(agent, &mut prompts, style, session, settings, stats).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?;
+            let workspace = tools.as_ref().map(|(_, context)| context.workspace.clone());
             let mut agent = match tools {
                 Some((registry, context)) => {
                     Agent::with_tools(client, config.model, max_tokens, registry, context)?
                 }
                 None => Agent::new(client, config.model, max_tokens),
             };
+            let prompt = chat::system_prompt(workspace.as_deref(), &session::today());
+            agent.set_instructions(prompt);
             agent.set_history(history);
             run_chat(agent, &mut prompts, style, session, settings, stats).await
         }
