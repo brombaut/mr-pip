@@ -49,17 +49,17 @@ impl Style {
 }
 
 /// Pip, the orange tabby (#39), as half-block pixel art: two pixel rows per text
-/// row. O orange, D dark stripe, K eyes, P pink, W cream; anything else is empty.
+/// row. O orange, D dark stripe, K eyes and patch, P pink, W cream; anything else is empty.
 const PIP: [&str; 18] = [
     "..................",
     ".O..........O.....",
     ".OO........OO.....",
-    ".OPO.DDDD.OPO.....",
-    ".OOOOODDOOOOO.....",
-    "OOOOOOOOOOOOOO....",
+    ".OPO.DKDD.OPO.....",
+    ".OOOOODKOOOOO.....",
+    "OOOOOOOOKKKKOO....",
     "ODKKKOOOOKKKDO....",
-    "OOOOOWPPWOOOOO....",
-    "DOOOOWWWWOOOOD....",
+    "OOOOOWPPWKKKKO....",
+    "DOOOOWWWWOOOOK....",
     ".OOOOOWWOOOOO.....",
     "...OOOWWOOO.......",
     "..OODWWWWDOO......",
@@ -74,7 +74,7 @@ const PIP: [&str; 18] = [
 /// Without color the pixel art means nothing, so plain ASCII stands in.
 const PIP_ASCII: [&str; 5] = [
     r"   /\_/\",
-    r"  ( -.- )",
+    r"  ( -.# )",
     r"   > ^ <",
     r"  /     \",
     r" (  | |  )~",
@@ -622,6 +622,8 @@ mod tests {
     #[test]
     fn banner_puts_info_beside_pip_and_is_plain_without_color() {
         let info = ["Mr. Pip v1".to_string(), "model      m".to_string()];
+        assert!(PIP.iter().all(|row| row.len() == 18));
+        assert!(PIP_ASCII.iter().all(|row| row.len() < 12));
         let plain = banner(false, &info);
         assert!(!plain.contains('\x1b'));
         assert_eq!(plain.lines().count(), PIP_ASCII.len());
