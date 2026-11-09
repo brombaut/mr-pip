@@ -3,6 +3,8 @@ name = "mr-pip"
 version = "0.1.0"
 edition = "2024"
 publish = false
+repository = "https://github.com/brombaut/mr-pip"
+description = "A small terminal coding agent"
 
 [[bin]]
 name = "mrpip"
@@ -20,3 +22,12 @@ htmd = "0.5.6"
 
 [dev-dependencies]
 wiremock = "0.6"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
+
+[package.metadata.dist]
+# publish = false keeps it off crates.io; dist still releases the binary (#52).
+dist = true

@@ -55,6 +55,13 @@ htmd for `web_fetch`. It's
   inputs/outcomes plus API request/response metadata, as one JSON line each on
   stderr. `bash` and `rg` children run without `MRPIP_API_KEY`
   (`tests/tool_env.rs`, a separate binary because it mutates the env).
+- **Releases** (#52, in progress): cargo-dist 0.34 (`dist-workspace.toml`,
+  generated `.github/workflows/release.yml`; regenerate with `dist generate`,
+  don't hand-edit). Pushing a `vX.Y.Z` tag matching `Cargo.toml` builds static
+  `x86_64`/`aarch64-unknown-linux-musl` binaries on native runners and makes a
+  GitHub Release with a shell installer and an npm package tarball. npm
+  *publishing* is not enabled yet (needs the name/scope and an `NPM_TOKEN`
+  secret). `mrpip --version` prints the version.
 - **Saved sessions** (#41, `src/session.rs`): every chat is appended live to
   `~/.mrpip/sessions/<id>.jsonl` (dir `0700`, files `0600`, never the key), one
   JSON event per line, recorded by `chat::turn`/`chat::finish`. `turn` lines carry
