@@ -107,6 +107,23 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
     assert!(!instructions.contains("user-wide-rule"));
 }
 
+#[test]
+fn version_prints_without_credentials() {
+    for flag in ["--version", "-V"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
+            .arg(flag)
+            .env_remove("MRPIP_API_KEY")
+            .env("HOME", "/nonexistent-mrpip-home")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("mrpip {}\n", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
 #[tokio::test]
 #[cfg(target_os = "linux")]
 async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
