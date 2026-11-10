@@ -9,6 +9,9 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 # The installers to generate for each app
 installers = ["shell", "npm"]
+# Publish the npm package (unscoped `mr-pip`) from CI; needs the NPM_TOKEN repo secret.
+# Prerelease tags (e.g. v0.2.0-rc.1) make a GitHub prerelease and skip npm.
+publish-jobs = ["npm"]
 # Linux only: the tools need openat2. musl builds are static, so they run on any distro (#52).
 targets = ["aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
 # Path that installers should place binaries in

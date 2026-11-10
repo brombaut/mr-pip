@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 repository = "https://github.com/brombaut/mr-pip"
 description = "A small terminal coding agent"
+license = "MIT"
 
 [[bin]]
 name = "mrpip"

@@ -37,3 +37,7 @@ Then create `~/.mrpip/config` with your endpoint, key and model, and run `mrpip`
 - [docs/reference.md](docs/reference.md): setup, configuration, each tool's exact behavior and safety boundary, and the session log format.
 - [PLAN.md](PLAN.md): design decisions and where the project is heading.
 - [Geoffrey Huntley's workshop](https://ghuntley.com/agent/): where it all started.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
