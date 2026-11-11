@@ -7,7 +7,7 @@ The in-depth docs: setup, configuration, each tool's exact behavior and safety b
 A working terminal coding agent. Inference is configured by **wire protocol, not
 provider** ([#34](https://github.com/brombaut/mr-pip/issues/34)): OpenAI Responses or
 Anthropic Messages. **`read_file`, recursive `list_files`, `code_search` (ripgrep),
-and approval-gated `bash` and `edit_file` are on by default** on the
+and approval-gated `bash`, `edit_file` and `web_fetch` are on by default** on the
 Responses protocol, on Linux (kernel 5.6+). `--no-tools`, or `api = anthropic`,
 makes chat text-only.
 Every session is saved and can be resumed (see Saved sessions below).
@@ -44,6 +44,7 @@ Every session is saved and can be resumed (see Saved sessions below).
    model = "gpt-5"
    # api = "anthropic"   # default: responses (OpenAI Responses API)
    # max_tokens = 8192    # default: 4096
+   # context_window = 128000  # optional; set to your model's actual context window
    # sessions = off       # default: on (see "Saved sessions")
    # web_search = on      # default: off (see "`web_search`")
    ```
@@ -60,6 +61,11 @@ redirects), which must be HTTP(S) without embedded credentials, query, or
 fragment. `.env` files are ignored by Git but are **not** loaded by the
 application. During development, `cargo run --locked -- <flags>` runs the same
 binary from the checkout.
+
+`context_window` is an optional positive decimal token count used by `/usage`
+and the terminal status bar to show context fullness. It does not change the
+provider's limit, reserve tokens, or trigger automatic compaction; use `/compact`
+to summarize history when needed.
 
 The Responses client replays native output (including reasoning metadata) without
 duplicating displayed text, and rejects unsupported tool calls. Native history is
@@ -100,7 +106,8 @@ directories are skipped. They are read once, so restart after editing them.
 
 `web_fetch(url)` reads one web page so the model can check current docs, release
 notes and versions instead of guessing. It's a plain GET from your machine: no
-search service, key or quota, and it works with any provider. There is **no
+search service, separate API key or search quota. It is available with tools
+on the Responses protocol; Anthropic chat remains text-only. There is **no
 search**, so the model must already know the URL (docs.rs, crates.io, GitHub
 releases, official docs).
 
@@ -137,7 +144,8 @@ since it only reads.
 - Off by default because only some Responses servers run it. OpenAI's does; a
   server without it may return an HTTP error (shown as usual), or may ignore the
   tool silently. The OpenCode router currently drops it silently, so the model
-  answers without searching. `web_fetch` works everywhere, but needs a known URL.
+  answers without searching. `web_fetch` does not need hosted-search support,
+  but still needs tools on the Responses protocol and a known URL.
 
 ### `bash` and the approval prompt (#14, #15)
 
@@ -222,13 +230,15 @@ with paths relative to the workspace. It's read-only and isn't confirmed, like
 Tool activity is always visible on **stderr**: one `tool:` line per requested call,
 followed by a `result:` or `error:` line. `read_file`/`list_files` show only the
 requested path (JSON-quoted, terminal controls neutralized); success shows a byte
-or entry count, never file contents or listing entries. Other inputs and unknown
-tool names are redacted. Failures/rejections show status with details withheld;
+or entry count, never file contents or listing entries. `edit_file` shows its
+path, and `web_fetch` shows its URL. Other inputs and unknown tool names are
+redacted. Failures/rejections show status with details withheld;
 interruptions distinguish not-executed calls and report uncertain side effects,
 without printing partial output or free-form reasons. This is a path/result-only
-display, **not complete auditing, secret detection, or approval**: paths themselves
-may be sensitive, and ordinary assistant text may quote private data. Intermediate
-assistant text appears on stdout before tool dispatch; the final reply follows as
+display (plus web-fetch URLs), **not complete auditing, secret detection, or
+approval**: paths and URLs themselves may be sensitive, and ordinary assistant
+text may quote private data. Intermediate assistant text appears on stdout before
+tool dispatch; the final reply follows as
 usual. Raw tool inputs/results and native metadata are not dumped to the terminal.
 
 To live-test the actual binary safely, using only a fresh synthetic fixture:
@@ -303,6 +313,7 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   | `/config` | show the active settings and session id; the key is never among them |
   | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history. No cost: there's no reliable price source |
   | `/tools` | each tool with a one-line description, whether it asks first, its limits and this session's calls (ok, failed, denied, interrupted); or why tools are off |
+  | `/compact` | ask the current model to summarize the conversation and replace history with the summary, freeing context |
   | `/exit` (`/quit`) | quit |
 
   To send a message that starts with `/`, type `//`: one slash is removed. An
@@ -329,13 +340,22 @@ this smoke deliberately does not log live credentials, prompts, or native metada
 - All assistant text blocks are displayed, including intermediate tool-call replies.
   Terminal control characters in replies and errors are replaced for safe display;
   tool diagnostics use the path/result-only policy above. Original content,
-  structured metadata, and other blocks remain intact in history. History is not
-  compacted, so long conversations consume increasing context and can
-  eventually exceed the model's limit.
+  structured metadata, and other blocks remain intact in history until you
+  use `/compact` or start a new session. There is no automatic compaction, so
+  long conversations can eventually exceed the model's limit.
+- **`/compact`** (#46) makes one inference request with the current history and
+  a summary prompt, using the current model and output budget. A complete,
+  nonempty text reply replaces history with a note and the summary; system and
+  project instructions stay unchanged. Tool calls are not executed during
+  compaction. Empty history, API errors, cancellation, invalid replies and
+  truncated summaries leave history unchanged. The request consumes provider
+  quota and must still fit the model's context limit, so compact before you hit it.
+  With sessions on, the replacement is logged as a `compact` event; earlier
+  records remain on disk, but resume uses the replacement history.
 
-The client uses the Messages API directly, sets timeouts, refuses redirects, and
-returns typed errors. Offline tests use local mocks and injected clients to cover
-HTTP handling, complete chat turns, failures, and cancellation without an API key.
+The inference clients use the configured Responses or Messages API directly,
+set timeouts, refuse redirects, and return typed errors. Offline tests use local
+mocks and injected clients to cover HTTP handling, complete chat turns, failures, and cancellation without an API key.
 A live two-turn session has been verified on the Responses protocol (OpenCode
 router), including recall of prior input and clean EOF exit. The Anthropic protocol has not been
 live-tested against a real server.
@@ -494,10 +514,11 @@ That means bash commands and output, file contents, edit text and search results
 **are printed** to stderr. Control characters show as `�`. The normal `tool:` and
 `result:` lines still appear.
 
-The API key is never logged. It only lives in the HTTP client, and `bash` and
-`code_search` run without `MRPIP_API_KEY` in their environment, so an approved
-`env` can't print it. Workspace files that hold secrets are a different matter:
-verbose prints whatever a tool reads.
+The harness does not include the configured API key or auth headers in its
+diagnostics. `bash` and `code_search` run without `MRPIP_API_KEY` in their
+environment. This is not credential isolation or secret filtering: an approved
+shell command can still read credentials from accessible files or other sources,
+and verbose output prints whatever a tool reads or returns.
 
 ### Saved sessions (#41)
 
@@ -507,10 +528,12 @@ appended as one JSON line the moment it happens, so a crash or Ctrl-C still
 leaves a complete log up to that point. On exit, mrpip prints
 `session saved: mrpip --resume <id>`.
 
-**The logs hold everything the model saw**: your messages, file contents, command
-output, edit text and search results. They never hold the API key or any auth
-header (a test checks this). The folder is created `0700` and each file `0600`;
-mrpip refuses to use a sessions folder other users can access. Set
+**The logs hold conversation and tool data**: your messages, file contents,
+command output, edit text and search results. They do not store the system prompt
+or loaded project instructions; resume uses the instructions loaded at startup.
+The configured API key and auth headers are not included in log metadata (a test
+checks this), but secrets present in messages or tool data are not filtered.
+The folder is created `0700` and each file `0600`; mrpip refuses to use a sessions folder other users can access. Set
 `sessions = off` (or `MRPIP_SESSIONS=off`) to save nothing.
 
 Every line has `ts` (Unix milliseconds) and `type`:
@@ -527,11 +550,14 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`) |
 | `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
 | `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `items`: the history this turn committed, as Responses items |
+| `compact` | `items`: the complete replacement history after successful `/compact` |
 
 `mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
-every `turn`'s `messages` as history, so failed turns are logged but never
-resent. The saved `api` must match: native history is bound to one protocol. A
-session that used tools can't be resumed with `--no-tools`. The model may change.
+each `turn`'s committed `items` as history. A `compact` event replaces the
+accumulated history with its `items`; later turns append to it. Failed or
+cancelled turns may retain completed tool rounds, and those committed items are
+replayed too, without re-executing the tools. The saved `api` must match: native
+history is bound to one protocol. A session that used tools can't be resumed with `--no-tools`. The model may change.
 
 For analysis, `jq` works directly:
 

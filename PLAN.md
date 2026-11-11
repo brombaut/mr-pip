@@ -19,16 +19,23 @@ operations platform. This decision does not remove runtime features or the teste
 
 ## Approved direction and current status (#21, #22)
 
-This plan is the source of truth. (The earlier DESIGN.md and PLAN_REVIEW.md
-drafts were removed in #45; they are in git history.)
+This plan records the approved design constraints and acceptance criteria.
+For current behavior and setup, use [docs/reference.md](docs/reference.md); for
+a development handoff, see [HANDOFF.md](HANDOFF.md). Historical verification
+notes below name the code revisions they tested, not current open issues.
+(The earlier DESIGN.md and PLAN_REVIEW.md drafts were removed in #45; they are
+in git history.)
 
-**Existing:** tested, non-streaming terminal text chat with in-memory history.
+**Existing:** tested, non-streaming terminal chat with saved/resumable sessions,
+slash commands (including manual `/compact`), a terminal UI, startup git context
+and AGENTS.md/CLAUDE.md project instructions.
 Inference is configured by wire protocol, not provider (#34): `api`
 (`responses` default | `anthropic`), `base_url`, `api_key`, `model`, from
 `MRPIP_*` env vars or a private `~/.mrpip/config` (#38). Tools are on by default (since 2026-11-07; `--no-tools` turns them off) for
-workspace-confined `read_file` and recursive `list_files` on the Responses
-protocol, plus `bash` and `edit_file`, which need terminal approval for every
-command or change (#14/#15/#16).
+workspace-confined `read_file`, recursive `list_files` and `code_search` on
+the Responses protocol, plus `bash`, `edit_file` and `web_fetch`, which need
+approval for every command, change or URL (#14/#15/#16/#59). Hosted
+`web_search` is optional and off by default (#54).
 Otherwise chat is text-only.
 Workspace defaults to the startup working directory; `--workspace PATH` selects
 another authorized directory.
@@ -45,8 +52,9 @@ outstanding; offline tests do not prove live access to that backend.
 marker returned and recalled, clean EOF, synthetic-only disposable workspace.
 #33's root-listing regression is fixed by listing artifact directories without
 recursing into .git/target/node_modules/.venv unless selected explicitly. #32
-remains open for visible, sanitized tool/intermediate-text events; no per-call
-terminal audit trail is claimed at this milestone.
+added visible, sanitized tool/intermediate-text events. Current display
+and verbose-output behavior are documented in the reference; this is not a
+complete terminal audit trail.
 
 **Required first tool target:** Ben approved OpenCode as the endpoint for now.
 OpenCode/Responses is REQUIRED for #9/#10 and actual-agent live verification with
@@ -69,8 +77,8 @@ mock tests also exercise the real read_file registry with explicit/default works
 matched success/path/missing results and next-request native reasoning replay.
 Ctrl-C signals cancellation and awaits dispatch/finalization; library callers must
 do the same, not drop an active turn. The actual read-only live test passed.
-#24 remains open for real permission UI (#14) and shell cleanup (#15), not
-satisfied by fake confirmation/process-free tests.
+Real permission UI (#14), shell cleanup (#15), and the #24 cancellation gate
+are implemented and covered by actual-binary tests; see the acceptance table below.
 
 ## Narrow inference boundary (#21, #34)
 
@@ -113,8 +121,8 @@ resent through the selected adapter on every inference call.
   exact IDs/order, native reasoning replay, malformed/API failures, and the
   cancellation/history contract below. Preserve both text backends.
 - Live-verify the actual mrpip agent's safe read-only tool round-trip with #11
-  through `--opencode`, including native continuation. Text-only smoke tests and
-  fake handlers do not satisfy live tool acceptance.
+  through the configured OpenCode `base_url`, including native continuation.
+  Text-only smoke tests and fake handlers do not satisfy live tool acceptance.
 
 If Anthropic tools are added later, their separate contract uses user-message
 `tool_result` blocks matched by `tool_use_id` (`is_error: true` for failures).
@@ -196,7 +204,9 @@ before enabling the relevant tool, not as a later hardening exercise.
 | Done; live verified | #14/#15 Confirmation + `bash(command)` | Terminal `y`/`yes`-only approval after the prompt shows (type-ahead discarded; EOF unavailable; Ctrl-C/abandoned prompts never approve). `bash -c` in workspace cwd, stdin closed, own process group, 300 s timeout, 32 KiB/stream cap with truncation flags. `success`/`failed` (nonzero or missing exit code)/`interrupted` with streams and status kept separate. Group killed and reaped on timeout, cancel and after exit. Actual-binary Ctrl-C test: exit <5 s, shell and descendant dead. |
 | Done; live verified | #16 `edit_file(path, old_str, new_str)` | Confined (pinned openat2, no symlinks) and confirmed. Exactly one match; empty `old_str` creates only a missing file (O_EXCL, parent must exist). UTF-8 files ≤1 MiB, checked before asking. Re-checked after approval; a change made meanwhile aborts. Single-rename mutation boundary, permissions preserved, no temp file left on failure. |
 | Done; live verified | #18 `code_search(pattern, path?, file_type?, case_sensitive?)` | `rg` with no shell, `--no-config`, `--regexp=` and cwd set to the pinned workspace fd; `path` checked by the shared confined policy. rg's walk skips hidden, ignored and binary files and doesn't follow symlinks. 500-column lines, a 32 KiB whole-line cap with `truncated`, 30 s timeout. No match = success with `match_count: 0`; rg errors are recoverable. |
-| #19/#20 | diagnostics, release checks | Useful tool/result/error display and final verification. |
+| Done | #19/#20 diagnostics, release checks | Redacted tool/result/error display, opt-in verbose diagnostics, and synthetic end-to-end verification; see the reference. |
+| Done | #46 `/compact`; #57 project instructions; #58 git snapshot | Manual summary-based history replacement with session replay support; startup instructions and git context outside conversation history. |
+| Done | #59 `web_fetch` | Approval-gated HTTP(S) GET, bounded download/text output, HTML-to-Markdown conversion; see the reference for exact limits and network boundary. |
 
 ## Implementation boundaries and later ideas
 
@@ -206,7 +216,9 @@ needed. Existing modules cover config, API/Responses, agent, terminal,
 and tools; individual tool modules can follow as implemented. Configuration comes from
 `MRPIP_*` or `~/.mrpip/config`. Preserve the validated
 shared output-budget override and existing secret/control-character-safe display.
-Future verbose output must not leak credentials or private metadata.
+Verbose output is opt-in and includes private tool data; configured credentials
+and auth headers must not be included in diagnostic metadata. Tool-returned secrets
+are not filtered.
 
 Use [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) for minimal-loop
 ideas, [pi](https://github.com/earendil-works/pi) for interaction ideas, and
@@ -214,6 +226,8 @@ ideas, [pi](https://github.com/earendil-works/pi) for interaction ideas, and
 product direction. Ideas, not blueprints; check licenses before reusing code.
 None requires a generalized provider layer or worker abstractions now.
 
-Deferred until a concrete need: streaming, context compaction, AGENT.md loading,
-persistent memory, subagents/model routing, MCP, and polished TUI/web UI. Build the
-small useful single-agent workflow first.
+Deferred until a concrete need: streaming, automatic context compaction,
+persistent memory beyond saved sessions and project instructions, subagents/model
+routing, MCP, and a web UI. Manual `/compact`, AGENTS.md/CLAUDE.md loading, saved
+sessions, and the terminal UI already exist. Keep the single-agent workflow small
+and useful before adding worker architecture.

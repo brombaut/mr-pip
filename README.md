@@ -20,7 +20,7 @@ The real Pip is a ginger cat with one eye, firm opinions, and no interest in you
 - 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL. No search service or API key needed; he just needs to know where to look.
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.
-- ⌨️ **Slash commands.** `/help`, `/new`, `/resume`, `/sessions`, `/model`, `/config`, `/usage`, `/tools` and `/exit`.
+- ⌨️ **Slash commands.** `/help`, `/new`, `/resume`, `/sessions`, `/model`, `/config`, `/usage`, `/tools`, `/compact` and `/exit`.
 - 🛑 **Change your mind.** Press **Esc** mid-turn to cancel. Your message comes back to edit and resend.
 - 🐈 **Look good doing it.** Pip greets you at startup, a spinner shows what he's up to, and each turn ends with a token count. Markdown replies are styled, and the input line has editing and history.
 

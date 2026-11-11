@@ -1,6 +1,6 @@
 # Handoff
 
-State of Mr. Pip (`mrpip`) as of 2026-11-07, for the next agent picking this up.
+State of Mr. Pip (`mrpip`) as of 2026-11-11, for the next agent picking this up.
 For the design, read [PLAN.md](PLAN.md). For behavior and safety notes, read
 [docs/reference.md](docs/reference.md). Issues are tracked at github.com/brombaut/mr-pip.
 
@@ -18,7 +18,9 @@ htmd for `web_fetch`. It's
 - **Config is by wire protocol, not provider** (#34). Settings come from
   `MRPIP_*` env vars, falling back to `~/.mrpip/config` (`key = value` lines,
   #38): `base_url`, `api_key` and `model` are required; `api` (`responses` or
-  `anthropic`) defaults to `responses`; `max_tokens` defaults to 4096. The file
+  `anthropic`) defaults to `responses`; `max_tokens` defaults to 4096. Optional
+  `context_window` enables context-fullness reporting in `/usage` and the status
+  bar; it does not change provider limits. The file
   is refused unless it's private (no group/other bits, like ssh). There's no
   provider default. `--opencode` was removed in #38. See `src/config.rs`.
 - **Tools are on by default** (2026-11-07); `--no-tools` turns them off and
@@ -55,14 +57,15 @@ htmd for `web_fetch`. It's
   inputs/outcomes plus API request/response metadata, as one JSON line each on
   stderr. `bash` and `rg` children run without `MRPIP_API_KEY`
   (`tests/tool_env.rs`, a separate binary because it mutates the env).
-- **Releases** (#52, in progress): cargo-dist 0.34 (`dist-workspace.toml`,
+- **Release automation** (#52): cargo-dist 0.34 (`dist-workspace.toml`,
   generated `.github/workflows/release.yml`; regenerate with `dist generate`,
   don't hand-edit). Pushing a `vX.Y.Z` tag matching `Cargo.toml` builds static
   `x86_64`/`aarch64-unknown-linux-musl` binaries on native runners and makes a
   GitHub Release with a shell installer, and CI publishes the unscoped `mr-pip`
   npm package (needs the `NPM_TOKEN` repo secret). Prerelease tags
   (`v0.2.0-rc.1`) make a GitHub prerelease and skip npm. MIT licensed.
-  `mrpip --version` prints the version. No public release yet: Ben is testing first.
+  `mrpip --version` prints the version. Check GitHub Releases/npm before
+  documenting a public install command; publication is not established by this file.
 - **Saved sessions** (#41, `src/session.rs`): every chat is appended live to
   `~/.mrpip/sessions/<id>.jsonl` (dir `0700`, files `0600`, never the key), one
   JSON event per line, recorded by `chat::turn`/`chat::finish`. `turn` lines carry
@@ -88,13 +91,19 @@ htmd for `web_fetch`. It's
   only frontend: input, spinner, prompts and printing. A second frontend (e.g. a
   GUI) would call the same functions; there's no server or protocol yet.
 - **Slash commands** (#44, `parse`/`command` in `src/chat.rs`): `/help`, `/new`,
-  `/resume`, `/sessions`, `/model`, `/config`, `/usage`, `/tools`, `/exit`; `//` sends a literal `/`.
+  `/resume`, `/sessions`, `/model`, `/config`, `/usage`, `/tools`, `/compact`, `/exit`; `//` sends a literal `/`.
   Each is logged as a `command` line. `ChatOptions` owns the session, so `/new`
   and `/resume` can replace it; `chat::resume` holds the api/tools checks shared
-  with `--resume`. `/compact` is not done yet. `/usage` and `/tools` (#47) read
+  with `--resume`. `/usage` and `/tools` (#47) read
   `chat::Stats`, which `chat::turn` fills from events (tokens per answering
   model, tool outcomes); `/new` and `/resume` reset it, and a resumed session's
   logged `response` usage is shown separately. Per-model totals are there for #49.
+- **Compaction** (#46): `/compact` asks the current model for a summary in
+  one request and replaces history only on a complete, nonempty text reply. It
+  executes no tool calls and leaves history unchanged on failure or cancellation.
+  System instructions stay outside history. A session `compact` event stores the
+  replacement history for resume; earlier log records remain on disk. There is no
+  automatic compaction. See `Agent::compact` and the reference docs.
 - **System prompt and history types** (#55, `src/api.rs`): internal types use
   OpenAI Responses names. History is a list of raw Responses items
   (`api::Item`), and `api::Request` has `instructions`, `max_output_tokens` and
@@ -107,9 +116,10 @@ htmd for `web_fetch`. It's
   `chat::project_instructions` with tools, #57) is `instructions`, so it lives
   outside history. Research notes are in `docs/system-prompts.md`.
 - **Display rules**: tool activity goes to stderr. Paths are shown only for
-  `read_file`, `list_files` and `edit_file`. All other inputs and outputs show as
-  `[redacted]` or as counts. Keep it that way without `--verbose`: tests assert that
-  nothing private leaks.
+  `read_file`, `list_files` and `edit_file`; `web_fetch` shows its URL. Other
+  inputs are redacted and outputs show only counts or status. Keep it that way
+  without `--verbose`: tests check that private tool contents are not displayed.
+  Paths, URLs and ordinary assistant text may still contain sensitive data.
 
 ## How to build and check
 
@@ -133,7 +143,8 @@ OpenCode router that's `base_url = "http://127.0.0.1:8787/v1"`, `model = "auto"`
 printf 'Use code_search to find X\n' | ./target/debug/mrpip --workspace /tmp/scratch-ws
 ```
 
-The OpenCode router was verified live for chat and for each of the five tools.
+Historical live checks are recorded in [docs/reference.md](docs/reference.md).
+Do not infer live verification of newer tools from those earlier checks.
 
 ## Open work, in suggested order
 
@@ -148,9 +159,8 @@ merged on 2026-11-06, and #38 (installable CLI,
 frontend-neutral core and rendering lives in `src/render.rs`. #44's first set of
 slash commands landed the same day.
 
-1. **#46: `/compact`** (follow-up to #44): needs a design for summarizing native
-   Responses history.
-2. **#31: subagents.** Future work; design notes only.
+- **#31: subagents.** Future work; design notes only. `/compact` (#46) is
+  implemented; see above. Check the issue tracker for current priorities.
 
 ## Conventions and gotchas
 
@@ -168,6 +178,6 @@ slash commands landed the same day.
   - Every safety-relevant branch has a test. The adversarial tests (symlinks,
     traversal, prompt spoofing, Ctrl-C) are the point; don't weaken them.
 - **Tool count**: adding a tool means updating the declared-tool assertions in
-  `tests/binary.rs` (currently 5, or 6 with `web_search = on`), the `TOOLS` list in `src/render.rs`, and
+  `tests/binary.rs` (currently 6, or 7 with `web_search = on`), the `TOOLS` list in `src/render.rs`, and
   the usage text in `src/main.rs`.
 - **Credentials**: never print, echo or log them.
