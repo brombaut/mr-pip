@@ -196,10 +196,14 @@ pub(crate) fn live_prompt(above: &str, prompt: &str, below: &str) -> String {
     format!("{CLEAR_LIVE}{above}\n{below}\x1b[{rows}A\r{prompt}")
 }
 
-/// Reply text, neutralized first; with color, light markdown styling on top.
+/// Reply text, neutralized first; with color, markdown styling on top, laid
+/// out for the reply gutter. Without color it is the text as written.
 pub(crate) fn reply_text(style: Style, text: &str) -> String {
     let text = display_text(text);
-    if style.color { markdown(&text) } else { text }
+    match style.color {
+        true => markdown(&text, width().saturating_sub(2)),
+        false => text,
+    }
 }
 
 /// One reply message. On a terminal: a blank line, then Pip's orange `●` with
@@ -240,60 +244,235 @@ pub(crate) fn help_text(style: Style, text: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// Headings, bullets, `**bold**`, `` `code` `` and fenced blocks. Markers for
-/// bold and code are dropped; everything else is kept as written.
-/// ponytail: no nesting, tables, links or emphasis with `_`/`*`.
-fn markdown(text: &str) -> String {
-    const CODE: &str = "\x1b[38;5;180m";
-    let mut out = Vec::new();
-    let mut fenced = false;
-    for line in text.split('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
+/// Terminal columns, read fresh for every draw so resizes are picked up.
+pub(crate) fn width() -> usize {
+    rustix::termios::tcgetwinsize(io::stderr()).map_or(80, |size| size.ws_col.max(1).into())
+}
+
+const CODE: &str = "\x1b[38;5;180m";
+
+/// The styled subset (#66), applied only with color; everything else is kept
+/// as written. Block: `#` headings, `-`/`*`/`+` bullets (marker by depth),
+/// `>` quotes, `---` rules, fenced code and GitHub tables. Inline: `**bold**`,
+/// `` `code` `` and `[text](url)`. Input is already neutralized, so the only
+/// escapes in the output are the fixed SGR codes added here.
+/// ponytail: no `*`/`_` emphasis, numbered-list restyling, link titles or
+/// URLs containing `)`; those stay raw, add when replies need them.
+fn markdown(text: &str, width: usize) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (mut out, mut fenced, mut next) = (Vec::new(), false, 0);
+    while let Some(&line) = lines.get(next) {
+        next += 1;
+        if line.trim_start().starts_with("```") {
             fenced = !fenced;
             out.push(format!("{DIM}{line}{RESET}"));
-            continue;
-        }
-        if fenced {
+        } else if fenced {
             out.push(format!("{CODE}{line}{RESET}"));
-            continue;
-        }
-        if let Some(title) = trimmed.strip_prefix('#') {
-            out.push(format!(
-                "{ACCENT}{}{RESET}",
-                title.trim_start_matches('#').trim_start()
-            ));
-            continue;
-        }
-        let indent = &line[..line.len() - trimmed.len()];
-        let body = match trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
+        } else if let Some(&delimiter) = lines.get(next)
+            && line.contains('|')
+            && is_delimiter(delimiter)
+            && cells(line).len() == cells(delimiter).len()
         {
-            Some(rest) => format!("{indent}• {rest}"),
-            None => line.to_owned(),
-        };
-        let (mut styled, mut bold, mut code) = (String::new(), false, false);
-        let mut rest = body.as_str();
-        while let Some(c) = rest.chars().next() {
-            if !code && rest.starts_with("**") {
-                bold = !bold;
-                styled += if bold { "\x1b[1m" } else { "\x1b[22m" };
-                rest = &rest[2..];
-            } else if c == '`' {
-                code = !code;
-                styled += if code { CODE } else { "\x1b[39m" };
-                rest = &rest[1..];
-            } else {
-                styled.push(c);
-                rest = &rest[c.len_utf8()..];
-            }
+            let rows = lines[next + 1..]
+                .iter()
+                .take_while(|row| row.contains('|'))
+                .count();
+            let body = &lines[next + 1..next + 1 + rows];
+            out.push(table(line, delimiter, body, width));
+            next += 1 + rows;
+        } else {
+            out.push(block_line(line, width));
         }
-        if bold || code {
-            styled += RESET;
-        }
-        out.push(styled);
     }
+    out.join("\n")
+}
+
+/// One line outside fences and tables.
+fn block_line(line: &str, width: usize) -> String {
+    let trimmed = line.trim_start();
+    let indent = &line[..line.len() - trimmed.len()];
+    if let Some(quoted) = trimmed.strip_prefix('>') {
+        let quoted = quoted.strip_prefix(' ').unwrap_or(quoted);
+        let inner = block_line(quoted, width.saturating_sub(2));
+        return format!("{indent}{DIM}│{RESET} {inner}");
+    }
+    if let Some(title) = trimmed.strip_prefix('#') {
+        return format!(
+            "{ACCENT}{}{RESET}",
+            title.trim_start_matches('#').trim_start()
+        );
+    }
+    let rule = trimmed.trim_end();
+    if rule.len() >= 3
+        && ['-', '*', '_']
+            .iter()
+            .any(|m| rule.chars().all(|c| c == *m))
+    {
+        return format!("{DIM}{}{RESET}", "─".repeat(width.min(40)));
+    }
+    let item = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|marker| trimmed.strip_prefix(marker));
+    match item {
+        // Nested items keep their indent and get a quieter marker per level.
+        Some(rest) => {
+            let bullet = ['•', '◦', '▪'][(indent.len() / 2).min(2)];
+            format!("{indent}{bullet} {}", inline(rest))
+        }
+        None => inline(line),
+    }
+}
+
+/// `**bold**`, `` `code` `` and `[text](url)`; unmatched markers style to the
+/// end of the line and never past it.
+fn inline(text: &str) -> String {
+    let (mut styled, mut bold, mut code) = (String::new(), false, false);
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if !code && rest.starts_with("**") {
+            bold = !bold;
+            styled += if bold { "\x1b[1m" } else { "\x1b[22m" };
+            rest = &rest[2..];
+        } else if c == '`' {
+            code = !code;
+            styled += if code { CODE } else { "\x1b[39m" };
+            rest = &rest[1..];
+        } else if !code
+            && c == '['
+            && let Some((label, url, len)) = link(rest)
+        {
+            // The URL stays visible: the label alone could hide where it goes.
+            styled += &match label == url {
+                true => format!("\x1b[4m{url}\x1b[24m"),
+                false => format!(
+                    "\x1b[4m{}\x1b[24m \x1b[38;5;75m({url})\x1b[39m",
+                    inline(label)
+                ),
+            };
+            rest = &rest[len..];
+        } else {
+            styled.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    if bold || code {
+        styled += RESET;
+    }
+    styled
+}
+
+/// `[label](url)` at the start of `rest`: the label, the URL and the bytes used.
+fn link(rest: &str) -> Option<(&str, &str, usize)> {
+    let close = rest.find("](")?;
+    let end = close + 2 + rest[close + 2..].find(')')?;
+    let (label, url) = (&rest[1..close], &rest[close + 2..end]);
+    let valid = !label.is_empty()
+        && !label.contains('[')
+        && !url.is_empty()
+        && !url.contains(char::is_whitespace);
+    valid.then_some((label, url, end + 1))
+}
+
+/// A table row's cells: outer pipes optional, `\|` is a literal pipe.
+fn cells(row: &str) -> Vec<String> {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = match row.strip_suffix('|') {
+        Some(inner) if !inner.ends_with('\\') => inner,
+        _ => row,
+    };
+    let (mut cells, mut cell) = (Vec::new(), String::new());
+    let mut chars = row.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                cell.push('|');
+            }
+            '|' => cells.push(std::mem::take(&mut cell)),
+            c => cell.push(c),
+        }
+    }
+    cells.push(cell);
+    cells.iter().map(|cell| cell.trim().to_owned()).collect()
+}
+
+/// The `|---|:--:|` row that makes the line above it a table header.
+fn is_delimiter(row: &str) -> bool {
+    row.contains('|')
+        && cells(row).iter().all(|cell| {
+            let dashes = cell.trim_start_matches(':').trim_end_matches(':');
+            !dashes.is_empty() && dashes.chars().all(|c| c == '-')
+        })
+}
+
+/// Columns on screen: our SGR codes take none.
+/// ponytail: one char = one column; wide characters misalign a table.
+fn visible_width(text: &str) -> usize {
+    let mut escape = false;
+    text.chars()
+        .filter(|&c| {
+            let hidden = escape || c == '\x1b';
+            escape = hidden && c != 'm';
+            !hidden
+        })
+        .count()
+}
+
+/// Aligned columns under a bold header (`--:` columns right-aligned). A table
+/// wider than `width` becomes one `header: value` block per row instead, so
+/// a narrow terminal never wraps a row into noise.
+/// ponytail: no cell wrapping; add it if stacked rows read worse than a grid.
+fn table(header: &str, delimiter: &str, rows: &[&str], width: usize) -> String {
+    let indent = &header[..header.len() - header.trim_start().len()];
+    let style = |row: &str| cells(row).iter().map(|cell| inline(cell)).collect();
+    let head: Vec<String> = style(header);
+    let right: Vec<bool> = cells(delimiter)
+        .iter()
+        .map(|cell| cell.ends_with(':') && !cell.starts_with(':'))
+        .collect();
+    let rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| {
+            // Short rows are padded and extra cells dropped, as GitHub does.
+            let mut row: Vec<String> = style(row);
+            row.resize(head.len(), String::new());
+            row
+        })
+        .collect();
+    let bold = |cell: &String| format!("\x1b[1m{cell}\x1b[22m");
+    let widths: Vec<usize> = (0..head.len())
+        .map(|column| {
+            let cells = rows.iter().map(|row| &row[column]).chain([&head[column]]);
+            cells.map(|cell| visible_width(cell)).max().unwrap_or(0)
+        })
+        .collect();
+    let total = indent.len() + widths.iter().sum::<usize>() + 2 * (head.len() - 1);
+    if total > width && !rows.is_empty() {
+        let record = |row: &Vec<String>| {
+            let fields = row.iter().zip(&head);
+            let lines = fields.map(|(cell, name)| format!("{indent}{}: {cell}", bold(name)));
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        return rows.iter().map(record).collect::<Vec<_>>().join("\n\n");
+    }
+    let line = |row: Vec<String>| {
+        let padded = row.iter().enumerate().map(|(column, cell)| {
+            let pad = " ".repeat(widths[column] - visible_width(cell));
+            match right[column] {
+                true => format!("{pad}{cell}"),
+                false => format!("{cell}{pad}"),
+            }
+        });
+        let line = padded.collect::<Vec<_>>().join("  ");
+        format!("{indent}{}", line.trim_end())
+    };
+    let dashes = widths.iter().map(|width| "─".repeat(*width)).collect();
+    let mut out = vec![
+        line(head.iter().map(bold).collect()),
+        format!("{DIM}{}{RESET}", line(dashes)),
+    ];
+    out.extend(rows.into_iter().map(line));
     out.join("\n")
 }
 
@@ -631,6 +810,104 @@ mod tests {
             )
             .contains("\x1b[2J")
         );
+    }
+
+    /// Strips the SGR codes `markdown` adds, leaving what the user reads.
+    fn plain(styled: &str) -> String {
+        let mut escape = false;
+        let visible = styled.chars().filter(|&c| {
+            let hidden = escape || c == '\x1b';
+            escape = hidden && c != 'm';
+            !hidden
+        });
+        visible.collect()
+    }
+
+    #[test]
+    fn tables_align_and_stack_when_too_wide() {
+        let text = "| Name | Count | Note |\n|:--|--:|---|\n| `a\\|b` | 3 | **x** |\n| long name | 12 |\nafter";
+        // Plain output is untouched: pipes stay pipe-friendly.
+        assert_eq!(reply_text(Style::default(), text), text);
+        let wide = markdown(text, 80);
+        assert_eq!(
+            plain(&wide),
+            "Name       Count  Note\n─────────  ─────  ────\na|b            3  x\nlong name     12\nafter"
+        );
+        assert!(wide.starts_with("\x1b[1mName\x1b[22m"));
+        // Too narrow for the grid: one `header: value` block per row.
+        assert_eq!(
+            plain(&markdown(text, 20)),
+            "Name: a|b\nCount: 3\nNote: x\n\nName: long name\nCount: 12\nNote: \nafter"
+        );
+        // No leading pipes, and an indented table keeps its indent.
+        assert_eq!(
+            plain(&markdown("  a | b\n  --|--\n  1 | 2", 80)),
+            "  a  b\n  ─  ─\n  1  2"
+        );
+        // Not tables: no delimiter row, a column mismatch, or inside a fence.
+        for raw in [
+            "| a | b |\n| 1 | 2 |",
+            "| a | b |\n|---|",
+            "a | b\n---",
+            "```\n|a|\n|-|\n```",
+        ] {
+            assert!(plain(&markdown(raw, 80)).contains('|'), "{raw}");
+        }
+        // A header with no rows, or at the very end of the text, is fine.
+        assert_eq!(plain(&markdown("|a|\n|-|", 0)), "a\n─");
+        assert_eq!(markdown("|a|", 80), "|a|");
+    }
+
+    #[test]
+    fn links_quotes_rules_and_nested_lists_are_styled() {
+        let see_at = |text: &str, width| plain(&markdown(text, width));
+        let see = |text: &str| see_at(text, 80);
+        assert_eq!(
+            markdown("see [the `docs`](https://x.y/z) now", 80),
+            "see \x1b[4mthe \x1b[38;5;180mdocs\x1b[39m\x1b[24m \x1b[38;5;75m(https://x.y/z)\x1b[39m now"
+        );
+        assert_eq!(see("[https://x.y](https://x.y)"), "https://x.y");
+        // Malformed or unsupported links stay exactly as written.
+        for raw in [
+            "[a](",
+            "[a]()",
+            "[](u)",
+            "[a] (u)",
+            "[a](u v)",
+            "a[1] = b(2)",
+            "`[a](u)`",
+        ] {
+            assert_eq!(see(raw), raw.replace('`', ""), "{raw}");
+        }
+        assert_eq!(see("[a] then [b](u)"), "[a] then b (u)");
+        assert_eq!(
+            see("- a\n  - b\n    + c\n      * d\n1. e"),
+            "• a\n  ◦ b\n    ▪ c\n      ▪ d\n1. e"
+        );
+        assert_eq!(see("> q **b**\n>> - nested\n>"), "│ q b\n│ │ • nested\n│ ");
+        assert_eq!(
+            see("---\n***\n--\n- - -"),
+            format!("{0}\n{0}\n--\n• - -", "─".repeat(40))
+        );
+        assert_eq!(see_at("---", 5), "─────");
+    }
+
+    #[test]
+    fn styling_never_passes_controls_through() {
+        let color = Style {
+            color: true,
+            ..Style::default()
+        };
+        let hostile = "| a\x1b]0;t\x07 | b |\n|---|---|\n| \x1b[2J | [x\x1b[1m](http://h/\x1b]8;;evil\x07) |\n> \u{9b}31m\r";
+        let styled = reply_text(color, hostile);
+        // Every ESC left is one of ours: a short SGR sequence, nothing else.
+        for (at, _) in styled.match_indices('\x1b') {
+            let code = &styled[at + 1..];
+            let end = code.find('m').unwrap();
+            assert!(code.starts_with('[') && end <= 9, "{code:?}");
+            assert!(code[1..end].chars().all(|c| c.is_ascii_digit() || c == ';'));
+        }
+        assert!(!styled.contains(['\x07', '\r', '\u{9b}']));
     }
 
     #[test]

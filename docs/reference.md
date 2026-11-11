@@ -300,8 +300,17 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   needs `extended-keys on`), Alt+Enter, or `\` then Enter, which works anywhere.
   Keys typed while a turn runs fill the next message
   and appear at its prompt; they can never answer an approval prompt, which
-  starts empty. Replies get light markdown styling (headings, bullets, bold,
-  inline code, fenced blocks). The terminal is in raw mode while mrpip runs
+  starts empty. Replies get markdown styling (#66): headings, bullets (nested ones
+  keep their indent, with a marker per level), bold, inline code, fenced
+  blocks, `>` quotes, `---` rules, `[text](url)` links (shown as underlined
+  text followed by the URL, never hidden behind it) and GitHub tables. A table
+  is drawn as aligned columns under a bold header (`--:` columns
+  right-aligned); one too wide for the terminal becomes a `header: value`
+  block per row instead. Anything else (`*emphasis*`, numbered lists, link
+  titles, malformed tables or links) is shown as written. Styling needs color:
+  with `NO_COLOR`, `TERM=dumb` or piped output, replies are printed exactly as
+  the model wrote them, tables included. Reply text is neutralized before it
+  is styled, so the only escape sequences are mrpip's own colors. The terminal is in raw mode while mrpip runs
   (Ctrl-C still works) and is restored on exit.
 - **Esc** while a turn runs cancels it (#40): the request is aborted and a running
   command is killed, using the same path as Ctrl-C, but mrpip keeps running and

@@ -6,7 +6,7 @@ use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     CLEAR_LIVE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, help_text,
-    live_prompt, prompt_text, reply_block, rule, running_label, short_path, status_bar,
+    live_prompt, prompt_text, reply_block, rule, running_label, short_path, status_bar, width,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -52,11 +52,6 @@ fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [Str
         place.join(" · "),
         options.stats.brief(settings["context_window"].as_u64()),
     ]
-}
-
-/// Terminal columns, read fresh for every draw so resizes are picked up.
-fn width() -> usize {
-    rustix::termios::tcgetwinsize(io::stderr()).map_or(80, |size| size.ws_col.max(1).into())
 }
 
 /// The chat input box (#53): a rule, the wrapped prompt line, a rule, the bar.
