@@ -21,6 +21,12 @@ pub(crate) const ACCENT: &str = "\x1b[1;38;5;208m";
 pub(crate) const USER: &str = "\x1b[1;38;5;75m";
 pub(crate) const DIM: &str = "\x1b[2m";
 pub(crate) const RESET: &str = "\x1b[0m";
+/// Keyword hues in the dim tool lines (#64), by meaning: a tool's name, a
+/// success, a failure, and "did not run or did not finish".
+const TOOL: &str = "36";
+const OK: &str = "32";
+const BAD: &str = "31";
+const WARN: &str = "33";
 /// Back to column 0 and erase to the end of the screen: with the cursor on the
 /// top row of the live region (spinner or prompt, then the status bar), this
 /// removes the whole region so normal output can print in its place (#53).
@@ -45,6 +51,16 @@ impl Style {
 
     pub(crate) fn paint(&self, code: &'static str) -> &'static str {
         if self.color { code } else { "" }
+    }
+
+    /// A fixed label inside a dim line: undimmed and colored, then back to dim.
+    /// Never for untrusted text; without color it is the word unchanged.
+    fn keyword(&self, hue: &str, word: &str) -> String {
+        if self.color {
+            format!("\x1b[22;{hue}m{word}\x1b[39;2m")
+        } else {
+            word.to_owned()
+        }
     }
 }
 
@@ -329,11 +345,11 @@ pub(crate) fn display_event(
             if style.tty {
                 write!(errors, "  ⎿ ")?;
             }
-            let name = TOOLS
+            let (name, hue) = TOOLS
                 .iter()
                 .find(|(tool, _)| *tool == call.name)
-                .map_or("[unrecognized tool]", |(tool, _)| tool);
-            write!(errors, "tool: {name}")?;
+                .map_or(("[unrecognized tool]", WARN), |(tool, _)| (*tool, TOOL));
+            write!(errors, "tool: {}", style.keyword(hue, name))?;
             let key = match call.name.as_str() {
                 "read_file" | "list_files" | "edit_file" => Some("path"),
                 // The user approves this exact URL anyway (#59).
@@ -372,7 +388,7 @@ pub(crate) fn display_event(
             }
             match outcome {
                 ToolOutcome::Success { output } => {
-                    write!(errors, "result: ok")?;
+                    write!(errors, "result: {}", style.keyword(OK, "ok"))?;
                     match call.name.as_str() {
                         "bash" => write!(errors, " (exit_code=0)")?,
                         "read_file" | "web_fetch" => {
@@ -399,24 +415,27 @@ pub(crate) fn display_event(
                 ToolOutcome::Failed { output } => {
                     // Numbers only: streams can contain anything.
                     let number = |key| output.get(key).and_then(|v| v.as_i64());
+                    write!(errors, "result: {}", style.keyword(BAD, "failed"))?;
                     match (number("exit_code"), number("signal")) {
-                        (Some(code), _) => writeln!(errors, "result: failed (exit_code={code})")?,
-                        (None, Some(signal)) => {
-                            writeln!(errors, "result: failed (signal={signal})")?
-                        }
+                        (Some(code), _) => writeln!(errors, " (exit_code={code})")?,
+                        (None, Some(signal)) => writeln!(errors, " (signal={signal})")?,
                         // web_fetch: the HTTP status, a number too.
                         (None, None) => match number("status") {
-                            Some(status) => writeln!(errors, "result: failed (status={status})")?,
-                            None => writeln!(errors, "result: failed")?,
+                            Some(status) => writeln!(errors, " (status={status})")?,
+                            None => writeln!(errors)?,
                         },
                     }
                 }
-                ToolOutcome::Error { .. } => {
-                    writeln!(errors, "error: tool failed (details withheld)")?
-                }
-                ToolOutcome::Rejected { .. } => {
-                    writeln!(errors, "result: rejected (details withheld)")?
-                }
+                ToolOutcome::Error { .. } => writeln!(
+                    errors,
+                    "{}: tool failed (details withheld)",
+                    style.keyword(BAD, "error")
+                )?,
+                ToolOutcome::Rejected { .. } => writeln!(
+                    errors,
+                    "result: {} (details withheld)",
+                    style.keyword(WARN, "rejected")
+                )?,
                 ToolOutcome::Interrupted {
                     reason,
                     side_effects_uncertain,
@@ -429,7 +448,8 @@ pub(crate) fn display_event(
                     };
                     writeln!(
                         errors,
-                        "result: {status} (side_effects_uncertain={side_effects_uncertain})"
+                        "result: {} (side_effects_uncertain={side_effects_uncertain})",
+                        style.keyword(WARN, status)
                     )?;
                 }
             }
@@ -718,6 +738,77 @@ mod tests {
         assert!(!loud.contains("private-reply-text"));
         // The normal redacted lines still appear alongside.
         assert!(loud.contains("tool: bash inputs=[redacted]"));
+    }
+
+    #[test]
+    fn tool_keywords_are_colored_by_meaning_and_plain_without_color() {
+        use crate::tools::ToolCall;
+        let lines = |style: Style| {
+            let mut call = ToolCall {
+                call_id: "c".into(),
+                name: "bash".into(),
+                arguments: json!({"command": "private-command"}).to_string(),
+            };
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let mut show =
+                |event: AgentEvent<'_>| display_event(event, style, &mut out, &mut err).unwrap();
+            show(AgentEvent::Tool(ToolEvent::Requested(&call)));
+            for outcome in [
+                ToolOutcome::Success { output: json!({}) },
+                ToolOutcome::Failed {
+                    output: json!({"exit_code": 2, "stderr": "private-stderr"}),
+                },
+                ToolOutcome::Error {
+                    message: "private-error".into(),
+                },
+                ToolOutcome::Rejected {
+                    reason: "private-denial".into(),
+                },
+                ToolOutcome::Interrupted {
+                    output: json!("private-partial"),
+                    reason: "private-reason".into(),
+                    side_effects_uncertain: true,
+                },
+                ToolOutcome::Interrupted {
+                    output: json!(null),
+                    reason: "cancelled; not executed".into(),
+                    side_effects_uncertain: false,
+                },
+            ] {
+                show(AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)));
+            }
+            call.name = "private-tool\u{1b}[31m".into();
+            show(AgentEvent::Tool(ToolEvent::Requested(&call)));
+            assert!(out.is_empty());
+            String::from_utf8(err).unwrap()
+        };
+        let tty = Style {
+            tty: true,
+            ..Style::default()
+        };
+        let plain = lines(tty);
+        assert!(!plain.contains('\x1b'), "{plain:?}");
+        let colored = lines(Style { color: true, ..tty });
+        assert!(!colored.contains("private-"), "{colored:?}");
+        for line in [
+            "\x1b[2m  ⎿ tool: \x1b[22;36mbash\x1b[39;2m inputs=[redacted]\x1b[0m\n",
+            "result: \x1b[22;32mok\x1b[39;2m (exit_code=0)\n",
+            "result: \x1b[22;31mfailed\x1b[39;2m (exit_code=2)\n",
+            "\x1b[22;31merror\x1b[39;2m: tool failed (details withheld)\n",
+            "result: \x1b[22;33mrejected\x1b[39;2m (details withheld)\n",
+            "result: \x1b[22;33minterrupted\x1b[39;2m (side_effects_uncertain=true)\n",
+            "result: \x1b[22;33mcancelled; not executed\x1b[39;2m (side_effects_uncertain=false)\n",
+            "tool: \x1b[22;33m[unrecognized tool]\x1b[39;2m inputs=[redacted]",
+        ] {
+            assert!(colored.contains(line), "{line:?} not in {colored:?}");
+        }
+        // Color adds escapes and nothing else: the text is the plain text.
+        let mut stripped = colored.clone();
+        for code in ["\x1b[22;36m", "\x1b[22;32m", "\x1b[22;31m", "\x1b[22;33m"] {
+            stripped = stripped.replace(code, "");
+        }
+        let stripped = stripped.replace("\x1b[39;2m", "");
+        assert_eq!(stripped.replace("\x1b[2m", "").replace(RESET, ""), plain);
     }
 
     #[test]
