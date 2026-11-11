@@ -222,6 +222,22 @@ pub(crate) fn reply_block(style: Style, text: &str) -> String {
     block
 }
 
+/// `/help` output: with color, each line's leading `/command` in the tool hue.
+pub(crate) fn help_text(style: Style, text: &str) -> String {
+    let text = display_text(text);
+    if !style.color {
+        return text;
+    }
+    let lines = text.split('\n').map(|line| {
+        let end = line.find(' ').unwrap_or(line.len());
+        match line.starts_with('/') {
+            true => format!("\x1b[{TOOL}m{}\x1b[39m{}", &line[..end], &line[end..]),
+            false => line.to_owned(),
+        }
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// Headings, bullets, `**bold**`, `` `code` `` and fenced blocks. Markers for
 /// bold and code are dropped; everything else is kept as written.
 /// ponytail: no nesting, tables, links or emphasis with `_`/`*`.
@@ -738,6 +754,23 @@ mod tests {
         assert!(!loud.contains("private-reply-text"));
         // The normal redacted lines still appear alongside.
         assert!(loud.contains("tool: bash inputs=[redacted]"));
+    }
+
+    #[test]
+    fn help_colors_only_leading_slash_commands_and_only_with_color() {
+        let text = "/model [id]  show /it\nStart with // to\x1b[2J";
+        assert_eq!(
+            help_text(Style::default(), text),
+            "/model [id]  show /it\nStart with // to\u{fffd}[2J"
+        );
+        let color = Style {
+            color: true,
+            ..Style::default()
+        };
+        assert_eq!(
+            help_text(color, text),
+            "\x1b[36m/model\x1b[39m [id]  show /it\nStart with // to\u{fffd}[2J"
+        );
     }
 
     #[test]

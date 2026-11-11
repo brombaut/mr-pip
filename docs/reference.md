@@ -273,7 +273,8 @@ this smoke deliberately does not log live credentials, prompts, or native metada
   time. Messages are separated by blank lines; each reply starts with an orange
   `●` and its lines are indented beside it, and tool lines hang dim under the turn
   (`⎿`), with only the keywords colored: the tool name cyan, `ok` green,
-  `failed`/`error` red, `rejected`/`interrupted`/`cancelled` yellow (#64). Each turn ends with a dim caption: tokens in, tokens out and time. The prompt
+  `failed`/`error` red, `rejected`/`interrupted`/`cancelled` yellow (#64). `/help` lists
+  its command names in the same cyan. Each turn ends with a dim caption: tokens in, tokens out and time. The prompt
   sits between two dim rules, like an input box, and long input wraps inside it
   (the bottom rule and bar move down); after Enter only the plain
   `> message` line stays. A dim two-line status bar sits under the input box, the

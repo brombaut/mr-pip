@@ -5,8 +5,8 @@ use crate::api::{ApiError, output_text};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    CLEAR_LIVE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, live_prompt,
-    prompt_text, reply_block, rule, running_label, short_path, status_bar,
+    CLEAR_LIVE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, help_text,
+    live_prompt, prompt_text, reply_block, rule, running_label, short_path, status_bar,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -230,11 +230,13 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     stats,
                     ..
                 } = options;
+                let help = matches!(command, chat::Command::Help);
                 let shown = match chat::command(agent, session, stats, settings, &line, command)? {
-                    Ok(text) => text,
-                    Err(error) => format!("error: {error}"),
+                    Ok(text) if help => help_text(style, &text),
+                    Ok(text) => display_text(&text),
+                    Err(error) => display_text(&format!("error: {error}")),
                 };
-                writeln!(errors, "{}", display_text(&shown))?;
+                writeln!(errors, "{shown}")?;
                 errors.flush()?;
                 continue;
             }
