@@ -21,12 +21,14 @@ pub(crate) const ACCENT: &str = "\x1b[1;38;5;208m";
 pub(crate) const USER: &str = "\x1b[1;38;5;75m";
 pub(crate) const DIM: &str = "\x1b[2m";
 pub(crate) const RESET: &str = "\x1b[0m";
-/// Keyword hues in the dim tool lines (#64), by meaning: a tool's name, a
-/// success, a failure, and "did not run or did not finish".
-const TOOL: &str = "36";
-const OK: &str = "32";
-const BAD: &str = "31";
-const WARN: &str = "33";
+/// Keyword hues in the dim tool lines (#64), by meaning and from Pip's coat:
+/// a tool's name (his orange), a success (tan), a failure (red, the one
+/// off-palette hue, so it can't be missed) and "did not run or did not
+/// finish" (his pink).
+const TOOL: &str = "38;5;208";
+const OK: &str = "38;5;180";
+const BAD: &str = "38;5;196";
+const WARN: &str = "38;5;211";
 /// Back to column 0 and erase to the end of the screen: with the cursor on the
 /// top row of the live region (spinner or prompt, then the status bar), this
 /// removes the whole region so normal output can print in its place (#53).
@@ -769,7 +771,7 @@ mod tests {
         };
         assert_eq!(
             help_text(color, text),
-            "\x1b[36m/model\x1b[39m [id]  show /it\nStart with // to\u{fffd}[2J"
+            "\x1b[38;5;208m/model\x1b[39m [id]  show /it\nStart with // to\u{fffd}[2J"
         );
     }
 
@@ -824,20 +826,25 @@ mod tests {
         let colored = lines(Style { color: true, ..tty });
         assert!(!colored.contains("private-"), "{colored:?}");
         for line in [
-            "\x1b[2m  ⎿ tool: \x1b[22;36mbash\x1b[39;2m inputs=[redacted]\x1b[0m\n",
-            "result: \x1b[22;32mok\x1b[39;2m (exit_code=0)\n",
-            "result: \x1b[22;31mfailed\x1b[39;2m (exit_code=2)\n",
-            "\x1b[22;31merror\x1b[39;2m: tool failed (details withheld)\n",
-            "result: \x1b[22;33mrejected\x1b[39;2m (details withheld)\n",
-            "result: \x1b[22;33minterrupted\x1b[39;2m (side_effects_uncertain=true)\n",
-            "result: \x1b[22;33mcancelled; not executed\x1b[39;2m (side_effects_uncertain=false)\n",
-            "tool: \x1b[22;33m[unrecognized tool]\x1b[39;2m inputs=[redacted]",
+            "\x1b[2m  ⎿ tool: \x1b[22;38;5;208mbash\x1b[39;2m inputs=[redacted]\x1b[0m\n",
+            "result: \x1b[22;38;5;180mok\x1b[39;2m (exit_code=0)\n",
+            "result: \x1b[22;38;5;196mfailed\x1b[39;2m (exit_code=2)\n",
+            "\x1b[22;38;5;196merror\x1b[39;2m: tool failed (details withheld)\n",
+            "result: \x1b[22;38;5;211mrejected\x1b[39;2m (details withheld)\n",
+            "result: \x1b[22;38;5;211minterrupted\x1b[39;2m (side_effects_uncertain=true)\n",
+            "result: \x1b[22;38;5;211mcancelled; not executed\x1b[39;2m (side_effects_uncertain=false)\n",
+            "tool: \x1b[22;38;5;211m[unrecognized tool]\x1b[39;2m inputs=[redacted]",
         ] {
             assert!(colored.contains(line), "{line:?} not in {colored:?}");
         }
         // Color adds escapes and nothing else: the text is the plain text.
         let mut stripped = colored.clone();
-        for code in ["\x1b[22;36m", "\x1b[22;32m", "\x1b[22;31m", "\x1b[22;33m"] {
+        for code in [
+            "\x1b[22;38;5;208m",
+            "\x1b[22;38;5;180m",
+            "\x1b[22;38;5;196m",
+            "\x1b[22;38;5;211m",
+        ] {
             stripped = stripped.replace(code, "");
         }
         let stripped = stripped.replace("\x1b[39;2m", "");
