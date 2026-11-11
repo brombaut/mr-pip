@@ -299,13 +299,22 @@ impl Stats {
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
             "bash, edit_file and web_fetch ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
         ];
+        let auto_fetch = settings["auto_web_fetch"] == true;
+        if auto_fetch {
+            lines[1] = lines[1].replace(
+                "bash, edit_file and web_fetch ask",
+                "bash and edit_file ask",
+            );
+        }
         if settings["web_search"] == true {
             lines.push("web_search (no approval): run by the provider (web_search = on); queries go to it and its search service".into());
         }
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
-            let approval = if ASKS_FIRST.contains(&name) {
+            let approval = if name == "web_fetch" && auto_fetch {
+                "auto-approved by --auto-web-fetch"
+            } else if ASKS_FIRST.contains(&name) {
                 "asks first"
             } else {
                 "no approval"

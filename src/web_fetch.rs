@@ -1,7 +1,7 @@
 //! `web_fetch(url)`: GET one http(s) URL after approval and return it as text
 //! (#59). No search: the model has to know the URL. Approval is what stops a
 //! prompt-injected page from leaking workspace content through a crafted URL.
-use crate::tools::{ToolContext, ToolOutcome, ToolRegistry};
+use crate::tools::{Approval, ToolContext, ToolOutcome, ToolRegistry};
 use reqwest::{Client, Url};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -21,7 +21,12 @@ struct Input {
     url: String,
 }
 
-pub fn register_web_fetch(registry: &mut ToolRegistry) -> Result<(), &'static str> {
+/// `auto_approve` (`--auto-web-fetch`, #63) skips the prompt for this tool
+/// only: the flag lives in this handler, so no other tool can see or use it.
+pub fn register_web_fetch(
+    registry: &mut ToolRegistry,
+    auto_approve: bool,
+) -> Result<(), &'static str> {
     let client = Client::builder()
         .timeout(TIMEOUT)
         .user_agent(concat!("mrpip/", env!("CARGO_PKG_VERSION")))
@@ -30,18 +35,24 @@ pub fn register_web_fetch(registry: &mut ToolRegistry) -> Result<(), &'static st
     registry.register::<Input, _, _>(
         "web_fetch",
         include_str!("../prompts/tools/web_fetch.md").trim_end(),
-        move |input, context| run(client.clone(), input.url, context),
+        move |input, context| run(client.clone(), input.url, context, auto_approve),
     )
 }
 
-async fn run(client: Client, url: String, context: ToolContext) -> ToolOutcome {
+async fn run(client: Client, url: String, context: ToolContext, auto_approve: bool) -> ToolOutcome {
     let url = match Url::parse(url.trim()) {
         Ok(url) if matches!(url.scheme(), "http" | "https") => url,
         _ => return ToolOutcome::error("url must be an absolute http:// or https:// URL"),
     };
     // The parsed form is what gets fetched (IDN hosts show as punycode).
-    let action = format!("web_fetch:\nGET {url}");
-    if let Some(refused) = ToolOutcome::unless_approved(context.confirm(action).await, "fetch") {
+    let approval = if !auto_approve {
+        context.confirm(format!("web_fetch:\nGET {url}")).await
+    } else if context.cancellation.is_cancelled() {
+        Approval::Cancelled
+    } else {
+        Approval::Approved
+    };
+    if let Some(refused) = ToolOutcome::unless_approved(approval, "fetch") {
         return refused;
     }
     tokio::select! {
@@ -233,10 +244,61 @@ mod tests {
             cancellation: Cancellation::default(),
         };
         for url in ["file:///etc/passwd", "not a url", "ftp://example.com"] {
-            let outcome = run(Client::new(), url.into(), context.clone()).await;
-            assert!(matches!(outcome, ToolOutcome::Error { .. }), "{url}");
+            for auto in [false, true] {
+                let outcome = run(Client::new(), url.into(), context.clone(), auto).await;
+                assert!(matches!(outcome, ToolOutcome::Error { .. }), "{url}");
+            }
         }
-        let outcome = run(Client::new(), "http://127.0.0.1:9/".into(), context).await;
+        let outcome = run(Client::new(), "http://127.0.0.1:9/".into(), context, false).await;
         assert!(matches!(outcome, ToolOutcome::Rejected { .. }));
+    }
+
+    /// #63: with the flag, no confirmation is consulted (there is none here).
+    #[tokio::test]
+    async fn auto_approve_fetches_without_asking_and_still_fails_and_cancels() {
+        let server = MockServer::start().await;
+        Mock::given(path("/page"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("hello", "text/plain"))
+            .mount(&server)
+            .await;
+        let context = ToolContext {
+            workspace: ".".into(),
+            confirmation: None,
+            cancellation: Cancellation::default(),
+        };
+        let page = format!("{}/page", server.uri());
+
+        let outcome = run(Client::new(), page.clone(), context.clone(), true).await;
+        let ToolOutcome::Success { output } = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(output["content"], "hello");
+        // Same context without the flag: still refused.
+        let outcome = run(Client::new(), page.clone(), context.clone(), false).await;
+        assert!(matches!(outcome, ToolOutcome::Rejected { .. }));
+
+        // A fetch failure is reported, not hidden (port 9 refuses connections).
+        let outcome = run(
+            Client::new(),
+            "http://127.0.0.1:9/".into(),
+            context.clone(),
+            true,
+        )
+        .await;
+        assert!(matches!(outcome, ToolOutcome::Error { .. }), "{outcome:?}");
+        let outcome = run(
+            Client::new(),
+            format!("{}/missing", server.uri()),
+            context.clone(),
+            true,
+        )
+        .await;
+        assert!(matches!(outcome, ToolOutcome::Failed { .. }), "{outcome:?}");
+
+        // Cancelled before it starts: nothing is fetched.
+        context.cancellation.cancel();
+        let outcome = run(Client::new(), page, context, true).await;
+        assert_eq!(outcome, ToolOutcome::not_executed());
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
     }
 }
