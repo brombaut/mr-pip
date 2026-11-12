@@ -24,7 +24,7 @@ htmd for `web_fetch`. It's
   is refused unless it's private (no group/other bits, like ssh). There's no
   provider default. `--opencode` was removed in #38. See `src/config.rs`.
 - **Tools are on by default** (2026-11-07); `--no-tools` turns them off and
-  `api = anthropic` is always text-only (`--tools` there errors). The loop works only on the Responses protocol
+  `api = anthropic` is always text-only. The loop works only on the Responses protocol
   and needs Linux with openat2 (kernel 5.6+). Six tools are registered in
   `src/main.rs`, in this order:
   - `read_file` and `list_files`: read-only. They're confined by a pinned
@@ -140,7 +140,7 @@ real files. Settings come from `~/.mrpip/config` (or `MRPIP_*`); for the local
 OpenCode router that's `base_url = "http://127.0.0.1:8787/v1"`, `model = "auto"`:
 
 ```sh
-printf 'Use code_search to find X\n' | ./target/debug/mrpip --workspace /tmp/scratch-ws
+printf 'Use code_search to find X\n' | (cd /tmp/scratch-ws && /path/to/mr-pip/target/debug/mrpip)
 ```
 
 Historical live checks are recorded in [docs/reference.md](docs/reference.md).

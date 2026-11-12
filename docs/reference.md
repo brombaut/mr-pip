@@ -72,22 +72,46 @@ duplicating displayed text, and rejects unsupported tool calls. Native history i
 bound to that client; it is not portable across protocols. Inference can consume
 your provider quota.
 
+### Flags and settings (#72)
+
+```
+mrpip [--no-tools] [--approve LEVEL] [--resume ID] [--verbose]
+```
+
+The rule for which a choice is:
+
+- A **flag** is a choice for this run: `--no-tools`, `--approve`, `--resume`,
+  `--verbose`. Flags are never saved. Anything that skips a question
+  (`--approve`) is only ever a flag: it is never read from the environment,
+  the config file or a saved session, so that authority is always granted for
+  one run by the person starting it.
+- A **setting** is a durable preference: `api`, `base_url`, `api_key`,
+  `model`, `max_tokens`, `sessions`, `context_window`, `web_search`. Settings
+  come from `MRPIP_*` environment variables, then `~/.mrpip/config`.
+- The **workspace** is neither: it is the directory mrpip is started in.
+
+A flag's value may be written `--flag VALUE` or `--flag=VALUE`. `--help`/`-h`
+and `--version`/`-V` are recognised anywhere on the command line (help first).
+Giving a flag twice is an error that names the flag. Flags are checked before
+settings are loaded, so a bad command line fails without needing credentials.
+
+Removed in #72, each with an error that names its replacement: `--tools`
+(tools are on by default), `--workspace PATH` (`cd PATH` first),
+`--auto-web-fetch` (`--approve web`), `--purr` (`--approve guarded`) and
+`--dangerously-purr` (`--approve all`).
+
 ### Tools and the workspace
 
 ```sh
 mrpip                                     # tools on, workspace = current directory
-mrpip --workspace /absolute/path/to/project
+cd /path/to/project && mrpip              # another workspace
 mrpip --no-tools                          # text-only chat
 ```
 
 Tools are on by default with the Responses protocol (the default
-`api = responses`); with `api = anthropic`, chat is text-only, and passing
-`--tools` there is an error. The workspace defaults to the **startup working
-directory** if `--workspace` is omitted. A relative `--workspace` is resolved from
-that directory; `..` and symlink components (including ancestor components) are
-rejected. The selected directory is validated and pinned before settings are loaded;
-invalid workspaces fail without inference. `--workspace` with `--no-tools` is an
-error. Starting mrpip in a directory gives the model read access to it (and
+`api = responses`); with `api = anthropic`, chat is text-only. The workspace
+is the **startup working directory**. It is pinned before settings are
+loaded. Starting mrpip in a directory gives the model read access to it (and
 approval-gated `bash`/`edit_file`), so start it where you mean to work.
 
 **Selected workspace data is sent to the remote inference provider:** successful
@@ -116,8 +140,8 @@ releases, official docs).
   the model to fetch `https://attacker/?q=<workspace content>`), so approval is
   the boundary. Approved fetches can reach any host your machine can, including
   `localhost` and private networks.
-- **`--auto-web-fetch` (#63)** fetches without asking for that one run. It is
-  opt-in, never read from config or the environment, and covers only
+- **`--approve web` (#63, #72)** fetches without asking for that one run. It
+  is opt-in, never read from config or the environment, and covers only
   `web_fetch`: `bash` and `edit_file` still ask every time. Use it only when
   you accept the risks above for the whole session: any page or file the model
   reads can steer it to send workspace content out in a URL, and to request
@@ -135,48 +159,52 @@ releases, official docs).
   `result: failed (status=404)`. The page text appears only with `--verbose`,
   and is in the session log like other tool results.
 
-### `--purr` and `--dangerously-purr` (#68, #69)
+### `--approve LEVEL` (#63, #68, #69, #72)
 
-Two flags answer approvals for you, for one run:
+One flag says which approvals are answered for you, for one run. Each level
+includes the ones before it:
 
-| Flag | `edit_file`, `web_fetch` | `bash` |
-|------|--------------------------|--------|
-| (none) | ask | ask |
-| `--purr` | approved unasked | approved unasked, unless the guard flags the command; then it asks |
-| `--dangerously-purr` | approved unasked | approved unasked, always |
+| Level | `web_fetch` | `edit_file` | `bash` |
+|-------|-------------|-------------|--------|
+| `ask` (default) | ask | ask | ask |
+| `web` | approved unasked | ask | ask |
+| `guarded` | approved unasked | approved unasked | approved unasked, unless the guard flags the command; then it asks |
+| `all` | approved unasked | approved unasked | approved unasked, always |
 
-- Opt-in per run, like `--auto-web-fetch`: never read from config or the
-  environment and never saved. A resumed session does not get the mode back;
-  pass the flag again. Both need tools (`--no-tools` is an error), both
-  include `--auto-web-fetch`, and giving both (or one twice) is an error.
-- Each action is still shown, under `auto-approved (--purr):` or
-  `auto-approved (--dangerously-purr):` instead of `confirm:`, with the same
-  command text or diff and no question. Workspace path checks, limits and
-  timeouts are unchanged: only the question is skipped.
-- When the guard flags a command, `--purr guard asks first: <reason>` is
+- Opt-in per run: never read from config or the environment and never saved.
+  A resumed session does not get the level back; pass the flag again. Any
+  level but `ask` needs tools (`--no-tools` is an error). With
+  `api = anthropic` there are no tools, so the level has no effect.
+- Under `guarded` and `all`, each action is still shown, under
+  `auto-approved (--approve guarded):` or `auto-approved (--approve all):`
+  instead of `confirm:`, with the same command text or diff and no question.
+  Workspace path checks, limits and timeouts are unchanged: only the question
+  is skipped.
+- When the guard flags a command, `--approve guarded asks first: <reason>` is
   printed above the usual `confirm:` prompt. Only `y` or `yes` runs it; any
   other answer leaves it unexecuted, as without the flag.
 - Keys typed while a turn runs are kept for the next message, except when the
   guard asks: then they are discarded, as for any approval prompt. Esc still
   cancels the turn and Ctrl-C still exits.
-- The banner and `/tools` show the mode. The session log's `session_start`
-  (and `resume`) settings carry `"purr": "guarded"`, `"dangerous"` or `null`.
-  Every `approval` line has `"by"`: `"user"`, `"--purr"` or
-  `"--dangerously-purr"`.
+- The banner and `/tools` show the level. The session log's `session_start`
+  (and `resume`) settings carry `"approve"`: `"ask"`, `"web"`, `"guarded"` or
+  `"all"`. Every `approval` line has `"by"`: `"user"`, `"--approve guarded"`
+  or `"--approve all"`. (Logs written before #72 carry `"auto_web_fetch"` and
+  `"purr"` instead, and `"by": "--purr"` or `"--dangerously-purr"`.)
 
-**`--purr` is a guardrail, not a sandbox and not a promise of safety.** The
+**`--approve guarded` is a guardrail, not a sandbox and not a promise of safety.** The
 guard is a short denylist. It cannot see what a script, a build tool
 (`make`, `npm run`), or an interpreter (`python -c`, `perl -e`) does, and it
 does not catch every destructive program or an obfuscated command. File edits
 and network access are not checked. Any file or page the model reads can
 steer it (prompt injection).
 
-**`--dangerously-purr` checks nothing.** `bash` is not sandboxed, so the model
+**`--approve all` checks nothing.** `bash` is not sandboxed, so the model
 can run any command, reach outside the workspace, change or delete any file
 you can, and reach the network. Use it only where a mistake is cheap to undo:
 a container or a throwaway VM.
 
-#### What the `--purr` guard asks about
+#### What the `--approve guarded` guard asks about
 
 The rules live in `src/guard.rs` (`ALWAYS` and `rule`). A command is asked
 about when any command inside it matches:
@@ -405,8 +433,8 @@ cargo build --locked
 python3 scripts/smoke_read_file.py --live
 ```
 
-The harness uses your configured settings and passes `--tools --workspace` with a disposable directory,
-runs the binary from that directory, and removes it afterward. A random marker
+The harness uses your configured settings, runs the binary from a disposable directory
+(which is therefore the workspace), and removes it afterward. A random marker
 appears **only in the fixture, never in the prompt**; exact first-turn return
 therefore requires reading it and continuing inference with the native tool result.
 A second turn verifies recall. It fails on wrong/extra/missing replies, unexpected

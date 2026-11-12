@@ -16,8 +16,8 @@ The real Pip is a ginger cat with one eye, firm opinions, and no interest in you
 ## What he can do
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.
-- 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
-- 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL (or pass `--auto-web-fetch` to skip the asking for one run). No search service or API key needed; he just needs to know where to look.
+- 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--approve guarded` or `--approve all`).
+- 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL (or pass `--approve web` to skip the asking for one run). No search service or API key needed; he just needs to know where to look.
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.
 - ⌨️ **Slash commands.** Start a new session, switch models, check token usage or compact the conversation without leaving the chat.
@@ -81,35 +81,40 @@ The directory you start in is the **workspace**: he can read anything in it with
 
 | Flag | What it does |
 |---|---|
-| `--workspace PATH` | Use `PATH` as the workspace instead of the current directory. |
 | `--resume ID` | Continue a saved session. `ID` is a session id, or `last` for the newest one. |
 | `--no-tools` | Text-only chat: no file access, commands or web fetches. |
-| `--tools` | Insist on tools, and fail at startup if they aren't available (they are already on by default). |
-| `--auto-web-fetch` | Fetch every `web_fetch` URL without asking, for this run only. `bash` and file edits still ask. |
-| `--purr` | Approve file edits, web fetches and `bash` commands without asking, for this run only, except `bash` commands a guard flags as destructive or cannot analyse: those still ask. Each action is still shown. Not a sandbox. |
-| `--dangerously-purr` | Approve everything without asking, for this run only, with no guard: any `bash` command, file edit and web fetch. Each one is still shown. |
+| `--approve LEVEL` | What runs without asking, for this run only: `ask` (the default), `web`, `guarded` or `all`. See below. |
 | `--verbose` | Also log API request metadata and raw, unredacted tool inputs and outputs to stderr. |
 | `--version`, `-V` | Print the version and exit. |
 | `--help`, `-h` | Print the full usage text and exit. |
+
+A flag's value can also be written `--flag=value`. Flags are choices for one run; anything you want on every run is a [setting](docs/reference.md) in `~/.mrpip/config`.
 
 Some common combinations:
 
 ```sh
 mrpip --resume last                    # pick up the last conversation
-mrpip --workspace ~/code/other-repo    # work on a different directory
-mrpip --auto-web-fetch                 # let him read docs without approving each URL
-mrpip --purr                           # only ask about destructive-looking commands (read the warning below)
-mrpip --dangerously-purr               # no approval prompts at all (read the warning below)
+cd ~/code/other-repo && mrpip          # work on a different directory
+mrpip --approve web                    # let him read docs without approving each URL
+mrpip --approve guarded                # only ask about destructive-looking commands (read the warning below)
+mrpip --approve all                    # no approval prompts at all (read the warning below)
 mrpip --no-tools                       # just chat
 ```
 
-The auto-approve flags trade safety for convenience:
+`--approve` has four levels. Each one includes the levels before it, each action is still shown, and each trades safety for convenience:
 
-- `--auto-web-fetch`: a page he reads could steer him into sending workspace content out in a URL, with nobody checking each one.
-- `--purr`: a convenience guardrail, **not a sandbox and not a promise of safety**. Before a `bash` command runs unasked, a guard looks for a short list of well-known destructive commands (recursive `rm`, disk formatting and raw-device writes, `git reset --hard`, `git clean -f`, force pushes, recursive `chmod`/`chown` of system or home directories, shutdown and reboot, fork bombs) and asks you about those, and about anything it cannot analyse, with the reason. It cannot see what a script, a build tool or an interpreter such as `python -c` does, so plenty of harmful commands pass. File edits and network access are not checked at all, and anything he reads can steer him. The exact rules are in [docs/reference.md](docs/reference.md).
-- `--dangerously-purr`: **nothing is checked.** `bash` is not sandboxed (the workspace limits the file tools, not the shell), so he can run any command, reach outside the workspace, change or delete any file you can, and reach the network. Anything he reads can steer him. Use it only where a mistake is cheap to undo, such as a throwaway container or VM.
+| Level | `web_fetch` | `edit_file` | `bash` |
+|---|---|---|---|
+| `ask` (default) | asks | asks | asks |
+| `web` | runs unasked | asks | asks |
+| `guarded` | runs unasked | runs unasked | runs unasked, unless the guard flags the command |
+| `all` | runs unasked | runs unasked | runs unasked, always |
 
-`--purr` and `--dangerously-purr` cannot be combined, need tools, and are never saved: a resumed session asks again unless you pass the flag again.
+- `web`: a page he reads could steer him into sending workspace content out in a URL, with nobody checking each one.
+- `guarded`: a convenience guardrail, **not a sandbox and not a promise of safety**. Before a `bash` command runs unasked, a guard looks for a short list of well-known destructive commands (recursive `rm`, disk formatting and raw-device writes, `git reset --hard`, `git clean -f`, force pushes, recursive `chmod`/`chown` of system or home directories, shutdown and reboot, fork bombs) and asks you about those, and about anything it cannot analyse, with the reason. It cannot see what a script, a build tool or an interpreter such as `python -c` does, so plenty of harmful commands pass. File edits and network access are not checked at all, and anything he reads can steer him. The exact rules are in [docs/reference.md](docs/reference.md).
+- `all`: **nothing is checked.** `bash` is not sandboxed (the workspace limits the file tools, not the shell), so he can run any command, reach outside the workspace, change or delete any file you can, and reach the network. Anything he reads can steer him. Use it only where a mistake is cheap to undo, such as a throwaway container or VM.
+
+`--approve` needs tools and is never saved: a resumed session asks again unless you pass the flag again.
 
 ### In the chat
 

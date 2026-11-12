@@ -21,7 +21,7 @@ struct Input {
     url: String,
 }
 
-/// `auto_approve` (`--auto-web-fetch`, #63) skips the prompt for this tool
+/// `auto_approve` (`--approve web` and above, #63, #72) skips the prompt for this tool
 /// only: the flag lives in this handler, so no other tool can see or use it.
 pub fn register_web_fetch(
     registry: &mut ToolRegistry,

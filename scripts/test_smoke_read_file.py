@@ -23,10 +23,10 @@ class SmokeReadFileTests(unittest.TestCase):
         workspaces = []
 
         def run(command, **kwargs):
-            workspace = Path(command[-1])
+            # The workspace is the directory the binary starts in.
+            workspace = Path(kwargs["cwd"])
             workspaces.append(workspace)
-            self.assertEqual(command[1:3], ["--tools", "--workspace"])
-            self.assertEqual(Path(kwargs["cwd"]), workspace)
+            self.assertEqual(len(command), 1)
             self.assertEqual([p.name for p in workspace.iterdir()], ["fixture.txt"])
             self.assertEqual((workspace / "fixture.txt").read_text(), MARKER)
             self.assertNotIn(MARKER, kwargs["input"])

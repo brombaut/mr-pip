@@ -126,7 +126,7 @@ fn version_prints_without_credentials() {
 
 #[tokio::test]
 #[cfg(target_os = "linux")]
-async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
+async fn real_binary_read_file_roundtrip_with_and_without_git() {
     use serde_json::{Value, json};
     use std::{
         io::Write,
@@ -134,7 +134,7 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
         sync::{Arc, atomic::AtomicUsize},
     };
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
-    for explicit in [true, false] {
+    for no_git in [true, false] {
         let server = MockServer::start().await;
         let reasoning = json!({"type":"reasoning", "id":"rs_read", "summary":[], "encrypted_content":"opaque-signature"});
         let calls: Vec<Value> = [("good", "fixture.txt"), ("bad", "../outside-private"), ("missing", "absent")].into_iter().map(|(id, path)| json!({"type":"function_call", "id":format!("fc_{id}"), "call_id":id, "name":"read_file", "arguments":json!({"path":path}).to_string()})).collect();
@@ -155,12 +155,10 @@ async fn real_binary_read_file_roundtrip_with_explicit_and_default_workspace() {
         let output = tokio::task::spawn_blocking(move || {
             // No flag at all: tools are on by default.
             let mut command = fake.command();
-            if explicit {
+            command.current_dir(&workspace);
+            if no_git {
                 // git missing from PATH must not fail startup (#58).
                 command.env("PATH", "/nonexistent");
-                command.args([std::ffi::OsStr::new("--workspace"), workspace.as_os_str()]);
-            } else {
-                command.current_dir(&workspace);
             }
             let mut child = command
                 .stdin(Stdio::piped())
@@ -261,7 +259,7 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
         sync::{Arc, atomic::AtomicUsize},
     };
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
-    for explicit in [true, false] {
+    {
         let server = MockServer::start().await;
         let reasoning = json!({"type":"reasoning", "id":"rs_list", "summary":[], "encrypted_content":"opaque-list-signature"});
         let calls: Vec<Value> = [
@@ -302,10 +300,7 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
         std::os::unix::fs::symlink("/outside-private", workspace.join("escape")).unwrap();
         let output = tokio::task::spawn_blocking(move || {
             let mut command = fake.command();
-            command.arg("--tools").current_dir(&workspace);
-            if explicit {
-                command.arg("--workspace").arg(&workspace);
-            }
+            command.current_dir(&workspace);
             let mut child = command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -417,33 +412,81 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
 }
 
 #[test]
-fn invalid_tool_flags_and_workspaces_fail_before_settings_without_leaking_paths() {
-    for args in [
-        vec!["--workspace", "outside-private"],
-        vec!["--tools", "--workspace"],
-        vec!["--tools", "--workspace", ""],
-        vec!["--tools", "--tools"],
-        vec!["--tools", "--no-tools"],
-        vec!["--no-tools", "--auto-web-fetch"],
-        vec!["--auto-web-fetch", "--auto-web-fetch"],
-        vec!["--no-tools", "--purr"],
-        vec!["--purr", "--purr"],
-        vec!["--no-tools", "--dangerously-purr"],
-        vec!["--dangerously-purr", "--dangerously-purr"],
-        vec!["--purr", "--dangerously-purr"],
-        vec!["--dangerously-purr", "--purr"],
-        vec!["--no-tools", "--workspace", "outside-private"],
-        vec!["--tools", "--workspace", "/missing-outside-private"],
+fn invalid_flags_fail_before_settings_with_a_specific_message_and_without_leaking_values() {
+    for (args, expected) in [
+        (vec!["outside-private"], "usage: mrpip [--no-tools]"),
+        (vec!["--unknown=outside-private"], "usage: mrpip"),
+        (
+            vec!["--no-tools", "--no-tools"],
+            "--no-tools given more than once",
+        ),
+        (
+            vec!["--verbose", "--verbose"],
+            "--verbose given more than once",
+        ),
+        (
+            vec!["--verbose=outside-private"],
+            "--verbose takes no value",
+        ),
+        (
+            vec!["--approve"],
+            "--approve requires a level: ask, web, guarded or all",
+        ),
+        (
+            vec!["--approve", "outside-private"],
+            "--approve requires a level",
+        ),
+        (vec!["--approve="], "--approve requires a level"),
+        (vec!["--approve", "--verbose"], "--approve requires a level"),
+        (
+            vec!["--approve", "web", "--approve=all"],
+            "--approve given more than once",
+        ),
+        (
+            vec!["--no-tools", "--approve", "web"],
+            "--approve needs tools; drop --no-tools",
+        ),
+        (
+            vec!["--approve=guarded", "--no-tools"],
+            "--approve needs tools",
+        ),
+        (
+            vec!["--approve", "all", "--no-tools"],
+            "--approve needs tools",
+        ),
+        (vec!["--resume"], "--resume requires a session id or `last`"),
+        (vec!["--resume="], "--resume requires"),
+        (
+            vec!["--resume", "a", "--resume", "b"],
+            "--resume given more than once",
+        ),
+        // Removed in #72: each says what replaced it.
+        (
+            vec!["--tools"],
+            "--tools was removed: tools are on by default",
+        ),
+        (
+            vec!["--workspace", "outside-private"],
+            "--workspace was removed",
+        ),
+        (
+            vec!["--workspace=outside-private"],
+            "--workspace was removed",
+        ),
+        (vec!["--auto-web-fetch"], "replaced by --approve web"),
+        (vec!["--purr"], "replaced by --approve guarded"),
+        (vec!["--dangerously-purr"], "replaced by --approve all"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
-            .args(args)
+            .args(&args)
             .env("HOME", "/nonexistent-mrpip-home")
             .env_remove("MRPIP_API_KEY")
             .output()
             .unwrap();
-        assert!(!output.status.success());
+        assert!(!output.status.success(), "{args:?}");
         assert!(output.stdout.is_empty());
         let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(expected), "{args:?}: {error}");
         assert!(!error.contains("outside-private"));
         assert!(
             !error.contains("MRPIP_API_KEY"),
@@ -468,15 +511,47 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
             &output.stderr
         };
         let message = String::from_utf8_lossy(message);
-        assert!(message.contains("mrpip [--verbose]"));
-        assert!(message.contains("[--auto-web-fetch] [--purr | --dangerously-purr]"));
+        assert!(message.contains("mrpip [--no-tools] [--approve LEVEL] [--resume ID] [--verbose]"));
         if flag == "--help" {
-            assert!(message.contains("--auto-web-fetch: fetch every web_fetch URL without asking"));
-            assert!(message.contains("localhost and private-network hosts"));
-            assert!(message.contains("--purr: approve file edits, web fetches and bash commands"));
+            assert!(message.contains("--approve LEVEL: what runs without asking"));
+            assert!(message.contains("web: fetch every web_fetch URL without asking"));
+            assert!(message.contains("localhost"));
+            assert!(message.contains("guarded: also approve file edits and bash commands"));
             assert!(message.contains("NOT a sandbox and NOT a promise of safety"));
-            assert!(message.contains("--dangerously-purr: approve EVERY bash command"));
+            assert!(message.contains("all: approve EVERY bash command"));
+            assert!(!message.contains("purr") && !message.contains("--workspace"));
         }
+    }
+}
+
+#[test]
+fn help_and_version_are_recognised_anywhere_on_the_command_line() {
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
+            .args(args)
+            .env_remove("MRPIP_API_KEY")
+            .env("HOME", "/nonexistent-mrpip-home")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+        assert!(output.stderr.is_empty(), "{args:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    for args in [
+        &["--verbose", "--help"][..],
+        &["-h", "--no-tools"],
+        &["--approve", "all", "--help"],
+        // Help wins over --version and over an argument that would be an error.
+        &["--version", "--help"],
+        &["--unknown", "-h"],
+    ] {
+        assert!(
+            run(args).starts_with("Usage: mrpip [--no-tools]"),
+            "{args:?}"
+        );
+    }
+    for args in [&["--verbose", "--version"][..], &["-V", "--resume", "last"]] {
+        assert_eq!(run(args), format!("mrpip {}\n", env!("CARGO_PKG_VERSION")));
     }
 }
 
@@ -521,7 +596,7 @@ async fn sessions_are_logged_live_privately_without_the_key_and_resume_replays_h
             child.wait_with_output().unwrap()
         })
     };
-    let output = run(&["--tools"], b"Read fixture\n").await.unwrap();
+    let output = run(&[], b"Read fixture\n").await.unwrap();
     assert!(output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     let id = stderr
@@ -580,15 +655,13 @@ async fn sessions_are_logged_live_privately_without_the_key_and_resume_replays_h
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("used tools"));
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-    let output = run(&["--tools", "--resume", "last"], b"").await.unwrap();
+    let output = run(&["--resume=last"], b"").await.unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("chmod"));
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
 
     // Resume appends to the same file and sends the saved history first.
-    let output = run(&["--tools", "--resume", "last"], b"Again\n")
-        .await
-        .unwrap();
+    let output = run(&["--resume", "last"], b"Again\n").await.unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -776,7 +849,7 @@ fn invalid_web_search_setting_is_a_clear_error() {
 }
 
 #[tokio::test]
-async fn purr_is_shown_logged_and_not_restored_by_resume() {
+async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     use serde_json::{Value, json};
     use std::{io::Write, process::Stdio, sync::atomic::AtomicUsize};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
@@ -813,14 +886,21 @@ async fn purr_is_shown_logged_and_not_restored_by_resume() {
         String::from_utf8_lossy(&output.stdout).into_owned()
             + &String::from_utf8_lossy(&output.stderr)
     };
-    let shown = run(&["--purr"], "run it\n/tools\n");
-    assert!(shown.contains("auto-approved (--purr):"), "{shown}");
+    let shown = run(&["--approve", "guarded"], "run it\n/tools\n");
     assert!(
-        shown.contains("bash (auto-approved by --purr unless the guard asks)"),
+        shown.contains("auto-approved (--approve guarded):"),
         "{shown}"
     );
     assert!(
-        shown.contains("edit_file (auto-approved by --purr)"),
+        shown.contains("bash (auto-approved by --approve guarded unless the guard asks)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("edit_file (auto-approved by --approve guarded)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("web_fetch (auto-approved by --approve guarded)"),
         "{shown}"
     );
     assert!(shown.contains("NOT a sandbox"), "{shown}");
@@ -837,25 +917,34 @@ async fn purr_is_shown_logged_and_not_restored_by_resume() {
             .collect()
     };
     let log = records();
-    assert_eq!(log[0]["purr"], "guarded");
+    assert_eq!(log[0]["approve"], "guarded");
     let approval = log.iter().find(|line| line["type"] == "approval").unwrap();
     assert_eq!(approval["decision"], "approved");
-    assert_eq!(approval["by"], "--purr");
+    assert_eq!(approval["by"], "--approve guarded");
 
     // Resuming without the flag asks again: the saved mode is not authority.
     let shown = run(&["--resume", "last"], "/tools\n");
     assert!(shown.contains("bash (asks first)"), "{shown}");
-    assert!(!shown.contains("--purr"), "{shown}");
+    assert!(!shown.contains("--approve"), "{shown}");
     let resume = records()
         .into_iter()
         .find(|line| line["type"] == "resume")
         .unwrap();
-    assert_eq!(resume["purr"], Value::Null);
+    assert_eq!(resume["approve"], "ask");
 
-    let shown = run(&["--dangerously-purr", "--resume", "last"], "/tools\n");
+    let shown = run(&["--approve=all", "--resume", "last"], "/tools\n");
     assert!(
-        shown.contains("bash (auto-approved by --dangerously-purr)"),
+        shown.contains("bash (auto-approved by --approve all)"),
         "{shown}"
     );
     assert!(shown.contains("NOTHING is checked"), "{shown}");
+
+    // `web` covers web_fetch only.
+    let shown = run(&["--approve", "web", "--resume", "last"], "/tools\n");
+    assert!(shown.contains("bash (asks first)"), "{shown}");
+    assert!(shown.contains("edit_file (asks first)"), "{shown}");
+    assert!(
+        shown.contains("web_fetch (auto-approved by --approve web)"),
+        "{shown}"
+    );
 }

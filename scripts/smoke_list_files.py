@@ -38,7 +38,7 @@ def main():
             nested.mkdir()
             (nested / file_name).write_text(marker, encoding="utf-8")
             (workspace / "empty").mkdir()
-            command = [str(binary), "--tools", "--workspace", str(workspace)]
+            command = [str(binary)]
             result = subprocess.run(command, input=prompts, text=True, capture_output=True,
                                     cwd=workspace, timeout=180)
     except (OSError, subprocess.TimeoutExpired):
