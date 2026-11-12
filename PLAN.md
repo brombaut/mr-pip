@@ -37,8 +37,7 @@ the Responses protocol, plus `bash`, `edit_file` and `web_fetch`, which need
 approval for every command, change or URL (#14/#15/#16/#59). Hosted
 `web_search` is optional and off by default (#54).
 Otherwise chat is text-only.
-Workspace defaults to the startup working directory; `--workspace PATH` selects
-another authorized directory.
+The workspace is the startup working directory (#72 removed `--workspace`).
 Linux openat2 (kernel 5.6+) pins/resolves paths without symlinks; no racy fallback.
 The library's explicit `Agent::with_tools` supports a nonempty Responses registry.
 Actual-agent OpenCode text and read-only tool live smoke tests passed. The latter

@@ -31,7 +31,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="mrpip-live-read-", dir=base) as directory:
             workspace = Path(directory)
             (workspace / "fixture.txt").write_text(marker, encoding="utf-8")
-            command = [str(binary), "--tools", "--workspace", str(workspace)]
+            command = [str(binary)]
             result = subprocess.run(command, input=prompts, text=True, capture_output=True,
                                     cwd=workspace, timeout=180)
     except (OSError, subprocess.TimeoutExpired):

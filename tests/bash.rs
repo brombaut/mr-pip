@@ -102,10 +102,10 @@ enum Answer {
     YesThenEsc,
     Eof,
     CtrlC,
-    /// `--purr` or `--dangerously-purr` (the `purr` setting's value): nobody
-    /// answers; wait for the command's result.
-    Purr(&'static str),
-    /// `--purr`, and the guard asks: answer with this line.
+    /// `--approve guarded` or `--approve all` (the `approve` setting's value):
+    /// nobody answers; wait for the command's result.
+    Auto(&'static str),
+    /// `--approve guarded`, and the guard asks: answer with this line.
     Guarded(&'static str),
 }
 
@@ -162,10 +162,10 @@ async fn session_in(
             tty,
             ..Style::default()
         },
-        settings: json!({"purr": match answer {
-            Answer::Purr(mode) => Some(mode),
-            Answer::Guarded(_) => Some("guarded"),
-            _ => None,
+        settings: json!({"approve": match answer {
+            Answer::Auto(level) => level,
+            Answer::Guarded(_) => "guarded",
+            _ => "ask",
         }}),
         ..Default::default()
     };
@@ -184,13 +184,13 @@ async fn session_in(
         &mut options,
     );
     let driver = async move {
-        if matches!(answer, Answer::Purr(_)) {
+        if matches!(answer, Answer::Auto(_)) {
             watched.wait_for("result: ").await;
             return drop(lines);
         }
         watched.wait_for("request above? [y/N] ").await;
         match answer {
-            Answer::Purr(_) => unreachable!(),
+            Answer::Auto(_) => unreachable!(),
             Answer::Line(line) | Answer::Guarded(line) => {
                 send(&lines, line, tty).await;
                 drop(lines);
@@ -247,14 +247,14 @@ async fn approved_command_runs_in_workspace_and_reports_streams() {
 }
 
 #[tokio::test]
-async fn purr_shows_the_command_and_runs_it_without_asking() {
-    for (mode, flag) in [("guarded", "--purr"), ("dangerous", "--dangerously-purr")] {
-        let dir = workspace(mode);
+async fn approve_guarded_and_all_show_the_command_and_run_it_without_asking() {
+    for level in ["guarded", "all"] {
+        let dir = workspace(level);
         // Type-ahead is not an answer and is not discarded: it becomes the next message.
         let (server, errors) =
-            session(&dir, "echo made > made.txt", &["n"], Answer::Purr(mode)).await;
+            session(&dir, "echo made > made.txt", &["n"], Answer::Auto(level)).await;
         assert!(errors.contains(&format!(
-            "auto-approved ({flag}):\n  | bash in {}:\n  | echo made > made.txt\n",
+            "auto-approved (--approve {level}):\n  | bash in {}:\n  | echo made > made.txt\n",
             dir.display()
         )));
         assert!(!errors.contains("[y/N]"), "{errors}");
@@ -270,12 +270,12 @@ async fn purr_shows_the_command_and_runs_it_without_asking() {
 // The flagged commands only delete a directory made inside the test's own
 // scratch workspace, named by a relative path.
 #[tokio::test]
-async fn purr_guard_asks_with_the_reason_and_a_denial_runs_nothing() {
+async fn guard_asks_with_the_reason_and_a_denial_runs_nothing() {
     let dir = workspace("guard-deny");
     std::fs::create_dir(dir.join("victim")).unwrap();
     let (server, errors) = session(&dir, "rm -rf victim", &[], Answer::Guarded("n")).await;
     assert!(
-        errors.contains("--purr guard asks first: recursive delete (`rm -r`)\nconfirm:\n"),
+        errors.contains("--approve guarded asks first: recursive delete (`rm -r`)\nconfirm:\n"),
         "{errors}"
     );
     assert!(!errors.contains("auto-approved"), "{errors}");
@@ -290,12 +290,12 @@ async fn purr_guard_asks_with_the_reason_and_a_denial_runs_nothing() {
 }
 
 #[tokio::test]
-async fn dangerously_purr_runs_what_the_guard_would_flag() {
+async fn approve_all_runs_what_the_guard_would_flag() {
     let dir = workspace("dangerous-flagged");
     std::fs::create_dir(dir.join("victim")).unwrap();
-    let (server, errors) = session(&dir, "rm -rf victim", &[], Answer::Purr("dangerous")).await;
+    let (server, errors) = session(&dir, "rm -rf victim", &[], Answer::Auto("all")).await;
     assert!(
-        errors.contains("auto-approved (--dangerously-purr):"),
+        errors.contains("auto-approved (--approve all):"),
         "{errors}"
     );
     assert!(!errors.contains("[y/N]"), "{errors}");
@@ -396,8 +396,7 @@ async fn binary_ctrl_c_during_command_kills_shell_and_descendants() {
     let dir = workspace("ctrlc-binary");
     let server = server("sleep 1000 & echo $! > child.pid; echo $$ > shell.pid; sleep 1000").await;
     let mut child = Command::new(env!("CARGO_BIN_EXE_mrpip"))
-        .args(["--tools", "--workspace"])
-        .arg(&dir)
+        .current_dir(&dir)
         .env("MRPIP_API", "responses")
         .env("HOME", &dir)
         .env("MRPIP_BASE_URL", server.uri())

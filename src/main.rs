@@ -20,73 +20,142 @@ use mr_pip::{
     web_fetch::register_web_fetch,
 };
 use serde_json::json;
-use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
+use std::{ffi::OsString, io, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr | --dangerously-purr] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)\n  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;\n              queries go to the provider); off (default)\nTools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command, file edit and web fetch is shown and happens only if you answer y. bash's working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--auto-web-fetch: fetch every web_fetch URL without asking, for this run only (never saved to config). bash and file edits\n  still ask. Risky: a fetched URL can carry workspace data out (a page can tell the model to request\n  https://attacker/?q=<your data>) and can reach localhost and private-network hosts.\n--purr: approve file edits, web fetches and bash commands without asking, for this run only (never saved to config or a\n  session), unless a guard flags the bash command: recursive rm, disk formatting and raw-device writes, git reset --hard,\n  git clean -f, force pushes, recursive chmod/chown of system or home directories, shutdown/reboot, fork bombs, and\n  anything it cannot analyse. Flagged commands ask as usual, with the reason. Each action is still shown.\n  The guard is a short denylist, NOT a sandbox and NOT a promise of safety: it cannot see what a script, build tool or\n  interpreter does, edits and network access are not checked, and anything the model reads can steer it.\n--dangerously-purr: approve EVERY bash command, file edit and web fetch without asking, for this run only. NOTHING IS\n  CHECKED. bash is not sandboxed: the model can run any command, reach outside the workspace, change or delete anything\n  you can, and reach the network, with nobody checking. Use only where a mistake is cheap to undo.\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--version: print the version and exit.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed unredacted; the API key never is).\n  Without it, each tool line shows the call's inputs with likely credentials replaced by [redacted]: best effort,\n  not a security boundary.\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
+const SYNOPSIS: &str = "mrpip [--no-tools] [--approve LEVEL] [--resume ID] [--verbose]";
 
-#[derive(Default)]
+const HELP: &str = "
+
+Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):
+  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)
+  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1
+  api_key     MRPIP_API_KEY   credential sent only to base_url
+  model       MRPIP_MODEL     model ID
+  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
+  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off
+  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)
+  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;
+              queries go to the provider); off (default)
+Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
+  (--approve) is only ever a flag: it is never read from the environment, the config file or a saved session.
+Tools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).
+  With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
+  bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
+--no-tools: text-only chat.
+--approve LEVEL: what runs without asking, for this run only. Each action is still shown.
+  ask (default): every bash command, file edit and web fetch is shown and happens only if you answer y.
+  web: fetch every web_fetch URL without asking. bash and file edits still ask. Risky: a fetched URL can carry
+    workspace data out (a page can tell the model to request https://attacker/?q=<your data>) and can reach localhost
+    and private-network hosts.
+  guarded: also approve file edits and bash commands without asking, unless a guard flags the bash command: recursive rm,
+    disk formatting and raw-device writes, git reset --hard, git clean -f, force pushes, recursive chmod/chown of system
+    or home directories, shutdown/reboot, fork bombs, and anything it cannot analyse. Flagged commands ask as usual,
+    with the reason. The guard is a short denylist, NOT a sandbox and NOT a promise of safety: it cannot see what a
+    script, build tool or interpreter does, edits and network access are not checked, and anything the model reads
+    can steer it.
+  all: approve EVERY bash command, file edit and web fetch without asking. NOTHING IS CHECKED. bash is not sandboxed:
+    the model can run any command, reach outside the workspace, change or delete anything you can, and reach the
+    network, with nobody checking. Use only where a mistake is cheap to undo.
+--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).
+  Session logs hold everything the model saw, including file contents and command output; never the API key.
+--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr
+  (bash commands, file contents and search results are printed unredacted; the API key never is).
+  Without it, each tool line shows the call's inputs with likely credentials replaced by [redacted]: best effort,
+  not a security boundary.
+--help, -h: print this help and exit.
+--version, -V: print the version and exit.
+A flag's value may also be written --flag=value.
+In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
+
+/// `--approve` levels, least to most authority (#72). Each includes the ones before it.
+const LEVELS: [&str; 4] = ["ask", "web", "guarded", "all"];
+
+#[derive(Debug, Default, PartialEq)]
 struct Options {
-    /// `--tools` (Some(true)) or `--no-tools` (Some(false)); default on.
-    tools: Option<bool>,
+    no_tools: bool,
     verbose: bool,
-    auto_web_fetch: bool,
-    /// `--purr` ("guarded", #69) or `--dangerously-purr` ("dangerous", #68).
-    purr: Option<&'static str>,
-    workspace: Option<PathBuf>,
+    /// One of `LEVELS`; `None` is `ask`.
+    approve: Option<&'static str>,
     resume: Option<String>,
 }
 
-fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
+#[derive(Debug, PartialEq)]
+enum Cli {
+    Help,
+    Version,
+    Run(Options),
+}
+
+/// Flags removed in #72 and what to use instead.
+fn removed(flag: &str) -> Option<&'static str> {
+    Some(match flag {
+        "--tools" => "--tools was removed: tools are on by default",
+        "--workspace" => "--workspace was removed: start mrpip in that directory instead",
+        "--auto-web-fetch" => "--auto-web-fetch was replaced by --approve web",
+        "--purr" => "--purr was replaced by --approve guarded",
+        "--dangerously-purr" => "--dangerously-purr was replaced by --approve all",
+        _ => return None,
+    })
+}
+
+fn parse(args: Vec<OsString>) -> Result<Cli, String> {
+    // Anywhere on the line, and before any other argument is judged.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(Cli::Help);
+    }
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        return Ok(Cli::Version);
+    }
+    let usage = || format!("usage: {SYNOPSIS} (see --help)");
     let mut options = Options::default();
+    let mut seen = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--tools" && options.tools.is_none() {
-            options.tools = Some(true);
-        } else if arg == "--no-tools" && options.tools.is_none() {
-            options.tools = Some(false);
-        } else if arg == "--verbose" && !options.verbose {
-            options.verbose = true;
-        } else if arg == "--auto-web-fetch" && !options.auto_web_fetch {
-            options.auto_web_fetch = true;
-        } else if arg == "--purr" || arg == "--dangerously-purr" {
-            if options.purr.is_some() {
-                return Err("give --purr or --dangerously-purr once, not both");
+        // Not echoed: an argument can be a private path.
+        let arg = arg.into_string().map_err(|_| usage())?;
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_owned())),
+            _ => (arg.as_str(), None),
+        };
+        if let Some(message) = removed(flag) {
+            return Err(message.into());
+        }
+        if !["--no-tools", "--verbose", "--approve", "--resume"].contains(&flag) {
+            return Err(usage());
+        }
+        if seen.iter().any(|seen| seen == flag) {
+            return Err(format!("{flag} given more than once"));
+        }
+        seen.push(flag.to_owned());
+        let takes_value = flag == "--approve" || flag == "--resume";
+        if !takes_value && inline.is_some() {
+            return Err(format!("{flag} takes no value"));
+        }
+        let mut value = || {
+            inline
+                .clone()
+                .or_else(|| args.next().and_then(|value| value.into_string().ok()))
+                .filter(|value| !value.is_empty() && !value.starts_with("--"))
+        };
+        match flag {
+            "--no-tools" => options.no_tools = true,
+            "--verbose" => options.verbose = true,
+            "--approve" => {
+                let level =
+                    value().and_then(|value| LEVELS.into_iter().find(|level| *level == value));
+                options.approve =
+                    Some(level.ok_or("--approve requires a level: ask, web, guarded or all")?);
             }
-            options.purr = Some(if arg == "--purr" {
-                "guarded"
-            } else {
-                "dangerous"
-            });
-        } else if arg == "--workspace" && options.workspace.is_none() {
-            let path = args
-                .next()
-                .filter(|path| !path.is_empty() && !path.to_string_lossy().starts_with("--"))
-                .ok_or("--workspace requires a nonempty directory path")?;
-            options.workspace = Some(path.into());
-        } else if arg == "--resume" && options.resume.is_none() {
-            let id = args
-                .next()
-                .and_then(|id| id.into_string().ok())
-                .filter(|id| !id.is_empty() && !id.starts_with("--"))
-                .ok_or("--resume requires a session id or `last`")?;
-            options.resume = Some(id);
-        } else {
-            return Err(
-                "usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr | --dangerously-purr] [--resume ID] (see --help)",
-            );
+            _ => {
+                options.resume = Some(value().ok_or("--resume requires a session id or `last`")?);
+            }
         }
     }
-    if options.workspace.is_some() && options.tools == Some(false) {
-        return Err("--workspace needs tools; drop --no-tools");
+    if options.no_tools && options.approve.is_some_and(|level| level != "ask") {
+        return Err("--approve needs tools; drop --no-tools".into());
     }
-    if options.auto_web_fetch && options.tools == Some(false) {
-        return Err("--auto-web-fetch needs tools; drop --no-tools");
-    }
-    if options.purr.is_some() && options.tools == Some(false) {
-        return Err("--purr and --dangerously-purr need tools; drop --no-tools");
-    }
-    Ok(options)
+    Ok(Cli::Run(options))
 }
 
 #[tokio::main]
@@ -101,16 +170,17 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if matches!(args.as_slice(), [flag] if flag == "--help" || flag == "-h") {
-        println!("{USAGE}");
-        return Ok(());
-    }
-    if matches!(args.as_slice(), [flag] if flag == "--version" || flag == "-V") {
-        println!("mrpip {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    let options = options(args)?;
+    let options = match parse(std::env::args_os().skip(1).collect())? {
+        Cli::Help => {
+            println!("Usage: {SYNOPSIS}{HELP}");
+            return Ok(());
+        }
+        Cli::Version => {
+            println!("mrpip {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Cli::Run(options) => options,
+    };
     let file = ConfigFile::load()?;
     let max_tokens = max_tokens(&file)?;
     let save = sessions_enabled(&file)?;
@@ -121,23 +191,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Validate and pin authority before discovery or any inference request.
     let (confirmation, mut prompts) = Approvals::new();
-    // Tools are on by default (responses only); `--tools` with anthropic fails below.
+    // Tools are on by default, in the startup directory; the anthropic API is text-only.
     let api = config::api(&file)?;
-    let tools = if options.tools.unwrap_or(api == Api::Responses) {
-        let workspace = match options.workspace {
-            Some(workspace) => workspace,
-            None => std::env::current_dir().map_err(|_| "cannot resolve startup workspace")?,
-        };
+    let tools = if !options.no_tools && api == Api::Responses {
+        let workspace = std::env::current_dir().map_err(|_| "cannot resolve startup workspace")?;
+        // Without tools there is nothing to approve.
+        let approve = options.approve.unwrap_or("ask");
         let mut registry = ToolRegistry::default();
         register_read_file(&mut registry, &workspace)?;
         register_list_files(&mut registry, &workspace)?;
         register_code_search(&mut registry, &workspace)?;
         register_bash(&mut registry, &workspace)?;
         register_edit_file(&mut registry, &workspace)?;
-        register_web_fetch(
-            &mut registry,
-            options.auto_web_fetch || options.purr.is_some(),
-        )?;
+        register_web_fetch(&mut registry, approve != "ask")?;
         Some((
             registry,
             ToolContext {
@@ -145,6 +211,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 confirmation: Some(Arc::new(confirmation)),
                 cancellation: Cancellation::default(),
             },
+            approve,
         ))
     } else {
         None
@@ -165,10 +232,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "tools": tools.is_some(),
         // Hosted search rides on tool rounds, so it follows --no-tools (#54).
         "web_search": web_search && tools.is_some(),
-        "workspace": tools.as_ref().map(|(_, context)| &context.workspace),
-        "auto_web_fetch": options.auto_web_fetch && tools.is_some(),
-        // "guarded", "dangerous" or null. This run's flag only: never read back on resume.
-        "purr": options.purr.filter(|_| tools.is_some()),
+        "workspace": tools.as_ref().map(|(_, context, _)| &context.workspace),
+        // One of `LEVELS`. This run's flag only: never read back on resume.
+        "approve": tools.as_ref().map_or("ask", |(.., approve)| approve),
     });
     let (mut history, mut stats) = (Vec::new(), Stats::default());
     let session = match (&options.resume, save) {
@@ -185,7 +251,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if style.tty {
         let workspace = tools
             .as_ref()
-            .map(|(_, context)| short_path(&context.workspace));
+            .map(|(_, context, _)| short_path(&context.workspace));
         let mut info = vec![
             format!("Mr. Pip v{}", env!("CARGO_PKG_VERSION")),
             format!("model      {} ({api_name})", config.model),
@@ -201,20 +267,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (None, _) => "session    not saved".into(),
             },
         ];
-        if settings["purr"] == "dangerous" {
-            info.push("approvals  OFF: ANY bash command runs unasked (--dangerously-purr)".into());
-        } else if settings["purr"] == "guarded" {
-            info.push("approvals  auto; bash behind a denylist, NOT a sandbox (--purr)".into());
-        } else if settings["auto_web_fetch"] == true {
-            info.push("web_fetch  auto-approved (--auto-web-fetch)".into());
+        match settings["approve"].as_str() {
+            Some("all") => {
+                info.push("approvals  OFF: ANY bash command runs unasked (--approve all)".into())
+            }
+            Some("guarded") => info.push(
+                "approvals  auto; bash behind a denylist, NOT a sandbox (--approve guarded)".into(),
+            ),
+            Some("web") => info.push("web_fetch  auto-approved (--approve web)".into()),
+            _ => {}
         }
         eprintln!("{}", banner(style.color, &info));
     }
     match (config.api, tools) {
-        (Api::Anthropic, Some(_)) => {
-            Err("--tools requires api = responses; the anthropic API is text-only".into())
-        }
-        (Api::Anthropic, None) => {
+        (Api::Anthropic, _) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
             let mut agent = Agent::new(client, config.model, max_tokens);
             agent.set_instructions(chat::system_prompt(None, &session::today()));
@@ -224,9 +290,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?
                 .with_web_search(settings["web_search"] == true);
-            let workspace = tools.as_ref().map(|(_, context)| context.workspace.clone());
+            let workspace = tools
+                .as_ref()
+                .map(|(_, context, _)| context.workspace.clone());
             let mut agent = match tools {
-                Some((registry, context)) => {
+                Some((registry, context, _)) => {
                     Agent::with_tools(client, config.model, max_tokens, registry, context)?
                 }
                 None => Agent::new(client, config.model, max_tokens),

@@ -80,7 +80,7 @@ fn each_missing_setting_fails_with_actionable_message() {
 }
 
 #[test]
-fn responses_api_is_the_default_and_anthropic_rejects_tools() {
+fn responses_api_is_the_default_and_anthropic_is_text_only() {
     for api in ["responses", ""] {
         let output = command().env("MRPIP_API", api).output().unwrap();
         assert!(output.status.success());
@@ -88,9 +88,10 @@ fn responses_api_is_the_default_and_anthropic_rejects_tools() {
     }
     let output = command().env_remove("MRPIP_API").output().unwrap();
     assert!(output.status.success());
-    let output = command().arg("--tools").output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("api = responses"));
+    // An approval level has nothing to approve there, and is not an error.
+    let output = command().args(["--approve", "guarded"]).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"You: \n");
 }
 
 #[test]

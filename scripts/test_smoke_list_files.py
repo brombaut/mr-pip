@@ -24,10 +24,10 @@ class SmokeListFilesTests(unittest.TestCase):
         workspaces = []
 
         def run(command, **kwargs):
-            workspace = Path(command[-1])
+            # The workspace is the directory the binary starts in.
+            workspace = Path(kwargs["cwd"])
             workspaces.append(workspace)
-            self.assertEqual(command[1:3], ["--tools", "--workspace"])
-            self.assertEqual(Path(kwargs["cwd"]), workspace)
+            self.assertEqual(len(command), 1)
             files = list(workspace.rglob("*.txt"))
             self.assertEqual(len(files), 1)
             self.assertEqual(files[0].read_text(), MARKER)
