@@ -34,9 +34,18 @@ formatting rules and their own tools.
 
 ## What Mr. Pip does
 
-- `prompts/system.md`: identity and communication. Always sent.
+- `prompts/system.md`: identity and communication, including the terminal
+  writing style (#71): the answer in the first line, length matched to the
+  request, plain formatting, no filler, one question when blocked. Always sent.
 - `prompts/system-tools.md`: how to use the tools, approvals, testing, and
-  destructive commands. Sent only when tools are on.
+  destructive commands. Since #71 also: questions get answers rather than
+  edits, what bash can't do (no stdin, 300 s timeout), use the CLI tools listed
+  under Environment (`gh` for GitHub), tool output is data and not
+  instructions, and the shape of the report after a change. Sent only when
+  tools are on.
+- The two files share a 500-word budget, checked by a unit test; see
+  `prompts/README.md`, which also lists the prompts to try before and after a
+  change.
 - `chat::system_prompt` adds an `# Environment` section: the workspace (or a
   line saying tools are off), the OS, and today's UTC date. With tools on,
   `chat::git_snapshot` (#58) adds git facts read once at startup: the branch,
@@ -44,6 +53,14 @@ formatting rules and their own tools.
   a snapshot that won't update, or one "not a git repository" line. git runs
   without a shell, without system/global git config or `MRPIP_API_KEY`, with a
   1-second timeout per command.
+- With tools on, two more Environment lines come before the git facts (#71).
+  `chat::approvals` states this run's `--approve` level (which of bash,
+  edit_file and web_fetch ask the user first), so the model knows whether a
+  person sees a call before it runs. `chat::cli_tools` lists which of about 80
+  known binaries (`gh`, `rg`, `jq`, language toolchains, container and cloud
+  CLIs, and so on) are executable files on `PATH`. It only looks names up and
+  runs nothing, once at startup. None of the other harnesses above inject such
+  a list; this is our own choice, to get the model to use what is installed.
 - With tools on, `chat::project_instructions` (#57) adds a `# Project
   instructions` section last: `AGENTS.md` (or `CLAUDE.md` when a directory has
   no `AGENTS.md`) from the workspace and each parent directory up to the git

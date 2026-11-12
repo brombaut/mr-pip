@@ -293,6 +293,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let workspace = tools
                 .as_ref()
                 .map(|(_, context, _)| context.workspace.clone());
+            let approve = tools.as_ref().map(|(.., approve)| *approve);
             let mut agent = match tools {
                 Some((registry, context, _)) => {
                     Agent::with_tools(client, config.model, max_tokens, registry, context)?
@@ -301,6 +302,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             let mut prompt = chat::system_prompt(workspace.as_deref(), &session::today());
             if let Some(workspace) = &workspace {
+                prompt += chat::approvals(approve.unwrap_or("ask"));
+                prompt += &chat::cli_tools(std::env::var_os("PATH").as_deref());
                 prompt += &chat::git_snapshot(workspace).await;
                 let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
                 prompt += &chat::project_instructions(

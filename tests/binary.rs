@@ -199,6 +199,9 @@ async fn real_binary_read_file_roundtrip_with_and_without_git() {
             let instructions = body["instructions"].as_str().unwrap();
             assert!(instructions.starts_with("You are Mr. Pip"));
             assert!(instructions.contains("# Tools\n") && instructions.contains(&place));
+            assert!(instructions.contains(
+                "\n- Approvals: the user approves each bash, edit_file and web_fetch call.\n- CLI tools found on PATH: "
+            ));
             assert!(instructions.ends_with("\n- Git: not a git repository"));
             assert_eq!(body["tools"].as_array().unwrap().len(), 6);
             assert_eq!(body["tools"][0]["name"], "read_file");
@@ -744,12 +747,13 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
         .map(|request| serde_json::from_slice(&request.body).unwrap())
         .collect();
     assert_eq!(bodies.len(), 3, "/exit stops before `ignored`");
-    let second = bodies[1].to_string();
+    // History only: the system prompt has these words too.
+    let second = bodies[1]["input"].to_string();
     assert!(second.contains("first") && second.contains("second"));
     assert_eq!(bodies[1]["model"], "m2");
     assert!(bodies[0]["tools"].is_array(), "tools are on by default");
     // `/new` starts empty, still on the switched model.
-    assert!(!bodies[2].to_string().contains("first"));
+    assert!(!bodies[2]["input"].to_string().contains("first"));
     assert_eq!(bodies[2]["model"], "m2");
     // Three files: the first, the one `/resume` left (it got the command), and `/new`'s.
     let dir = scratch.0.join(".mrpip/sessions");

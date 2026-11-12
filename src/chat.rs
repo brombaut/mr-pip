@@ -432,6 +432,135 @@ pub fn system_prompt(workspace: Option<&Path>, today: &str) -> String {
     )
 }
 
+/// Line for the Environment section (#71): this run's `--approve` level, so
+/// the model knows which calls a person sees before they run.
+pub fn approvals(approve: &str) -> &'static str {
+    match approve {
+        "all" => {
+            "\n- Approvals: off (`--approve all`). bash, edit_file and web_fetch run without asking and nothing checks them, so take extra care with anything that changes or deletes."
+        }
+        "guarded" => {
+            "\n- Approvals: automatic (`--approve guarded`). edit_file and web_fetch run without asking; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
+        }
+        "web" => {
+            "\n- Approvals: the user approves each bash and edit_file call; web_fetch runs without asking."
+        }
+        _ => "\n- Approvals: the user approves each bash, edit_file and web_fetch call.",
+    }
+}
+
+/// Binaries worth telling the model about (#71): ones that change what it
+/// reaches for. Not ones every system has (`sed`, `grep`) or ones bash can't
+/// drive with stdin closed (`vim`, `fzf`).
+const CLI_TOOLS: &[&str] = &[
+    "gh",
+    "glab",
+    "rg",
+    "fd",
+    "tree",
+    "ast-grep",
+    "jq",
+    "yq",
+    "sqlite3",
+    "curl",
+    "wget",
+    "make",
+    "just",
+    "cmake",
+    "ninja",
+    "cargo",
+    "rustc",
+    "rustfmt",
+    "cargo-clippy",
+    "cargo-nextest",
+    "node",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "bun",
+    "deno",
+    "python3",
+    "uv",
+    "pip",
+    "pipx",
+    "poetry",
+    "pytest",
+    "ruff",
+    "mypy",
+    "go",
+    "gofmt",
+    "golangci-lint",
+    "java",
+    "mvn",
+    "gradle",
+    "ruby",
+    "bundle",
+    "php",
+    "composer",
+    "dotnet",
+    "gcc",
+    "clang",
+    "swift",
+    "zig",
+    "docker",
+    "podman",
+    "docker-compose",
+    "kubectl",
+    "helm",
+    "terraform",
+    "aws",
+    "gcloud",
+    "az",
+    "flyctl",
+    "vercel",
+    "wrangler",
+    "psql",
+    "mysql",
+    "redis-cli",
+    "mongosh",
+    "shellcheck",
+    "shfmt",
+    "prettier",
+    "eslint",
+    "biome",
+    "patch",
+    "tar",
+    "unzip",
+    "zip",
+    "rsync",
+    "ssh",
+    "openssl",
+    "hyperfine",
+    "tokei",
+    "pandoc",
+];
+
+/// Line for the Environment section (#71): which of `CLI_TOOLS` are on `path`
+/// (the `PATH` value). Names are looked up as executable files; nothing is run.
+pub fn cli_tools(path: Option<&std::ffi::OsStr>) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let dirs: Vec<PathBuf> = path
+        .map(|path| std::env::split_paths(path).collect())
+        .unwrap_or_default();
+    let found: Vec<&str> = CLI_TOOLS
+        .iter()
+        .copied()
+        .filter(|name| {
+            dirs.iter().any(|dir| {
+                // An empty PATH entry means the current directory; skip it.
+                dir.is_absolute()
+                    && std::fs::metadata(dir.join(name))
+                        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+            })
+        })
+        .collect();
+    if found.is_empty() {
+        return "\n- CLI tools found on PATH: none of the ones checked for".into();
+    }
+    format!("\n- CLI tools found on PATH: {}", found.join(", "))
+}
+
 /// Lines for the Environment section (#58), appended after `system_prompt`'s:
 /// a git snapshot of `workspace` taken once at startup. A missing git, a
 /// non-repo, or a slow repo is one line, never an error.
@@ -919,6 +1048,53 @@ mod tests {
         assert!(with.contains("- Workspace (tools run here): /work/demo\n"));
         assert!(!without.contains("# Tools") && !without.contains("Workspace"));
         assert!(without.contains("Tools are off"));
+    }
+
+    #[test]
+    fn static_prompt_stays_within_its_word_budget() {
+        // prompts/README.md: an addition has to make room for itself.
+        let words = SYSTEM.split_whitespace().count() + SYSTEM_TOOLS.split_whitespace().count();
+        assert!(
+            words <= 500,
+            "system.md + system-tools.md are {words} words; the budget is 500"
+        );
+    }
+
+    #[test]
+    fn approvals_line_names_what_runs_unasked_at_each_level() {
+        assert!(approvals("ask").ends_with("each bash, edit_file and web_fetch call."));
+        assert!(approvals("web").contains("web_fetch runs without asking"));
+        assert!(approvals("guarded").contains("unless a denylist flags the command"));
+        assert!(approvals("all").contains("nothing checks them"));
+        for level in ["ask", "web", "guarded", "all"] {
+            assert!(approvals(level).starts_with("\n- Approvals: "));
+        }
+    }
+
+    #[test]
+    fn cli_tools_lists_executables_on_path_in_list_order_without_running_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mrpip-path-{}", std::process::id()));
+        let (first, second) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let add = |path: PathBuf, mode: u32| {
+            // Would fail if run: only the name and the mode are looked at.
+            std::fs::write(&path, "not a program").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        add(second.join("jq"), 0o755);
+        add(first.join("gh"), 0o755);
+        add(first.join("cargo"), 0o644); // not executable
+        add(first.join("vim"), 0o755); // not on the list
+        std::fs::create_dir_all(first.join("docker")).unwrap(); // a directory
+        let path = std::env::join_paths([&first, &dir.join("missing"), &second]).unwrap();
+        let line = cli_tools(Some(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(line, "\n- CLI tools found on PATH: gh, jq");
+        let none = "\n- CLI tools found on PATH: none of the ones checked for";
+        assert_eq!(cli_tools(None), none);
+        assert_eq!(cli_tools(Some(std::ffi::OsStr::new(""))), none);
     }
 
     #[tokio::test]
