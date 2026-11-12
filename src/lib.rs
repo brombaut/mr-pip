@@ -9,6 +9,7 @@ pub mod guard;
 pub mod line_editor;
 pub mod list_files;
 pub mod read_file;
+pub mod redact;
 pub mod render;
 pub mod responses;
 pub mod session;

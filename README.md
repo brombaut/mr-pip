@@ -88,7 +88,7 @@ The directory you start in is the **workspace**: he can read anything in it with
 | `--auto-web-fetch` | Fetch every `web_fetch` URL without asking, for this run only. `bash` and file edits still ask. |
 | `--purr` | Approve file edits, web fetches and `bash` commands without asking, for this run only, except `bash` commands a guard flags as destructive or cannot analyse: those still ask. Each action is still shown. Not a sandbox. |
 | `--dangerously-purr` | Approve everything without asking, for this run only, with no guard: any `bash` command, file edit and web fetch. Each one is still shown. |
-| `--verbose` | Also log API request metadata and raw tool inputs and outputs to stderr. |
+| `--verbose` | Also log API request metadata and raw, unredacted tool inputs and outputs to stderr. |
 | `--version`, `-V` | Print the version and exit. |
 | `--help`, `-h` | Print the full usage text and exit. |
 
@@ -136,6 +136,8 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/exit` (`/quit`) | Quit. |
 
 To send a message that starts with `/`, type `//`.
+
+Each tool call shows as a dim `tool:` line with its inputs, such as `tool: bash command="cargo test"` or `tool: code_search pattern="fn main" path="src"`. Values that look like credentials are replaced with `[redacted]`: anything after a name ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` (so `MRPIP_API_KEY=…` and `.env` lines), authorization headers, and well-known token formats. This is best-effort tidying of the display, not a security boundary: a secret it does not recognize is shown, approval prompts always show the exact command, and the session log keeps the real inputs. `--verbose` adds the raw inputs and outputs. The rules are in [docs/reference.md](docs/reference.md).
 
 ## Learn more
 

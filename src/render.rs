@@ -2,6 +2,7 @@
 //! display rules for tool activity and approval prompts. Pure functions only:
 //! the chat loop in `terminal.rs` decides when to print.
 use crate::agent::AgentEvent;
+use crate::redact::redact;
 use crate::tools::{ToolEvent, ToolOutcome};
 use serde_json::json;
 use std::io::{self, Write};
@@ -541,8 +542,13 @@ pub(crate) fn running_label(name: &str) -> &'static str {
         .map_or("running a tool", |(_, label)| label)
 }
 
-/// A display allowlist, not a transcript: unknown inputs, result values, error
-/// messages and interruption reasons can contain private content and stay hidden.
+/// The most characters of one tool input shown on its `tool:` line.
+const INPUT_LIMIT: usize = 300;
+
+/// A display allowlist, not a transcript. Each known tool shows its listed
+/// inputs with likely credentials redacted (#70, best effort); unknown tools'
+/// inputs, result values, error messages and interruption reasons can contain
+/// private content and stay hidden.
 /// `verbose` is the explicit opt-in that lifts the allowlist: it adds raw tool
 /// inputs and outcomes (JSON, one line each) and request/response metadata.
 pub(crate) fn display_event(
@@ -594,32 +600,49 @@ pub(crate) fn display_event(
                 .find(|(tool, _)| *tool == call.name)
                 .map_or(("[unrecognized tool]", WARN), |(tool, _)| (*tool, TOOL));
             write!(errors, "tool: {}", style.keyword(hue, name))?;
-            let key = match call.name.as_str() {
-                "read_file" | "list_files" | "edit_file" => Some("path"),
-                // The user approves this exact URL anyway (#59).
-                "web_fetch" => Some("url"),
-                _ => None,
+            // The inputs worth showing, in order. edit_file's texts are in its
+            // approval prompt; an unrecognized tool's inputs stay hidden.
+            let keys: &[&str] = match call.name.as_str() {
+                "read_file" | "list_files" | "edit_file" => &["path"],
+                "web_fetch" => &["url"],
+                "code_search" => &["pattern", "path", "file_type", "case_sensitive"],
+                "bash" => &["command"],
+                "web_search" => &["query"],
+                _ => &[],
             };
-            if let Some(key) = key {
-                let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();
-                let value = input.as_ref().and_then(|input| input.get(key));
-                match value {
+            let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();
+            let mut shown = false;
+            for (index, key) in keys.iter().enumerate() {
+                match input.as_ref().and_then(|input| input.get(key)) {
                     Some(serde_json::Value::String(value)) => {
+                        // Likely credentials are hidden (#70), long values cut.
                         // JSON quoting keeps even newline/tab values on one line.
-                        write!(
-                            errors,
-                            " {key}={}",
-                            serde_json::Value::String(display_text(value))
-                        )?;
+                        let mut value = display_text(&redact(value));
+                        if let Some((cut, _)) = value.char_indices().nth(INPUT_LIMIT) {
+                            value.truncate(cut);
+                            value.push('…');
+                        }
+                        write!(errors, " {key}={}", serde_json::Value::String(value))?;
+                    }
+                    Some(value @ (serde_json::Value::Bool(_) | serde_json::Value::Number(_))) => {
+                        write!(errors, " {key}={value}")?;
                     }
                     None if call.name == "list_files"
                         && input.as_ref().is_some_and(|v| v.is_object()) =>
                     {
                         write!(errors, " path=\".\"")?;
                     }
+                    // Only the first input is required (hosted searches have none).
+                    None | Some(serde_json::Value::Null)
+                        if index > 0 || call.name == "web_search" =>
+                    {
+                        continue;
+                    }
                     _ => write!(errors, " {key}=[invalid or unavailable]")?,
                 }
-            } else {
+                shown = true;
+            }
+            if !shown {
                 write!(errors, " inputs=[redacted]")?;
             }
             writeln!(errors, "{}", style.paint(RESET))?;
@@ -1072,7 +1095,11 @@ mod tests {
         }
         let quiet = String::from_utf8(quiet).unwrap();
         assert!(!quiet.contains("verbose"), "{quiet}");
-        assert!(!quiet.contains("echo"), "{quiet}");
+        // The command is shown on one line, with its controls neutralized.
+        assert!(
+            quiet.contains("tool: bash command=\"echo a\\nb\u{fffd}[2J\"\n"),
+            "{quiet}"
+        );
 
         let mut loud = Vec::new();
         for event in events() {
@@ -1104,8 +1131,8 @@ mod tests {
         assert!(!loud.contains('\u{1b}') && !loud.contains('\u{7}'));
         // Reply text is printed by the chat loop, not duplicated here.
         assert!(!loud.contains("private-reply-text"));
-        // The normal redacted lines still appear alongside.
-        assert!(loud.contains("tool: bash inputs=[redacted]"));
+        // The normal lines still appear alongside.
+        assert!(loud.contains("tool: bash command=\"echo a"));
     }
 
     #[test]
@@ -1132,7 +1159,7 @@ mod tests {
             let mut call = ToolCall {
                 call_id: "c".into(),
                 name: "bash".into(),
-                arguments: json!({"command": "private-command"}).to_string(),
+                arguments: json!({"command": "shown-command"}).to_string(),
             };
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let mut show =
@@ -1176,7 +1203,7 @@ mod tests {
         let colored = lines(Style { color: true, ..tty });
         assert!(!colored.contains("private-"), "{colored:?}");
         for line in [
-            "\x1b[2m  ⎿ tool: \x1b[22;38;5;208mbash\x1b[39;2m inputs=[redacted]\x1b[0m\n",
+            "\x1b[2m  ⎿ tool: \x1b[22;38;5;208mbash\x1b[39;2m command=\"shown-command\"\x1b[0m\n",
             "result: \x1b[22;38;5;180mok\x1b[39;2m (exit_code=0)\n",
             "result: \x1b[22;38;5;196mfailed\x1b[39;2m (exit_code=2)\n",
             "\x1b[22;38;5;196merror\x1b[39;2m: tool failed (details withheld)\n",
@@ -1254,7 +1281,7 @@ mod tests {
         }
         for name in ["bash", "edit_file", "code_search", "private-tool\u{1b}"] {
             call.name = name.into();
-            call.arguments = json!({"path":"shown-write-path", "command":"echo private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
+            call.arguments = json!({"path":"shown-write-path", "pattern":"shown-pattern", "command":"echo shown-command TOKEN=private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
             display_event(
                 AgentEvent::Tool(ToolEvent::Requested(&call)),
                 Style::default(),
@@ -1300,9 +1327,14 @@ mod tests {
         assert!(err.contains("result: ok (1 entries)"));
         assert!(err.contains("tool: list_files path=\".\""));
         // Edit paths are shown (the prompt shows them too); contents never are.
-        assert!(err.contains("tool: edit_file path=\"shown-write-path\""));
-        assert!(err.contains("tool: bash inputs=[redacted]"));
-        assert_eq!(err.matches("shown-write-path").count(), 1);
+        assert!(err.contains("tool: edit_file path=\"shown-write-path\"\n"));
+        // Listed inputs are shown with likely credentials redacted (#70);
+        // unlisted ones and an unrecognized tool's inputs are not.
+        assert!(err.contains("tool: bash command=\"echo shown-command TOKEN=[redacted]\"\n"));
+        assert!(
+            err.contains("tool: code_search pattern=\"shown-pattern\" path=\"shown-write-path\"\n")
+        );
+        assert!(err.contains("tool: [unrecognized tool] inputs=[redacted]\n"));
         assert!(err.contains("error: tool failed (details withheld)"));
         assert!(err.contains("result: rejected (details withheld)"));
         assert!(err.contains("result: interrupted (side_effects_uncertain=true)"));

@@ -693,16 +693,16 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
 }
 
 /// #54: `web_search = on` declares the provider's hosted tool; a search it ran
-/// shows as one redacted tool line, and the item is replayed next turn.
+/// shows as one tool line with its query, and the item is replayed next turn.
 #[tokio::test]
 #[cfg(target_os = "linux")]
-async fn real_binary_hosted_web_search_is_declared_shown_redacted_and_replayed() {
+async fn real_binary_hosted_web_search_is_declared_shown_and_replayed() {
     use serde_json::{Value, json};
     use std::{io::Write, process::Stdio};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
     let server = MockServer::start().await;
     let search = json!({"type":"web_search_call", "id":"ws_1", "status":"completed",
-        "action":{"type":"search", "query":"private-query-marker"}});
+        "action":{"type":"search", "query":"shown-query-marker"}});
     let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text",
         "text":"FOUND", "annotations":[{"type":"url_citation", "url":"https://example.com", "title":"t", "start_index":0, "end_index":5}]}]});
     Mock::given(method("POST"))
@@ -741,9 +741,8 @@ async fn real_binary_hosted_web_search_is_declared_shown_redacted_and_replayed()
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr,
-        "tool: web_search inputs=[redacted]\nresult: ok\n".repeat(2)
+        "tool: web_search query=\"shown-query-marker\"\nresult: ok\n".repeat(2)
     );
-    assert!(!stderr.contains("private-query-marker"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Assistant: FOUND"));
     let bodies: Vec<Value> = server
         .received_requests()

@@ -259,8 +259,8 @@ since it only reads.
 
 - **Queries leave your machine:** the model writes them, possibly from workspace
   content, and the provider sends them to its search service.
-- Each search shows as `tool: web_search inputs=[redacted]` and `result: ok` (or
-  `failed`). The query and sources show only with `--verbose`. Searches count in
+- Each search shows as `tool: web_search query="…"` and `result: ok` (or
+  `failed`). The sources show only with `--verbose`. Searches count in
   `/tools` and are logged like other tool calls.
 - Off by default because only some Responses servers run it. OpenAI's does; a
   server without it may return an HTTP error (shown as usual), or may ignore the
@@ -349,15 +349,51 @@ with paths relative to the workspace. It's read-only and isn't confirmed, like
   a missing path is a recoverable error that includes rg's message.
 
 Tool activity is always visible on **stderr**: one `tool:` line per requested call,
-followed by a `result:` or `error:` line. `read_file`/`list_files` show only the
-requested path (JSON-quoted, terminal controls neutralized); success shows a byte
-or entry count, never file contents or listing entries. `edit_file` shows its
-path, and `web_fetch` shows its URL. Other inputs and unknown tool names are
-redacted. Failures/rejections show status with details withheld;
+followed by a `result:` or `error:` line. The `tool:` line shows the call's
+inputs (#70), JSON-quoted with terminal controls neutralized:
+
+| Tool | Shown |
+|------|-------|
+| `read_file`, `list_files`, `edit_file` | `path` |
+| `code_search` | `pattern`, and `path`, `file_type`, `case_sensitive` when given |
+| `bash` | `command` |
+| `web_fetch` | `url` |
+| `web_search` | `query` |
+
+For example: `tool: bash command="cargo test --lib guard"`. A value longer than
+300 characters is cut with `…`. `edit_file`'s old and new text are not shown
+here (the approval prompt shows them as a diff), and an unrecognized tool shows
+as `tool: [unrecognized tool] inputs=[redacted]`.
+
+Likely credentials in a shown value are replaced with `[redacted]`:
+
+- the value after a name ending in `key`, `token`, `secret`, `password`,
+  `passwd` or `credentials` (`MRPIP_API_KEY=…`, `GITHUB_TOKEN=…`, `apiKey: …`,
+  `"password": "…"`, `?api_key=…`, `--password …`), which covers `.env`-style
+  lines. A bare `key` (`sort --key=2`) is left alone, and so is a value that is a
+  variable or placeholder (`$TOKEN`, `<token>`);
+- `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` header
+  values (the `Bearer`/`Basic` scheme word is kept);
+- tokens with a well-known prefix (`sk-`, `ghp_` and the other GitHub prefixes,
+  `github_pat_`, `glpat-`, `xox?-`, `AKIA`, `ASIA`, `AIza`, `npm_`, `hf_`, and
+  JWTs starting `eyJ`) that are at least 20 characters and contain a digit;
+- `-----BEGIN … PRIVATE KEY-----` blocks, and the password in
+  `scheme://user:password@host`.
+
+**This is best-effort privacy filtering, not a security boundary.** It guesses
+from names and shapes, so a secret with an ordinary name, an unknown format, a
+`curl -u user:pass`, or one assembled inside a shell command is shown, and an
+ordinary value with a secret-sounding name is hidden. It changes the `tool:`
+line only: the tool runs with its real input, the approval prompt shows the
+exact command or diff unredacted (you are approving it), and the session log
+and `--verbose` output hold the raw inputs. The rules are in `src/redact.rs`.
+
+Success shows a byte or entry count, never file contents or listing entries.
+Failures/rejections show status with details withheld;
 interruptions distinguish not-executed calls and report uncertain side effects,
-without printing partial output or free-form reasons. This is a path/result-only
-display (plus web-fetch URLs), **not complete auditing, secret detection, or
-approval**: paths and URLs themselves may be sensitive, and ordinary assistant
+without printing partial output or free-form reasons. This is
+**not complete auditing, secret detection, or
+approval**: paths, URLs and commands themselves may be sensitive, and ordinary assistant
 text may quote private data. Intermediate assistant text appears on stdout before
 tool dispatch; the final reply follows as
 usual. Raw tool inputs/results and native metadata are not dumped to the terminal.
@@ -638,7 +674,7 @@ descendants, mutation, or real permission UI.
 
 ### `--verbose` (#19)
 
-`--verbose` is an explicit opt-in that lifts the redacted display above. Each
+`--verbose` is an explicit opt-in that adds the raw, unredacted data to the display above. Each
 inference request logs its history length, and each reply logs its `status`,
 token usage and item count. Every tool call's raw arguments and full outcome are
 logged as one JSON line (`verbose: tool input …` / `verbose: tool output …`).
