@@ -24,6 +24,23 @@ pub trait ModelClient {
             ))
         }
     }
+
+    /// What the agent calls: `create`, or `create_with_tools` given a
+    /// registry, with the reply's text passed to `text` as it arrives (#62).
+    /// Clients that cannot stream report nothing; the reply is the same.
+    fn stream(
+        &self,
+        request: &Request,
+        registry: Option<&ToolRegistry>,
+        _text: &mut dyn FnMut(&str),
+    ) -> impl Future<Output = Result<Response, ApiError>> {
+        async move {
+            match registry {
+                Some(registry) => self.create_with_tools(request, registry).await,
+                None => self.create(request).await,
+            }
+        }
+    }
 }
 
 impl ModelClient for AnthropicClient {
@@ -36,6 +53,9 @@ impl ModelClient for AnthropicClient {
 /// Observers run synchronously and must not panic or expose raw tool data.
 pub enum AgentEvent<'a> {
     AssistantText(&'a str),
+    /// Reply text as it arrives (#62): display only, never logged or kept.
+    /// The complete text still follows in `AssistantText` or the reply.
+    TextDelta(&'a str),
     /// About to send an inference request carrying this many history items.
     Request(usize),
     /// A received reply, before validation.
@@ -127,16 +147,14 @@ impl<C: ModelClient> Agent<C> {
         &self,
         pending: &Request,
         cancellation: &Cancellation,
+        events: &mut impl FnMut(AgentEvent<'_>),
     ) -> Result<Response, ApiError> {
+        let registry = self.tools.as_ref().map(|(registry, _)| registry);
+        let mut text = |delta: &str| events(AgentEvent::TextDelta(delta));
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(ApiError::Cancelled),
-            reply = async {
-                match &self.tools {
-                    Some((registry, _)) => self.client.create_with_tools(pending, registry).await,
-                    None => self.client.create(pending).await,
-                }
-            } => reply,
+            reply = self.client.stream(pending, registry, &mut text) => reply,
         }
     }
 
@@ -157,7 +175,7 @@ impl<C: ModelClient> Agent<C> {
         let mut pending = self.request.clone();
         pending.input.push(user_message(prompt));
         events(AgentEvent::Request(pending.input.len()));
-        let reply = self.infer(&pending, &cancellation).await?;
+        let reply = self.infer(&pending, &cancellation, events).await?;
         events(AgentEvent::Response(&reply));
         reply.validate()?;
         if !output_text(&reply.output).any(|text| !text.trim().is_empty())
@@ -220,7 +238,7 @@ impl<C: ModelClient> Agent<C> {
         loop {
             events(AgentEvent::Request(pending.input.len()));
             // Only inference is dropped on cancellation, never dispatch/cleanup.
-            let reply = self.infer(&pending, &cancellation).await?;
+            let reply = self.infer(&pending, &cancellation, events).await?;
             events(AgentEvent::Response(&reply));
             reply.validate()?;
             web_search_events(&reply.output, events);

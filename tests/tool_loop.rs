@@ -1,6 +1,6 @@
 //! Real HTTP adapter + agent tests. Fake handlers never access the workspace.
 use mr_pip::{
-    agent::{Agent, ModelClient},
+    agent::{Agent, AgentEvent, ModelClient},
     api::{ApiError, Request, user_message},
     line_editor::spawn_input,
     responses::{ResponsesClient, function_tool_declarations},
@@ -818,4 +818,109 @@ async fn tool_transport_rejects_invalid_history_before_http() {
         assert!(client.create_with_tools(&request, &registry).await.is_err());
     }
     assert!(bodies(&server).await.is_empty());
+}
+
+/// Server-sent events, as a Responses server streams them (#62).
+fn sse(events: &[Value]) -> ResponseTemplate {
+    let body: String = events
+        .iter()
+        .map(|event| format!("event: {}\r\ndata: {event}\r\n\r\n", event["type"]))
+        .collect();
+    ResponseTemplate::new(200).set_body_raw(body, "text/event-stream; charset=utf-8")
+}
+fn delta(part: u64, text: &str) -> Value {
+    json!({"type":"response.output_text.delta", "output_index":0, "content_index":part, "delta":text})
+}
+
+#[tokio::test]
+async fn streamed_text_arrives_early_and_the_tool_call_only_when_complete() {
+    let said = json!({"type":"message", "id":"msg_1", "status":"completed", "role":"assistant",
+        "content":[{"type":"output_text", "text":"Looking.\n\nNow", "annotations":[]}]});
+    let streamed = sse(&[
+        json!({"type":"response.created", "response":{"status":"in_progress"}}),
+        delta(0, "Look"),
+        delta(0, "ing.\n\nNow"),
+        // Not the first text part, and a call still in pieces: neither is shown or run.
+        delta(1, "other part"),
+        json!({"type":"response.function_call_arguments.delta", "delta":"{\"action\":\"ok"}),
+        json!({"type":"response.completed", "response":response(vec![said, fake_call("a", "ok")])}),
+    ]);
+    let server = MockServer::start().await;
+    // The second reply is plain JSON: a server that does not stream still works.
+    script(&server, vec![streamed.clone(), ok(vec![text()])]).await;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut agent = agent(&server, registry(log.clone()), context());
+    let mut seen = Vec::new();
+    let reply = agent
+        .send_message_with_events("go", Cancellation::default(), &mut |event| {
+            seen.push(match event {
+                AgentEvent::TextDelta(text) => format!("delta {text}"),
+                AgentEvent::AssistantText(text) => format!("text {text}"),
+                AgentEvent::Tool(_) => {
+                    format!("tool after {} action(s)", log.lock().unwrap().len())
+                }
+                _ => return,
+            });
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        seen,
+        [
+            "delta Look",
+            "delta ing.\n\nNow",
+            "text Looking.\n\nNow",
+            "tool after 0 action(s)",
+            "tool after 1 action(s)"
+        ]
+    );
+    assert_eq!(*log.lock().unwrap(), ["ok"]);
+    assert_eq!(reply.output, [text()]);
+    assert_eq!(bodies(&server).await[0]["stream"], true);
+
+    // In the chat, streamed text is printed once, in the usual format.
+    let server = MockServer::start().await;
+    script(&server, vec![streamed, ok(vec![text()])]).await;
+    let mut agent = agent_for(&server);
+    let mut input = spawn_input(std::io::Cursor::new(b"go\n")).unwrap();
+    let mut out = Vec::new();
+    run_chat(
+        &mut agent,
+        &mut input,
+        &mut out,
+        &mut Vec::new(),
+        std::future::pending(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "You: Assistant: Looking.\n\nNow\nAssistant: finished\nYou: \n"
+    );
+}
+fn agent_for(server: &MockServer) -> Agent<ResponsesClient> {
+    agent(server, registry(Arc::default()), context())
+}
+
+#[tokio::test]
+async fn a_stream_that_fails_or_stops_early_is_an_error_and_runs_nothing() {
+    let call = response(vec![fake_call("a", "ok")]);
+    for events in [
+        // Cut off before the response completed.
+        vec![delta(0, "partial")],
+        vec![
+            delta(0, "partial"),
+            json!({"type":"response.failed", "response":call}),
+        ],
+        vec![json!({"type":"error", "message":"overloaded"})],
+    ] {
+        let server = MockServer::start().await;
+        script(&server, vec![sse(&events)]).await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut agent = agent(&server, registry(log.clone()), context());
+        let error = agent.send_message("go").await.unwrap_err();
+        assert!(matches!(error, ApiError::InvalidResponse(_)), "{error}");
+        assert!(log.lock().unwrap().is_empty());
+        assert!(agent.history().is_empty());
+    }
 }

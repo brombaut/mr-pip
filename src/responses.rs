@@ -1,4 +1,6 @@
-//! Native, non-streaming transport for any OpenAI Responses-compatible server.
+//! Native transport for any OpenAI Responses-compatible server. Replies are
+//! requested as a stream (#62) so text can be shown as it arrives; the reply
+//! itself is still the complete response the stream ends with.
 //! History is already Responses items (`api::Item`), so a request sends them
 //! as they are, after checking them; reasoning IDs and encrypted signatures
 //! survive replay because the items are kept whole.
@@ -55,14 +57,77 @@ impl ResponsesClient {
         self
     }
 
-    /// Exactly one HTTP request: no retries, streaming, or server-side history.
+    /// Exactly one HTTP request: no retries or server-side history.
     pub async fn create(&self, request: &Request) -> Result<Response, ApiError> {
-        self.post(request, &[]).await
+        self.post(request, &[], &mut |_| {}).await
     }
 
-    async fn post(&self, request: &Request, tools: &[Value]) -> Result<Response, ApiError> {
-        let response = self.endpoint.post(&request_body(request, tools)?).await?;
-        translate_response(response, !tools.is_empty())
+    /// `text` gets the reply's text as it arrives (#62). Everything else,
+    /// tool calls included, is read only from the event that completes the
+    /// response, so a call is never seen in pieces. A server that ignores
+    /// `stream` and answers with plain JSON works as before, without deltas.
+    async fn post(
+        &self,
+        request: &Request,
+        tools: &[Value],
+        text: &mut dyn FnMut(&str),
+    ) -> Result<Response, ApiError> {
+        let mut response = self.endpoint.send(&request_body(request, tools)?).await?;
+        let streamed = response
+            .headers()
+            .get("content-type")
+            .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+        if !streamed {
+            let body = response.bytes().await.map_err(ApiError::Transport)?;
+            let wire = serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
+            return translate_response(wire, !tools.is_empty());
+        }
+        // ponytail: only the first text part is streamed; a reply with several
+        // shows the rest when it completes. Stream each if models send many.
+        let (mut buffer, mut first) = (Vec::new(), None);
+        while let Some(chunk) = response.chunk().await.map_err(ApiError::Transport)? {
+            buffer.extend_from_slice(&chunk);
+            while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = buffer.drain(..=end).collect();
+                // Each event's JSON names its own type, so `event:` lines add nothing.
+                let Some(data) = line.strip_prefix(b"data:") else {
+                    continue;
+                };
+                let Ok(mut event) = serde_json::from_slice::<Value>(data) else {
+                    continue;
+                };
+                match event["type"].as_str() {
+                    Some("response.output_text.delta") => {
+                        let part = (event["output_index"].take(), event["content_index"].take());
+                        if *first.get_or_insert_with(|| part.clone()) == part {
+                            text(event["delta"].as_str().unwrap_or_default());
+                        }
+                    }
+                    Some("response.completed" | "response.incomplete") => {
+                        let wire = serde_json::from_value(event["response"].take())
+                            .map_err(ApiError::MalformedResponse)?;
+                        return translate_response(wire, !tools.is_empty());
+                    }
+                    Some("response.failed" | "error") => {
+                        return Err(ApiError::InvalidResponse(
+                            "Responses stream reported an error",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Err(ApiError::InvalidResponse(
+            "Responses stream ended before the response completed",
+        ))
+    }
+
+    fn tools(&self, registry: &ToolRegistry) -> Vec<Value> {
+        let mut tools = function_tool_declarations(registry.definitions());
+        if self.web_search {
+            tools.push(json!({"type": "web_search"}));
+        }
+        tools
     }
 }
 
@@ -76,11 +141,17 @@ impl ModelClient for ResponsesClient {
         request: &Request,
         registry: &ToolRegistry,
     ) -> Result<Response, ApiError> {
-        let mut tools = function_tool_declarations(registry.definitions());
-        if self.web_search {
-            tools.push(json!({"type": "web_search"}));
-        }
-        self.post(request, &tools).await
+        self.post(request, &self.tools(registry), &mut |_| {}).await
+    }
+
+    async fn stream(
+        &self,
+        request: &Request,
+        registry: Option<&ToolRegistry>,
+        text: &mut dyn FnMut(&str),
+    ) -> Result<Response, ApiError> {
+        let tools = registry.map_or(Vec::new(), |registry| self.tools(registry));
+        self.post(request, &tools, text).await
     }
 }
 
@@ -99,7 +170,7 @@ fn request_body(request: &Request, tools: &[Value]) -> Result<Value, ApiError> {
         "model": request.model,
         "max_output_tokens": request.max_output_tokens,
         "store": false,
-        "stream": false,
+        "stream": true,
         "include": ["reasoning.encrypted_content"],
         "input": request.input,
     });

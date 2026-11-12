@@ -5,8 +5,8 @@ use crate::api::{ApiError, output_text};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    CLEAR_LIVE, DIM, RESET, SPINNER, Style, USER, display_event, display_text, help_text,
-    live_prompt, prompt_text, reply_block, rule, running_label, short_path, status_bar, width,
+    CLEAR_LIVE, DIM, RESET, ReplyStream, SPINNER, Style, USER, display_event, display_text,
+    help_text, live_prompt, prompt_text, rule, running_label, short_path, status_bar, width,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -251,6 +251,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // (spinner on screen, its label).
         let spinner = Cell::new((false, "thinking"));
         let mut ending = Ending::Normal;
+        // The reply being received, drawn as it arrives (#62).
+        let stream = RefCell::new(ReplyStream::default());
         let turn = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
@@ -258,6 +260,30 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             let mut events = |event: AgentEvent<'_>| {
                 let (output, errors) = &mut *terminal.borrow_mut();
                 let (shown, _) = spinner.get();
+                // Reply text: only what the stream has not drawn yet.
+                let text = match &event {
+                    AgentEvent::Request(_) => {
+                        stream.take();
+                        None
+                    }
+                    AgentEvent::TextDelta(delta) => Some(stream.borrow_mut().push(style, delta)),
+                    AgentEvent::AssistantText(text) => {
+                        Some(stream.borrow_mut().finish(style, text))
+                    }
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    // An empty delta leaves the spinner alone: no flicker per token.
+                    if !text.is_empty() {
+                        if shown {
+                            spinner.set((false, spinner.get().1));
+                            write!(errors, "{CLEAR_LIVE}")?;
+                        }
+                        write!(output, "{text}")?;
+                        output.flush()?;
+                    }
+                    return Ok(());
+                }
                 match &event {
                     AgentEvent::Request(_) => spinner.set((shown, "thinking")),
                     AgentEvent::Tool(ToolEvent::Requested(call)) => {
@@ -465,7 +491,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             Ok(response) => {
                 let mut visible_text = false;
                 for text in output_text(&response.output) {
-                    write!(output, "{}", reply_block(style, text))?;
+                    write!(output, "{}", stream.borrow_mut().finish(style, text))?;
                     visible_text |= !text.is_empty();
                 }
                 output.flush()?;

@@ -141,6 +141,7 @@ impl Session {
     pub fn record_event(&self, event: &AgentEvent<'_>) -> io::Result<()> {
         match event {
             AgentEvent::AssistantText(text) => self.record("assistant_text", json!({"text": text})),
+            AgentEvent::TextDelta(_) => Ok(()),
             AgentEvent::Request(items) => self.record("request", json!({"history_items": items})),
             AgentEvent::Response(reply) => self.record("response", json!({"reply": reply})),
             AgentEvent::Tool(ToolEvent::Requested(call)) => self.record(

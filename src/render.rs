@@ -228,6 +228,52 @@ pub(crate) fn reply_block(style: Style, text: &str) -> String {
     block
 }
 
+/// One reply shown while it arrives (#62). Text is drawn a paragraph at a
+/// time, each once the blank line after it arrives: a table or code fence is
+/// then complete, so what is printed never has to be redrawn, and the pieces
+/// add up to exactly `reply_block` of the whole text.
+/// ponytail: re-renders the reply so far at each paragraph (O(n²) in reply
+/// length); keep fence/table state between paragraphs if that ever shows.
+#[derive(Default)]
+pub(crate) struct ReplyStream {
+    text: String,
+    /// Bytes of `text` already drawn, and what they were drawn as.
+    end: usize,
+    shown: String,
+}
+
+impl ReplyStream {
+    /// More text arrived: what to print now, often nothing.
+    pub(crate) fn push(&mut self, style: Style, delta: &str) -> String {
+        self.text += delta;
+        match self.text.rfind("\n\n") {
+            Some(end) if end > self.end => {
+                self.end = end;
+                self.draw(reply_block(style, &self.text[..end]))
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// The reply is complete as `text`: the part of its block not printed yet.
+    pub(crate) fn finish(&mut self, style: Style, text: &str) -> String {
+        let rest = self.draw(reply_block(style, text));
+        *self = Self::default();
+        rest
+    }
+
+    /// A block whose start disagrees with the screen (the terminal was
+    /// resized mid-reply) is printed whole: repeated text, never lost text.
+    fn draw(&mut self, block: String) -> String {
+        let rest = block
+            .strip_prefix(&*self.shown)
+            .unwrap_or(&block)
+            .to_owned();
+        self.shown = block;
+        rest
+    }
+}
+
 /// `/help` output: with color, each line's leading `/command` in the tool hue.
 pub(crate) fn help_text(style: Style, text: &str) -> String {
     let text = display_text(text);
@@ -508,7 +554,7 @@ pub(crate) fn display_event(
     if style.verbose {
         // JSON keeps each record on one line; display_text neutralizes controls.
         let line = match &event {
-            AgentEvent::AssistantText(_) => None,
+            AgentEvent::AssistantText(_) | AgentEvent::TextDelta(_) => None,
             AgentEvent::Request(items) => Some(format!("api request ({items} history items)")),
             AgentEvent::Response(reply) => Some(format!(
                 "api response (status={}, input_tokens={}, output_tokens={}, items={})",
@@ -531,7 +577,8 @@ pub(crate) fn display_event(
         }
     }
     match event {
-        AgentEvent::Request(_) | AgentEvent::Response(_) => Ok(()),
+        // The terminal draws deltas itself, through a `ReplyStream`.
+        AgentEvent::Request(_) | AgentEvent::Response(_) | AgentEvent::TextDelta(_) => Ok(()),
         AgentEvent::AssistantText(text) => {
             write!(output, "{}", reply_block(style, text))?;
             output.flush()
@@ -846,7 +893,7 @@ mod tests {
         );
         // Not tables: no delimiter row, a column mismatch, or inside a fence.
         for raw in [
-            "| a | b |\n| 1 | 2 |",
+            "| a | b |\n| p | q |",
             "| a | b |\n|---|",
             "a | b\n---",
             "```\n|a|\n|-|\n```",
@@ -944,6 +991,32 @@ mod tests {
         };
         // Blank lines stay empty (no trailing spaces in copied text).
         assert_eq!(reply_block(tty, "a\n\nb"), "\n● a\n\n  b\n");
+    }
+
+    #[test]
+    fn streamed_reply_prints_whole_paragraphs_and_adds_up_to_the_block() {
+        let text = "intro\n\n| a | b |\n|---|---|\n| p | q |\n\n```\nx\n\ny\n```\n\n\nend";
+        for style in [
+            Style::default(),
+            Style {
+                tty: true,
+                color: true,
+                ..Style::default()
+            },
+        ] {
+            let (mut stream, mut printed, mut early) = (ReplyStream::default(), String::new(), 0);
+            for character in text.chars() {
+                printed += &stream.push(style, &character.to_string());
+                // Nothing of a table shows until all of it is there.
+                assert!(!printed.contains('p') || printed.contains('q'));
+                early = printed.len();
+            }
+            printed += &stream.finish(style, text);
+            assert_eq!(printed, reply_block(style, text));
+            assert!(early > 0 && early < printed.len());
+            // A new reply starts clean.
+            assert_eq!(stream.finish(style, "next"), reply_block(style, "next"));
+        }
     }
 
     #[test]

@@ -158,6 +158,29 @@ prompt. It is the "yolo" mode; `--auto-web-fetch` is the narrower version and
   `session_start` settings carry `"purr": true`; each `bash` and `edit_file`
   action is logged as an `approval` line with decision `approved`, as if typed.
 
+### Streamed replies (#62)
+
+Reply text is shown while the model writes it, not after the request ends.
+
+- The Responses client sends `"stream": true` and reads server-sent events.
+  `response.output_text.delta` events are passed on for display; the reply
+  itself is the full response inside the final `response.completed` (or
+  `response.incomplete`) event, validated exactly as before.
+- Tool calls never stream. They are read only from the completed response, so
+  a call is never shown as text, parsed or run in pieces.
+- Text is printed a paragraph at a time, each once the blank line after it
+  arrives. A table or code fence is complete by then, so nothing is redrawn
+  and the output is byte-for-byte what a non-streamed reply prints. Piped
+  output streams the same way, in the same `Assistant:` format.
+- Deltas are display only: not logged, not kept in history. Esc or Ctrl-C
+  mid-reply drops the request as before; text already printed stays on screen.
+- A stream that ends early, or carries `response.failed` or `error`, is an
+  error for that turn and nothing from it is run or kept.
+- A server that ignores `stream` and answers with plain JSON still works; the
+  reply then appears all at once. The Anthropic client does not stream.
+- Only a reply's first text part streams; any further part appears when the
+  response completes.
+
 ### `web_search` (#54)
 
 `web_search = on` (or `MRPIP_WEB_SEARCH=on`) adds the provider's hosted

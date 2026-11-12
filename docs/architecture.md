@@ -120,7 +120,7 @@ The pieces of that, in order:
 
 **Staging.** The agent does not touch history when a turn starts. It works on a staged copy with the user's message appended. If the first request fails, history is exactly as it was and the user's message was never part of it.
 
-**Inference.** One request, one reply, no streaming, no automatic retry. The request carries the system prompt, the full staged history, and the declarations of every registered tool. The client checks the history's shape before sending (every tool call answered, in order, no reused IDs) and checks the reply's shape after receiving it, so a malformed exchange is an error at the boundary rather than corrupt history later.
+**Inference.** One request, one reply, no automatic retry. The Responses client asks for a stream (#62) and passes text on as it arrives, for display only; the reply is the complete response the stream ends with, so tool calls are never seen in pieces. The request carries the system prompt, the full staged history, and the declarations of every registered tool. The client checks the history's shape before sending (every tool call answered, in order, no reused IDs) and checks the reply's shape after receiving it, so a malformed exchange is an error at the boundary rather than corrupt history later.
 
 **Recognizing tool calls.** The reply is a list of items. If none is a tool call, the reply is the answer: the staged history plus the reply becomes the history, and the turn is over. If any is, the agent enters a tool round.
 

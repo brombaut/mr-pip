@@ -135,6 +135,13 @@ impl Endpoint {
         &self,
         body: &impl Serialize,
     ) -> Result<T, ApiError> {
+        let body = self.send(body).await?.bytes().await;
+        serde_json::from_slice(&body.map_err(ApiError::Transport)?)
+            .map_err(ApiError::MalformedResponse)
+    }
+
+    /// `post`, with the successful body left unread for the caller (#62).
+    pub(crate) async fn send(&self, body: &impl Serialize) -> Result<reqwest::Response, ApiError> {
         let response = self
             .http
             .post(self.url.clone())
@@ -147,10 +154,10 @@ impl Endpoint {
             .iter()
             .find_map(|name| response.headers().get(*name)?.to_str().ok())
             .map(str::to_owned);
-        let body = response.bytes().await.map_err(ApiError::Transport)?;
         if status.is_success() {
-            return serde_json::from_slice(&body).map_err(ApiError::MalformedResponse);
+            return Ok(response);
         }
+        let body = response.bytes().await.map_err(ApiError::Transport)?;
         let (error_type, message) = match serde_json::from_slice::<ErrorEnvelope>(&body) {
             Ok(ErrorEnvelope { error }) => {
                 // ApiError has one classification slot; retain both when supplied.

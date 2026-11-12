@@ -62,7 +62,7 @@ fn client(server: &MockServer) -> ResponsesClient {
 fn initial_body() -> Value {
     json!({
         "model": "gpt-test-model", "max_output_tokens": 256,
-        "store": false, "stream": false, "include": ["reasoning.encrypted_content"],
+        "store": false, "stream": true, "include": ["reasoning.encrypted_content"],
         "input": [user_message("Hello")]
     })
 }
