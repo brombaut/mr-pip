@@ -102,6 +102,8 @@ enum Answer {
     YesThenEsc,
     Eof,
     CtrlC,
+    /// `--purr`: nobody answers; wait for the command's result.
+    Purr,
 }
 
 /// Each line as whole-line input, or (`tty`) as keystrokes ending in Enter.
@@ -157,6 +159,7 @@ async fn session_in(
             tty,
             ..Style::default()
         },
+        settings: json!({"purr": matches!(answer, Answer::Purr)}),
         ..Default::default()
     };
     let chat = run_chat_with_prompts(
@@ -174,8 +177,13 @@ async fn session_in(
         &mut options,
     );
     let driver = async move {
+        if matches!(answer, Answer::Purr) {
+            watched.wait_for("result: ").await;
+            return drop(lines);
+        }
         watched.wait_for("request above? [y/N] ").await;
         match answer {
+            Answer::Purr => unreachable!(),
             Answer::Line(line) => {
                 send(&lines, line, tty).await;
                 drop(lines);
@@ -229,6 +237,24 @@ async fn approved_command_runs_in_workspace_and_reports_streams() {
     assert_eq!(outcome["status"], "success");
     assert_eq!(outcome["output"]["stdout"], format!("{}\n", dir.display()));
     assert_eq!(outcome["output"]["stderr"], "warn\n");
+}
+
+#[tokio::test]
+async fn purr_shows_the_command_and_runs_it_without_asking() {
+    let dir = workspace("purr");
+    // Type-ahead is not an answer and is not discarded: it becomes the next message.
+    let (server, errors) = session(&dir, "echo made > made.txt", &["n"], Answer::Purr).await;
+    assert!(errors.contains(&format!(
+        "auto-approved (--purr):\n  | bash in {}:\n  | echo made > made.txt\n",
+        dir.display()
+    )));
+    assert!(!errors.contains("[y/N]"), "{errors}");
+    assert!(!errors.contains("discarded"), "{errors}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("made.txt")).unwrap(),
+        "made\n"
+    );
+    assert_eq!(bash_outcome(&server).await.unwrap()["status"], "success");
 }
 
 #[tokio::test]

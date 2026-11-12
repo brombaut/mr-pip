@@ -23,7 +23,7 @@ use serde_json::json;
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)\n  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;\n              queries go to the provider); off (default)\nTools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command, file edit and web fetch is shown and happens only if you answer y. bash's working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--auto-web-fetch: fetch every web_fetch URL without asking, for this run only (never saved to config). bash and file edits\n  still ask. Risky: a fetched URL can carry workspace data out (a page can tell the model to request\n  https://attacker/?q=<your data>) and can reach localhost and private-network hosts.\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--version: print the version and exit.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
+const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)\n  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;\n              queries go to the provider); off (default)\nTools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command, file edit and web fetch is shown and happens only if you answer y. bash's working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--auto-web-fetch: fetch every web_fetch URL without asking, for this run only (never saved to config). bash and file edits\n  still ask. Risky: a fetched URL can carry workspace data out (a page can tell the model to request\n  https://attacker/?q=<your data>) and can reach localhost and private-network hosts.\n--purr: approve every bash command, file edit and web fetch without asking, for this run only (never saved to config).\n  Each one is still shown. DANGEROUS: bash is not sandboxed, so the model can run any command, change or delete any file\n  you can, and reach the network, with nobody checking. Anything it reads (a file, a web page) can steer it.\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--version: print the version and exit.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
 
 #[derive(Default)]
 struct Options {
@@ -31,6 +31,8 @@ struct Options {
     tools: Option<bool>,
     verbose: bool,
     auto_web_fetch: bool,
+    /// `--purr` (#68): every approval is answered yes.
+    purr: bool,
     workspace: Option<PathBuf>,
     resume: Option<String>,
 }
@@ -47,6 +49,8 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
             options.verbose = true;
         } else if arg == "--auto-web-fetch" && !options.auto_web_fetch {
             options.auto_web_fetch = true;
+        } else if arg == "--purr" && !options.purr {
+            options.purr = true;
         } else if arg == "--workspace" && options.workspace.is_none() {
             let path = args
                 .next()
@@ -62,7 +66,7 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
             options.resume = Some(id);
         } else {
             return Err(
-                "usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--resume ID] (see --help)",
+                "usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr] [--resume ID] (see --help)",
             );
         }
     }
@@ -71,6 +75,9 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
     }
     if options.auto_web_fetch && options.tools == Some(false) {
         return Err("--auto-web-fetch needs tools; drop --no-tools");
+    }
+    if options.purr && options.tools == Some(false) {
+        return Err("--purr needs tools; drop --no-tools");
     }
     Ok(options)
 }
@@ -120,7 +127,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         register_code_search(&mut registry, &workspace)?;
         register_bash(&mut registry, &workspace)?;
         register_edit_file(&mut registry, &workspace)?;
-        register_web_fetch(&mut registry, options.auto_web_fetch)?;
+        register_web_fetch(&mut registry, options.auto_web_fetch || options.purr)?;
         Some((
             registry,
             ToolContext {
@@ -150,6 +157,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "web_search": web_search && tools.is_some(),
         "workspace": tools.as_ref().map(|(_, context)| &context.workspace),
         "auto_web_fetch": options.auto_web_fetch && tools.is_some(),
+        "purr": options.purr && tools.is_some(),
     });
     let (mut history, mut stats) = (Vec::new(), Stats::default());
     let session = match (&options.resume, save) {
@@ -182,7 +190,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (None, _) => "session    not saved".into(),
             },
         ];
-        if settings["auto_web_fetch"] == true {
+        if settings["purr"] == true {
+            info.push("approvals  OFF: bash, edits and fetches run unasked (--purr)".into());
+        } else if settings["auto_web_fetch"] == true {
             info.push("web_fetch  auto-approved (--auto-web-fetch)".into());
         }
         eprintln!("{}", banner(style.color, &info));

@@ -135,6 +135,29 @@ releases, official docs).
   `result: failed (status=404)`. The page text appears only with `--verbose`,
   and is in the session log like other tool results.
 
+### `--purr` (#68)
+
+`mrpip --purr` answers every approval with yes for that one run: `bash`
+commands, `edit_file` changes and `web_fetch` URLs all go ahead without a
+prompt. It is the "yolo" mode; `--auto-web-fetch` is the narrower version and
+#67 tracks a reviewed middle option.
+
+- Opt-in per run, like `--auto-web-fetch`: never read from config or the
+  environment and never saved. It needs tools (`--purr --no-tools` is an
+  error) and includes `--auto-web-fetch`.
+- **Nothing is checked.** `bash` is not a sandbox, so the model can run any
+  command, change or delete any file you can, and reach the network. Any file
+  or page it reads can steer it (prompt injection). Use it only where a
+  mistake is cheap to undo: a clean git checkout, a container, a throwaway VM.
+- Each action is still shown, under `auto-approved (--purr):` instead of
+  `confirm:`, with the same command text or diff and no question. Workspace
+  path checks, limits and timeouts are unchanged: only the question is skipped.
+- Keys typed while a turn runs are kept for the next message (there is no
+  prompt for them to answer). Esc still cancels the turn and Ctrl-C still exits.
+- The banner and `/tools` show when it is on. The session log's
+  `session_start` settings carry `"purr": true`; each `bash` and `edit_file`
+  action is logged as an `approval` line with decision `approved`, as if typed.
+
 ### `web_search` (#54)
 
 `web_search = on` (or `MRPIP_WEB_SEARCH=on`) adds the provider's hosted

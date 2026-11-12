@@ -245,6 +245,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // Usage as of the turn's start; the next prompt shows the new totals.
         let items = status_items(agent, options);
         let session = options.session.as_ref();
+        let purr = options.settings["purr"] == true;
         let cancellation = Cancellation::default();
         let started = Instant::now();
         // (spinner on screen, its label).
@@ -330,6 +331,20 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     }
                     Some(mut prompt) = prompts.recv() => {
                         if interrupted || prompt.is_closed() {
+                            continue;
+                        }
+                        // --purr (#68): show the action, then approve it unasked.
+                        // Type-ahead is kept: there is no question for it to answer.
+                        if purr {
+                            let (_, errors) = &mut *terminal.borrow_mut();
+                            if spinner.get().0 {
+                                spinner.set((false, spinner.get().1));
+                                write!(errors, "{CLEAR_LIVE}")?;
+                            }
+                            let text = prompt_text(&prompt.action, style.color);
+                            let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
+                            writeln!(errors, "{}", shown.replacen("confirm:", "auto-approved (--purr):", 1))?;
+                            prompt.answer(Approval::Approved, session)?;
                             continue;
                         }
                         let mut discarded = 0;

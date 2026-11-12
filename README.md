@@ -16,7 +16,7 @@ The real Pip is a ginger cat with one eye, firm opinions, and no interest in you
 ## What he can do
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.
-- 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y`.
+- 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr`).
 - 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL (or pass `--auto-web-fetch` to skip the asking for one run). No search service or API key needed; he just needs to know where to look.
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.
@@ -86,6 +86,7 @@ The directory you start in is the **workspace**: he can read anything in it with
 | `--no-tools` | Text-only chat: no file access, commands or web fetches. |
 | `--tools` | Insist on tools, and fail at startup if they aren't available (they are already on by default). |
 | `--auto-web-fetch` | Fetch every `web_fetch` URL without asking, for this run only. `bash` and file edits still ask. |
+| `--purr` | Approve everything without asking, for this run only: `bash` commands, file edits and web fetches. Each one is still shown. |
 | `--verbose` | Also log API request metadata and raw tool inputs and outputs to stderr. |
 | `--version`, `-V` | Print the version and exit. |
 | `--help`, `-h` | Print the full usage text and exit. |
@@ -96,10 +97,14 @@ Some common combinations:
 mrpip --resume last                    # pick up the last conversation
 mrpip --workspace ~/code/other-repo    # work on a different directory
 mrpip --auto-web-fetch                 # let him read docs without approving each URL
+mrpip --purr                           # no approval prompts at all (read the warning below)
 mrpip --no-tools                       # just chat
 ```
 
-`--auto-web-fetch` trades safety for convenience: a page he reads could steer him into sending workspace content out in a URL, with nobody checking each one. Approved `bash` commands are not sandboxed either; the workspace limits the file tools, not the shell.
+Both auto-approve flags trade safety for convenience:
+
+- `--auto-web-fetch`: a page he reads could steer him into sending workspace content out in a URL, with nobody checking each one.
+- `--purr`: `bash` is not sandboxed (the workspace limits the file tools, not the shell), so he can run any command, change or delete any file you can, and reach the network. Anything he reads can steer him. Use it only where a mistake is cheap to undo, such as a clean git checkout or a throwaway container.
 
 ### In the chat
 

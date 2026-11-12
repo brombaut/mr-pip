@@ -426,6 +426,8 @@ fn invalid_tool_flags_and_workspaces_fail_before_settings_without_leaking_paths(
         vec!["--tools", "--no-tools"],
         vec!["--no-tools", "--auto-web-fetch"],
         vec!["--auto-web-fetch", "--auto-web-fetch"],
+        vec!["--no-tools", "--purr"],
+        vec!["--purr", "--purr"],
         vec!["--no-tools", "--workspace", "outside-private"],
         vec!["--tools", "--workspace", "/missing-outside-private"],
     ] {
@@ -463,10 +465,13 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         };
         let message = String::from_utf8_lossy(message);
         assert!(message.contains("mrpip [--verbose]"));
-        assert!(message.contains("[--auto-web-fetch]"));
+        assert!(message.contains("[--auto-web-fetch] [--purr]"));
         if flag == "--help" {
             assert!(message.contains("--auto-web-fetch: fetch every web_fetch URL without asking"));
             assert!(message.contains("localhost and private-network hosts"));
+            assert!(message.contains(
+                "--purr: approve every bash command, file edit and web fetch without asking"
+            ));
         }
     }
 }

@@ -299,8 +299,11 @@ impl Stats {
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
             "bash, edit_file and web_fetch ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
         ];
+        let purr = settings["purr"] == true;
         let auto_fetch = settings["auto_web_fetch"] == true;
-        if auto_fetch {
+        if purr {
+            lines[1] = "--purr: bash, edit_file and web_fetch run WITHOUT asking. bash is NOT a sandbox: a command can reach any path or the network.".into();
+        } else if auto_fetch {
             lines[1] = lines[1].replace(
                 "bash, edit_file and web_fetch ask",
                 "bash and edit_file ask",
@@ -312,7 +315,9 @@ impl Stats {
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
-            let approval = if name == "web_fetch" && auto_fetch {
+            let approval = if purr && ASKS_FIRST.contains(&name) {
+                "auto-approved by --purr"
+            } else if name == "web_fetch" && auto_fetch {
                 "auto-approved by --auto-web-fetch"
             } else if ASKS_FIRST.contains(&name) {
                 "asks first"
