@@ -110,7 +110,9 @@ htmd for `web_fetch`. It's
   `input`. `ResponsesClient` sends them almost unchanged; `AnthropicClient`
   renames them and turns each reply into one assistant `message` item. The system
   prompt (`prompts/system.md`, plus `prompts/system-tools.md` with tools, plus
-  workspace/OS/date from `chat::system_prompt`, plus a startup git snapshot
+  workspace/OS/date from `chat::system_prompt`, plus with tools the approval
+  level and the CLI tools found on `PATH` from `chat::approvals` and
+  `chat::cli_tools`, #71, plus a startup git snapshot
   from `chat::git_snapshot` with tools, #58, plus AGENTS.md/CLAUDE.md from the
   workspace up to the git root and `~/.mrpip/AGENTS.md` via
   `chat::project_instructions` with tools, #57) is `instructions`, so it lives

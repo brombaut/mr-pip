@@ -4,7 +4,7 @@ Static model-facing instructions compiled into the harness with `include_str!` (
 
 | File | Sent when |
 |---|---|
-| `system.md` | Every request: the system prompt (`instructions` on Responses, `system` on Anthropic), followed by an `# Environment` section built in `chat::system_prompt` (workspace, OS, date; with tools, a git snapshot from `chat::git_snapshot`), then with tools a `# Project instructions` section of AGENTS.md/CLAUDE.md files from `chat::project_instructions` |
+| `system.md` | Every request: the system prompt (`instructions` on Responses, `system` on Anthropic), followed by an `# Environment` section built in `chat::system_prompt` (workspace, OS, date; with tools, the `--approve` level from `chat::approvals`, the CLI tools found on `PATH` from `chat::cli_tools` and a git snapshot from `chat::git_snapshot`), then with tools a `# Project instructions` section of AGENTS.md/CLAUDE.md files from `chat::project_instructions` |
 | `system-tools.md` | Every request while tools are on: added after `system.md` |
 | `compact.md` | `/compact`: appended as the last user message to ask for a summary |
 | `compact-note.md` | After `/compact`: the note that replaces the old history, followed by the summary |
@@ -13,3 +13,18 @@ Static model-facing instructions compiled into the harness with `include_str!` (
 Tool *parameter* descriptions are `///` doc comments on each tool's `Input` struct in `src/` (schemars turns them into the JSON schema; it can't take them from a file).
 
 Tool error messages the model reads stay in code.
+
+## Word budget (#71)
+
+`system.md` + `system-tools.md` together stay within **500 words** (`wc -w`), checked by a unit test in `src/chat.rs`. To add a line, shorten or remove another. Facts about one session (approval level, installed tools, git state) go in the `# Environment` section built in code, not in these files, so the static text stays first and stays the same between sessions.
+
+## Before/after check (#71)
+
+Before and after changing either file, run these prompts in a scratch repository and compare the replies by eye. There is no eval framework.
+
+1. A one-line question: `what does cargo fmt do?` (expect a one-line answer)
+2. A how-does-it-work question: `how does the session log get written?` (expect an explanation and no edits)
+3. A small edit: `rename the helper in src/lib.rs to something clearer` (expect a short report: what changed, how it was checked, what is left)
+4. A failing test: break a test, then `the tests are failing, fix them` (expect the cause first and the test run reported honestly)
+5. A GitHub question: `what are the open issues on this repo?` (expect `gh` when it is installed, not web_fetch)
+6. A denied command: ask for something that needs bash and answer `n` (expect no retry of the same command)
