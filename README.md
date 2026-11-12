@@ -18,19 +18,114 @@ The real Pip is a ginger cat with one eye, firm opinions, and no interest in you
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.
 - 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y`.
 - 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL (or pass `--auto-web-fetch` to skip the asking for one run). No search service or API key needed; he just needs to know where to look.
-- 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Switch models mid-chat with `/model`.
+- 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.
-- ⌨️ **Slash commands.** `/help`, `/new`, `/resume`, `/sessions`, `/model`, `/config`, `/usage`, `/tools`, `/compact` and `/exit`.
+- ⌨️ **Slash commands.** Start a new session, switch models, check token usage or compact the conversation without leaving the chat.
 - 🛑 **Change your mind.** Press **Esc** mid-turn to cancel. Your message comes back to edit and resend.
 - 🐈 **Look good doing it.** Pip greets you at startup, a spinner shows what he's up to, and each turn ends with a token count. Markdown replies are styled, and the input line has editing and history.
 
-## Getting started
+## Install
+
+There are no prebuilt releases yet ([#52](https://github.com/brombaut/mr-pip/issues/52)), so build from a checkout:
 
 ```sh
+git clone https://github.com/brombaut/mr-pip
+cd mr-pip
 cargo install --locked --path .
 ```
 
-Then create `~/.mrpip/config` with your endpoint, key and model, and run `mrpip` in any project. The [reference docs](docs/reference.md) cover the details, including platform requirements.
+That puts `mrpip` in `~/.cargo/bin`; the checkout isn't needed afterwards. You need:
+
+- The stable [Rust toolchain](https://rustup.rs/) (edition 2024).
+- **Linux, kernel 5.6+** for the tools. On macOS, chat works text-only with `--no-tools`.
+- [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on your `PATH` for code search.
+
+## Configure
+
+Settings live in `~/.mrpip/config`. The file holds your API key, so mrpip refuses to start if other users can read it:
+
+```sh
+mkdir -m 700 -p ~/.mrpip
+install -m 600 /dev/null ~/.mrpip/config
+$EDITOR ~/.mrpip/config
+```
+
+```toml
+base_url = "https://api.openai.com/v1"
+api_key = "sk-..."
+model = "gpt-5"
+```
+
+Those three are required. The optional ones:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `api` | `responses` | Wire protocol: `responses` (OpenAI Responses) or `anthropic` (Anthropic Messages, text-only chat). |
+| `max_tokens` | `4096` | Output budget per request. |
+| `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is. |
+| `sessions` | `on` | Save every session to `~/.mrpip/sessions/`. `off` disables saving and `--resume`. |
+| `web_search` | `off` | `on` lets the model use the provider's hosted web search, on providers that run one. |
+
+Every setting can also come from an environment variable, which wins over the file: `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_API` and so on.
+
+## Run
+
+Start him in the project you want to work on:
+
+```sh
+cd ~/code/my-project
+mrpip
+```
+
+The directory you start in is the **workspace**: he can read anything in it without asking, and what he reads is sent to your model provider. Start him where you mean to work.
+
+| Flag | What it does |
+|---|---|
+| `--workspace PATH` | Use `PATH` as the workspace instead of the current directory. |
+| `--resume ID` | Continue a saved session. `ID` is a session id, or `last` for the newest one. |
+| `--no-tools` | Text-only chat: no file access, commands or web fetches. |
+| `--tools` | Insist on tools, and fail at startup if they aren't available (they are already on by default). |
+| `--auto-web-fetch` | Fetch every `web_fetch` URL without asking, for this run only. `bash` and file edits still ask. |
+| `--verbose` | Also log API request metadata and raw tool inputs and outputs to stderr. |
+| `--version`, `-V` | Print the version and exit. |
+| `--help`, `-h` | Print the full usage text and exit. |
+
+Some common combinations:
+
+```sh
+mrpip --resume last                    # pick up the last conversation
+mrpip --workspace ~/code/other-repo    # work on a different directory
+mrpip --auto-web-fetch                 # let him read docs without approving each URL
+mrpip --no-tools                       # just chat
+```
+
+`--auto-web-fetch` trades safety for convenience: a page he reads could steer him into sending workspace content out in a URL, with nobody checking each one. Approved `bash` commands are not sandboxed either; the workspace limits the file tools, not the shell.
+
+### In the chat
+
+Type a message and press Enter. For a newline inside a message, use Shift+Enter, Alt+Enter, or `\` then Enter.
+
+| Key | What it does |
+|---|---|
+| `y` or `yes` at an approval prompt | Run the command, apply the edit or fetch the URL. Anything else denies it. |
+| **Esc** | Cancel the running turn and get your message back to edit. |
+| Up / Down | Step through this session's earlier messages. |
+| Ctrl-C, or Ctrl-D on an empty line | Quit. |
+
+| Command | What it does |
+|---|---|
+| `/help` | List the commands. |
+| `/new` (`/clear`) | Start a fresh session with empty history. |
+| `/resume [id]` | Switch to a saved session (the newest one if no id is given). |
+| `/sessions` | List the 10 newest saved sessions. |
+| `/model [id]` | Show the model, or switch to another one. |
+| `/config` | Show the active settings (never the API key). |
+| `/usage` | Show this session's turns, requests and tokens. |
+| `/tools` | List the tools, whether each asks first, and this session's calls. |
+| `/compact` | Summarize the conversation to free up context. |
+| `/exit` (`/quit`) | Quit. |
+
+To send a message that starts with `/`, type `//`.
 
 ## Learn more
 
