@@ -23,7 +23,7 @@ use serde_json::json;
 use std::{ffi::OsString, io, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)\n  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;\n              queries go to the provider); off (default)\nTools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command, file edit and web fetch is shown and happens only if you answer y. bash's working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--auto-web-fetch: fetch every web_fetch URL without asking, for this run only (never saved to config). bash and file edits\n  still ask. Risky: a fetched URL can carry workspace data out (a page can tell the model to request\n  https://attacker/?q=<your data>) and can reach localhost and private-network hosts.\n--purr: approve every bash command, file edit and web fetch without asking, for this run only (never saved to config).\n  Each one is still shown. DANGEROUS: bash is not sandboxed, so the model can run any command, change or delete any file\n  you can, and reach the network, with nobody checking. Anything it reads (a file, a web page) can steer it.\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--version: print the version and exit.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
+const USAGE: &str = "Usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr | --dangerously-purr] [--resume ID]\n\nSettings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):\n  api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)\n  base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1\n  api_key     MRPIP_API_KEY   credential sent only to base_url\n  model       MRPIP_MODEL     model ID\n  max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)\n  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off\n  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)\n  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;\n              queries go to the provider); off (default)\nTools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).\n  With api = anthropic, chat is text-only. --no-tools turns tools off; --tools insists on them.\n  Every bash command, file edit and web fetch is shown and happens only if you answer y. bash's working directory is the\n  workspace, but that is NOT a sandbox: approved commands can reach any path or the network.\n--workspace PATH: tool workspace (default: startup working directory).\n--auto-web-fetch: fetch every web_fetch URL without asking, for this run only (never saved to config). bash and file edits\n  still ask. Risky: a fetched URL can carry workspace data out (a page can tell the model to request\n  https://attacker/?q=<your data>) and can reach localhost and private-network hosts.\n--purr: approve file edits, web fetches and bash commands without asking, for this run only (never saved to config or a\n  session), unless a guard flags the bash command: recursive rm, disk formatting and raw-device writes, git reset --hard,\n  git clean -f, force pushes, recursive chmod/chown of system or home directories, shutdown/reboot, fork bombs, and\n  anything it cannot analyse. Flagged commands ask as usual, with the reason. Each action is still shown.\n  The guard is a short denylist, NOT a sandbox and NOT a promise of safety: it cannot see what a script, build tool or\n  interpreter does, edits and network access are not checked, and anything the model reads can steer it.\n--dangerously-purr: approve EVERY bash command, file edit and web fetch without asking, for this run only. NOTHING IS\n  CHECKED. bash is not sandboxed: the model can run any command, reach outside the workspace, change or delete anything\n  you can, and reach the network, with nobody checking. Use only where a mistake is cheap to undo.\n--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).\n  Session logs hold everything the model saw, including file contents and command output; never the API key.\n--version: print the version and exit.\n--verbose: also log API request/response metadata and raw tool inputs and outputs to stderr\n  (bash commands, file contents and search results are printed; the API key never is).\nWorkspace symlinks and '..' segments are rejected.\nIn chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
 
 #[derive(Default)]
 struct Options {
@@ -31,8 +31,8 @@ struct Options {
     tools: Option<bool>,
     verbose: bool,
     auto_web_fetch: bool,
-    /// `--purr` (#68): every approval is answered yes.
-    purr: bool,
+    /// `--purr` ("guarded", #69) or `--dangerously-purr` ("dangerous", #68).
+    purr: Option<&'static str>,
     workspace: Option<PathBuf>,
     resume: Option<String>,
 }
@@ -49,8 +49,15 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
             options.verbose = true;
         } else if arg == "--auto-web-fetch" && !options.auto_web_fetch {
             options.auto_web_fetch = true;
-        } else if arg == "--purr" && !options.purr {
-            options.purr = true;
+        } else if arg == "--purr" || arg == "--dangerously-purr" {
+            if options.purr.is_some() {
+                return Err("give --purr or --dangerously-purr once, not both");
+            }
+            options.purr = Some(if arg == "--purr" {
+                "guarded"
+            } else {
+                "dangerous"
+            });
         } else if arg == "--workspace" && options.workspace.is_none() {
             let path = args
                 .next()
@@ -66,7 +73,7 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
             options.resume = Some(id);
         } else {
             return Err(
-                "usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr] [--resume ID] (see --help)",
+                "usage: mrpip [--verbose] [--no-tools | --workspace PATH] [--auto-web-fetch] [--purr | --dangerously-purr] [--resume ID] (see --help)",
             );
         }
     }
@@ -76,8 +83,8 @@ fn options(args: Vec<OsString>) -> Result<Options, &'static str> {
     if options.auto_web_fetch && options.tools == Some(false) {
         return Err("--auto-web-fetch needs tools; drop --no-tools");
     }
-    if options.purr && options.tools == Some(false) {
-        return Err("--purr needs tools; drop --no-tools");
+    if options.purr.is_some() && options.tools == Some(false) {
+        return Err("--purr and --dangerously-purr need tools; drop --no-tools");
     }
     Ok(options)
 }
@@ -127,7 +134,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         register_code_search(&mut registry, &workspace)?;
         register_bash(&mut registry, &workspace)?;
         register_edit_file(&mut registry, &workspace)?;
-        register_web_fetch(&mut registry, options.auto_web_fetch || options.purr)?;
+        register_web_fetch(
+            &mut registry,
+            options.auto_web_fetch || options.purr.is_some(),
+        )?;
         Some((
             registry,
             ToolContext {
@@ -157,7 +167,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "web_search": web_search && tools.is_some(),
         "workspace": tools.as_ref().map(|(_, context)| &context.workspace),
         "auto_web_fetch": options.auto_web_fetch && tools.is_some(),
-        "purr": options.purr && tools.is_some(),
+        // "guarded", "dangerous" or null. This run's flag only: never read back on resume.
+        "purr": options.purr.filter(|_| tools.is_some()),
     });
     let (mut history, mut stats) = (Vec::new(), Stats::default());
     let session = match (&options.resume, save) {
@@ -190,8 +201,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (None, _) => "session    not saved".into(),
             },
         ];
-        if settings["purr"] == true {
-            info.push("approvals  OFF: bash, edits and fetches run unasked (--purr)".into());
+        if settings["purr"] == "dangerous" {
+            info.push("approvals  OFF: ANY bash command runs unasked (--dangerously-purr)".into());
+        } else if settings["purr"] == "guarded" {
+            info.push("approvals  auto; bash behind a denylist, NOT a sandbox (--purr)".into());
         } else if settings["auto_web_fetch"] == true {
             info.push("web_fetch  auto-approved (--auto-web-fetch)".into());
         }

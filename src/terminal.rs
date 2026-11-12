@@ -3,6 +3,7 @@
 use crate::agent::{Agent, AgentEvent, ModelClient};
 use crate::api::{ApiError, output_text};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
+use crate::guard::guard;
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     CLEAR_LIVE, DIM, RESET, ReplyStream, SPINNER, Style, USER, display_event, display_text,
@@ -38,6 +39,12 @@ const APPROVAL_HINT: &str = "y/n · esc denies";
 
 /// The status bar's lines: where (model, workspace or tools off, session),
 /// then how much (tokens and context share).
+/// The command inside a bash approval (`bash in <workspace>:\n<command>`).
+fn bash_command(action: &str) -> Option<&str> {
+    let (_, command) = action.strip_prefix("bash in ")?.split_once(":\n")?;
+    Some(command)
+}
+
 fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [String; 2] {
     let settings = &options.settings;
     let mut place = vec![agent.model().to_owned()];
@@ -245,7 +252,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // Usage as of the turn's start; the next prompt shows the new totals.
         let items = status_items(agent, options);
         let session = options.session.as_ref();
-        let purr = options.settings["purr"] == true;
+        // "guarded" (--purr) or "dangerous" (--dangerously-purr), else approvals ask.
+        let purr = options.settings["purr"].as_str().map(str::to_owned);
         let cancellation = Cancellation::default();
         let started = Instant::now();
         // (spinner on screen, its label).
@@ -359,9 +367,15 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         if interrupted || prompt.is_closed() {
                             continue;
                         }
-                        // --purr (#68): show the action, then approve it unasked.
-                        // Type-ahead is kept: there is no question for it to answer.
-                        if purr {
+                        // --purr (#69): the guard's reason to ask about a bash command.
+                        let flagged = match (purr.as_deref(), bash_command(&prompt.action)) {
+                            (Some("guarded"), Some(command)) => guard(command),
+                            _ => None,
+                        };
+                        // Show the action, then approve it unasked. Type-ahead
+                        // is kept: there is no question for it to answer.
+                        if let Some(mode) = purr.as_deref().filter(|_| flagged.is_none()) {
+                            let flag = if mode == "guarded" { "--purr" } else { "--dangerously-purr" };
                             let (_, errors) = &mut *terminal.borrow_mut();
                             if spinner.get().0 {
                                 spinner.set((false, spinner.get().1));
@@ -369,8 +383,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
-                            writeln!(errors, "{}", shown.replacen("confirm:", "auto-approved (--purr):", 1))?;
-                            prompt.answer(Approval::Approved, session)?;
+                            writeln!(errors, "{}", shown.replacen("confirm:", &format!("auto-approved ({flag}):"), 1))?;
+                            prompt.answer(Approval::Approved, flag, session)?;
                             continue;
                         }
                         let mut discarded = 0;
@@ -385,6 +399,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             }
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
+                            }
+                            if let Some(reason) = &flagged {
+                                writeln!(errors, "--purr guard asks first: {}", display_text(reason))?;
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             match text.rsplit_once('\n') {
@@ -452,7 +469,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         if approval != Approval::Approved {
                             writeln!(errors, "not approved")?;
                         }
-                        prompt.answer(approval, session)?;
+                        prompt.answer(approval, "user", session)?;
                     }
                 }
             }

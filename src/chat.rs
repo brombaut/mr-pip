@@ -34,10 +34,11 @@ impl Prompt {
         self.reply.closed().await
     }
 
-    /// Log the decision with the action it answers, then deliver it.
-    pub fn answer(self, approval: Approval, session: Option<&Session>) -> io::Result<()> {
+    /// Log the decision with the action it answers, then deliver it. `by` is
+    /// who decided: `user`, or the flag that answered for them (#69).
+    pub fn answer(self, approval: Approval, by: &str, session: Option<&Session>) -> io::Result<()> {
         if let Some(session) = session {
-            session.record_approval(&self.action, approval)?;
+            session.record_approval(&self.action, approval, by)?;
         }
         let _ = self.reply.send(approval);
         Ok(())
@@ -299,10 +300,12 @@ impl Stats {
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
             "bash, edit_file and web_fetch ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
         ];
-        let purr = settings["purr"] == true;
+        let purr = settings["purr"].as_str();
         let auto_fetch = settings["auto_web_fetch"] == true;
-        if purr {
-            lines[1] = "--purr: bash, edit_file and web_fetch run WITHOUT asking. bash is NOT a sandbox: a command can reach any path or the network.".into();
+        if purr == Some("dangerous") {
+            lines[1] = "--dangerously-purr: bash, edit_file and web_fetch run WITHOUT asking and NOTHING is checked. bash is NOT a sandbox: a command can reach any path or the network and change or delete anything you can.".into();
+        } else if purr.is_some() {
+            lines[1] = "--purr: edit_file and web_fetch run WITHOUT asking; so does bash, unless the guard flags the command (a known destructive command, or one it cannot analyse). The guard is a short denylist, NOT a sandbox: an unflagged command can still reach any path or the network.".into();
         } else if auto_fetch {
             lines[1] = lines[1].replace(
                 "bash, edit_file and web_fetch ask",
@@ -315,7 +318,11 @@ impl Stats {
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
-            let approval = if purr && ASKS_FIRST.contains(&name) {
+            let approval = if purr == Some("dangerous") && ASKS_FIRST.contains(&name) {
+                "auto-approved by --dangerously-purr"
+            } else if purr.is_some() && name == "bash" {
+                "auto-approved by --purr unless the guard asks"
+            } else if purr.is_some() && ASKS_FIRST.contains(&name) {
                 "auto-approved by --purr"
             } else if name == "web_fetch" && auto_fetch {
                 "auto-approved by --auto-web-fetch"

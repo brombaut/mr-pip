@@ -5,6 +5,7 @@ pub mod chat;
 pub mod code_search;
 pub mod config;
 pub mod edit_file;
+pub mod guard;
 pub mod line_editor;
 pub mod list_files;
 pub mod read_file;

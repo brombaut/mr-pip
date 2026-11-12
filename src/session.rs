@@ -155,9 +155,12 @@ impl Session {
         }
     }
 
-    pub fn record_approval(&self, action: &str, approval: Approval) -> io::Result<()> {
+    pub fn record_approval(&self, action: &str, approval: Approval, by: &str) -> io::Result<()> {
         let decision = format!("{approval:?}").to_ascii_lowercase();
-        self.record("approval", json!({"action": action, "decision": decision}))
+        self.record(
+            "approval",
+            json!({"action": action, "decision": decision, "by": by}),
+        )
     }
 }
 

@@ -428,6 +428,10 @@ fn invalid_tool_flags_and_workspaces_fail_before_settings_without_leaking_paths(
         vec!["--auto-web-fetch", "--auto-web-fetch"],
         vec!["--no-tools", "--purr"],
         vec!["--purr", "--purr"],
+        vec!["--no-tools", "--dangerously-purr"],
+        vec!["--dangerously-purr", "--dangerously-purr"],
+        vec!["--purr", "--dangerously-purr"],
+        vec!["--dangerously-purr", "--purr"],
         vec!["--no-tools", "--workspace", "outside-private"],
         vec!["--tools", "--workspace", "/missing-outside-private"],
     ] {
@@ -465,13 +469,13 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         };
         let message = String::from_utf8_lossy(message);
         assert!(message.contains("mrpip [--verbose]"));
-        assert!(message.contains("[--auto-web-fetch] [--purr]"));
+        assert!(message.contains("[--auto-web-fetch] [--purr | --dangerously-purr]"));
         if flag == "--help" {
             assert!(message.contains("--auto-web-fetch: fetch every web_fetch URL without asking"));
             assert!(message.contains("localhost and private-network hosts"));
-            assert!(message.contains(
-                "--purr: approve every bash command, file edit and web fetch without asking"
-            ));
+            assert!(message.contains("--purr: approve file edits, web fetches and bash commands"));
+            assert!(message.contains("NOT a sandbox and NOT a promise of safety"));
+            assert!(message.contains("--dangerously-purr: approve EVERY bash command"));
         }
     }
 }
@@ -770,4 +774,89 @@ fn invalid_web_search_setting_is_a_clear_error() {
         String::from_utf8_lossy(&output.stderr)
             .contains("web_search (MRPIP_WEB_SEARCH or ~/.mrpip/config) must be `on` or `off`")
     );
+}
+
+#[tokio::test]
+async fn purr_is_shown_logged_and_not_restored_by_resume() {
+    use serde_json::{Value, json};
+    use std::{io::Write, process::Stdio, sync::atomic::AtomicUsize};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    let call = json!({"type":"function_call", "id":"fc_1", "call_id":"c1", "name":"bash", "arguments":json!({"command":"echo hi > made.txt"}).to_string()});
+    let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"DONE"}]});
+    let count = AtomicUsize::new(0);
+    Mock::given(method("POST")).respond_with(move |_: &wiremock::Request| {
+        let output = if count.fetch_add(1, Ordering::SeqCst) == 0 { call.clone() } else { text.clone() };
+        ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":[output], "usage":{"input_tokens":1,"output_tokens":1}}))
+    }).mount(&server).await;
+    let scratch = Scratch::new(&server.uri());
+    let workspace = scratch.0.join("workspace");
+    fs::create_dir(&workspace).unwrap();
+    let run = |args: &[&str], input: &str| {
+        let mut child = scratch
+            .command()
+            .env("MRPIP_SESSIONS", "on")
+            .args(args)
+            .current_dir(&workspace)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr)
+    };
+    let shown = run(&["--purr"], "run it\n/tools\n");
+    assert!(shown.contains("auto-approved (--purr):"), "{shown}");
+    assert!(
+        shown.contains("bash (auto-approved by --purr unless the guard asks)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("edit_file (auto-approved by --purr)"),
+        "{shown}"
+    );
+    assert!(shown.contains("NOT a sandbox"), "{shown}");
+    assert_eq!(
+        fs::read_to_string(workspace.join("made.txt")).unwrap(),
+        "hi\n"
+    );
+    let records = || -> Vec<Value> {
+        let dir = scratch.0.join(".mrpip/sessions");
+        let file = fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+        let log = fs::read_to_string(file).unwrap();
+        log.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let log = records();
+    assert_eq!(log[0]["purr"], "guarded");
+    let approval = log.iter().find(|line| line["type"] == "approval").unwrap();
+    assert_eq!(approval["decision"], "approved");
+    assert_eq!(approval["by"], "--purr");
+
+    // Resuming without the flag asks again: the saved mode is not authority.
+    let shown = run(&["--resume", "last"], "/tools\n");
+    assert!(shown.contains("bash (asks first)"), "{shown}");
+    assert!(!shown.contains("--purr"), "{shown}");
+    let resume = records()
+        .into_iter()
+        .find(|line| line["type"] == "resume")
+        .unwrap();
+    assert_eq!(resume["purr"], Value::Null);
+
+    let shown = run(&["--dangerously-purr", "--resume", "last"], "/tools\n");
+    assert!(
+        shown.contains("bash (auto-approved by --dangerously-purr)"),
+        "{shown}"
+    );
+    assert!(shown.contains("NOTHING is checked"), "{shown}");
 }
