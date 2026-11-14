@@ -75,14 +75,15 @@ your provider quota.
 ### Flags and settings (#72)
 
 ```
-mrpip [--no-tools] [--approve LEVEL] [--resume ID] [--verbose]
+mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]
 ```
 
 The rule for which a choice is:
 
-- A **flag** is a choice for this run: `--no-tools`, `--approve`, `--resume`,
-  `--verbose`. Flags are never saved. Anything that skips a question
-  (`--approve`) is only ever a flag: it is never read from the environment,
+- A **flag** is a choice for this run: `--no-tools`, `--purr`,
+  `--dangerously-purr`, `--resume`, `--verbose`. Flags are never saved.
+  Anything that skips a question (`--purr`, `--dangerously-purr`) is only
+  ever a flag: it is never read from the environment,
   the config file or a saved session, so that authority is always granted for
   one run by the person starting it.
 - A **setting** is a durable preference: `api`, `base_url`, `api_key`,
@@ -95,10 +96,9 @@ and `--version`/`-V` are recognised anywhere on the command line (help first).
 Giving a flag twice is an error that names the flag. Flags are checked before
 settings are loaded, so a bad command line fails without needing credentials.
 
-Removed in #72, each with an error that names its replacement: `--tools`
-(tools are on by default), `--workspace PATH` (`cd PATH` first),
-`--auto-web-fetch` (`--approve web`), `--purr` (`--approve guarded`) and
-`--dangerously-purr` (`--approve all`).
+Removed in #72, each with an error that says so: `--tools` (tools are on by
+default), `--workspace PATH` (`cd PATH` first) and `--auto-web-fetch` (web
+fetches ask first unless `--purr` or `--dangerously-purr` is given).
 
 ### Tools and the workspace
 
@@ -140,14 +140,6 @@ releases, official docs).
   the model to fetch `https://attacker/?q=<workspace content>`), so approval is
   the boundary. Approved fetches can reach any host your machine can, including
   `localhost` and private networks.
-- **`--approve web` (#63, #72)** fetches without asking for that one run. It
-  is opt-in, never read from config or the environment, and covers only
-  `web_fetch`: `bash` and `edit_file` still ask every time. Use it only when
-  you accept the risks above for the whole session: any page or file the model
-  reads can steer it to send workspace content out in a URL, and to request
-  `localhost` or private-network hosts, with nobody checking each URL. The
-  banner and `/tools` show when it is on; each fetch still shows as a
-  `tool: web_fetch url="…"` line. Ctrl-C still cancels a fetch.
 - Only `http`/`https`. Redirects are followed (the final URL is returned). 30 s
   timeout, at most 2 MiB downloaded and 32 KiB of text returned (truncation is
   reported).
@@ -159,52 +151,50 @@ releases, official docs).
   `result: failed (status=404)`. The page text appears only with `--verbose`,
   and is in the session log like other tool results.
 
-### `--approve LEVEL` (#63, #68, #69, #72)
+### `--purr` and `--dangerously-purr` (#68, #69)
 
-One flag says which approvals are answered for you, for one run. Each level
-includes the ones before it:
+By default every approval is asked. Two flags answer approvals for you, for
+one run; give one or the other, not both:
 
-| Level | `web_fetch` | `edit_file` | `bash` |
-|-------|-------------|-------------|--------|
-| `ask` (default) | ask | ask | ask |
-| `web` | approved unasked | ask | ask |
-| `guarded` | approved unasked | approved unasked | approved unasked, unless the guard flags the command; then it asks |
-| `all` | approved unasked | approved unasked | approved unasked, always |
+| Flag | `web_fetch` | `edit_file` | `bash` |
+|------|-------------|-------------|--------|
+| (none, the default) | ask | ask | ask |
+| `--purr` | approved unasked | approved unasked | approved unasked, unless the guard flags the command; then it asks |
+| `--dangerously-purr` | approved unasked | approved unasked | approved unasked, always |
 
 - Opt-in per run: never read from config or the environment and never saved.
-  A resumed session does not get the level back; pass the flag again. Any
-  level but `ask` needs tools (`--no-tools` is an error). With
-  `api = anthropic` there are no tools, so the level has no effect.
-- Under `guarded` and `all`, each action is still shown, under
-  `auto-approved (--approve guarded):` or `auto-approved (--approve all):`
+  A resumed session does not get the flag back; pass it again. Both flags
+  need tools (`--no-tools` is an error). With `api = anthropic` there are no
+  tools, so they have no effect.
+- Each action is still shown, under
+  `auto-approved (--purr):` or `auto-approved (--dangerously-purr):`
   instead of `confirm:`, with the same command text or diff and no question.
   Workspace path checks, limits and timeouts are unchanged: only the question
   is skipped.
-- When the guard flags a command, `--approve guarded asks first: <reason>` is
+- When the guard flags a command, `--purr asks first: <reason>` is
   printed above the usual `confirm:` prompt. Only `y` or `yes` runs it; any
   other answer leaves it unexecuted, as without the flag.
 - Keys typed while a turn runs are kept for the next message, except when the
   guard asks: then they are discarded, as for any approval prompt. Esc still
   cancels the turn and Ctrl-C still exits.
-- The banner and `/tools` show the level. The session log's `session_start`
-  (and `resume`) settings carry `"approve"`: `"ask"`, `"web"`, `"guarded"` or
-  `"all"`. Every `approval` line has `"by"`: `"user"`, `"--approve guarded"`
-  or `"--approve all"`. (Logs written before #72 carry `"auto_web_fetch"` and
-  `"purr"` instead, and `"by": "--purr"` or `"--dangerously-purr"`.)
+- The banner and `/tools` show the flag. The session log's `session_start`
+  (and `resume`) settings carry `"approve"`: `"ask"`, `"guarded"` (`--purr`)
+  or `"all"` (`--dangerously-purr`). Every `approval` line has `"by"`:
+  `"user"`, `"--purr"` or `"--dangerously-purr"`.
 
-**`--approve guarded` is a guardrail, not a sandbox and not a promise of safety.** The
+**`--purr` is a guardrail, not a sandbox and not a promise of safety.** The
 guard is a short denylist. It cannot see what a script, a build tool
 (`make`, `npm run`), or an interpreter (`python -c`, `perl -e`) does, and it
 does not catch every destructive program or an obfuscated command. File edits
 and network access are not checked. Any file or page the model reads can
 steer it (prompt injection).
 
-**`--approve all` checks nothing.** `bash` is not sandboxed, so the model
+**`--dangerously-purr` checks nothing.** `bash` is not sandboxed, so the model
 can run any command, reach outside the workspace, change or delete any file
 you can, and reach the network. Use it only where a mistake is cheap to undo:
 a container or a throwaway VM.
 
-#### What the `--approve guarded` guard asks about
+#### What the `--purr` guard asks about
 
 The rules live in `src/guard.rs` (`ALWAYS` and `rule`). A command is asked
 about when any command inside it matches:

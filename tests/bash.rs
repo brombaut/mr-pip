@@ -102,10 +102,10 @@ enum Answer {
     YesThenEsc,
     Eof,
     CtrlC,
-    /// `--approve guarded` or `--approve all` (the `approve` setting's value):
+    /// `--purr` or `--dangerously-purr` (the `approve` setting's value):
     /// nobody answers; wait for the command's result.
     Auto(&'static str),
-    /// `--approve guarded`, and the guard asks: answer with this line.
+    /// `--purr`, and the guard asks: answer with this line.
     Guarded(&'static str),
 }
 
@@ -248,13 +248,13 @@ async fn approved_command_runs_in_workspace_and_reports_streams() {
 
 #[tokio::test]
 async fn approve_guarded_and_all_show_the_command_and_run_it_without_asking() {
-    for level in ["guarded", "all"] {
+    for (level, flag) in [("guarded", "--purr"), ("all", "--dangerously-purr")] {
         let dir = workspace(level);
         // Type-ahead is not an answer and is not discarded: it becomes the next message.
         let (server, errors) =
             session(&dir, "echo made > made.txt", &["n"], Answer::Auto(level)).await;
         assert!(errors.contains(&format!(
-            "auto-approved (--approve {level}):\n  | bash in {}:\n  | echo made > made.txt\n",
+            "auto-approved ({flag}):\n  | bash in {}:\n  | echo made > made.txt\n",
             dir.display()
         )));
         assert!(!errors.contains("[y/N]"), "{errors}");
@@ -275,7 +275,7 @@ async fn guard_asks_with_the_reason_and_a_denial_runs_nothing() {
     std::fs::create_dir(dir.join("victim")).unwrap();
     let (server, errors) = session(&dir, "rm -rf victim", &[], Answer::Guarded("n")).await;
     assert!(
-        errors.contains("--approve guarded asks first: recursive delete (`rm -r`)\nconfirm:\n"),
+        errors.contains("--purr asks first: recursive delete (`rm -r`)\nconfirm:\n"),
         "{errors}"
     );
     assert!(!errors.contains("auto-approved"), "{errors}");
@@ -295,7 +295,7 @@ async fn approve_all_runs_what_the_guard_would_flag() {
     std::fs::create_dir(dir.join("victim")).unwrap();
     let (server, errors) = session(&dir, "rm -rf victim", &[], Answer::Auto("all")).await;
     assert!(
-        errors.contains("auto-approved (--approve all):"),
+        errors.contains("auto-approved (--dangerously-purr):"),
         "{errors}"
     );
     assert!(!errors.contains("[y/N]"), "{errors}");

@@ -300,17 +300,11 @@ impl Stats {
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
             "bash, edit_file and web_fetch ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
         ];
-        // `--approve` level (#72): ask, web, guarded or all.
+        // "ask", "guarded" (--purr) or "all" (--dangerously-purr).
         let approve = settings["approve"].as_str().unwrap_or("ask");
         match approve {
-            "all" => lines[1] = "--approve all: bash, edit_file and web_fetch run WITHOUT asking and NOTHING is checked. bash is NOT a sandbox: a command can reach any path or the network and change or delete anything you can.".into(),
-            "guarded" => lines[1] = "--approve guarded: edit_file and web_fetch run WITHOUT asking; so does bash, unless the guard flags the command (a known destructive command, or one it cannot analyse). The guard is a short denylist, NOT a sandbox: an unflagged command can still reach any path or the network.".into(),
-            "web" => {
-                lines[1] = lines[1].replace(
-                    "bash, edit_file and web_fetch ask",
-                    "bash and edit_file ask",
-                )
-            }
+            "all" => lines[1] = "--dangerously-purr: bash, edit_file and web_fetch run WITHOUT asking and NOTHING is checked. bash is NOT a sandbox: a command can reach any path or the network and change or delete anything you can.".into(),
+            "guarded" => lines[1] = "--purr: edit_file and web_fetch run WITHOUT asking; so does bash, unless the guard flags the command (a known destructive command, or one it cannot analyse). The guard is a short denylist, NOT a sandbox: an unflagged command can still reach any path or the network.".into(),
             _ => {}
         }
         if settings["web_search"] == true {
@@ -320,13 +314,11 @@ impl Stats {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
             let approval = if approve == "all" && ASKS_FIRST.contains(&name) {
-                "auto-approved by --approve all"
+                "auto-approved by --dangerously-purr"
             } else if approve == "guarded" && name == "bash" {
-                "auto-approved by --approve guarded unless the guard asks"
+                "auto-approved by --purr unless the guard asks"
             } else if approve == "guarded" && ASKS_FIRST.contains(&name) {
-                "auto-approved by --approve guarded"
-            } else if name == "web_fetch" && approve == "web" {
-                "auto-approved by --approve web"
+                "auto-approved by --purr"
             } else if ASKS_FIRST.contains(&name) {
                 "asks first"
             } else {
@@ -432,18 +424,15 @@ pub fn system_prompt(workspace: Option<&Path>, today: &str) -> String {
     )
 }
 
-/// Line for the Environment section (#71): this run's `--approve` level, so
+/// Line for the Environment section (#71): this run's approval level, so
 /// the model knows which calls a person sees before they run.
 pub fn approvals(approve: &str) -> &'static str {
     match approve {
         "all" => {
-            "\n- Approvals: off (`--approve all`). bash, edit_file and web_fetch run without asking and nothing checks them, so take extra care with anything that changes or deletes."
+            "\n- Approvals: off (`--dangerously-purr`). bash, edit_file and web_fetch run without asking and nothing checks them, so take extra care with anything that changes or deletes."
         }
         "guarded" => {
-            "\n- Approvals: automatic (`--approve guarded`). edit_file and web_fetch run without asking; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
-        }
-        "web" => {
-            "\n- Approvals: the user approves each bash and edit_file call; web_fetch runs without asking."
+            "\n- Approvals: automatic (`--purr`). edit_file and web_fetch run without asking; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
         }
         _ => "\n- Approvals: the user approves each bash, edit_file and web_fetch call.",
     }
@@ -1063,10 +1052,9 @@ mod tests {
     #[test]
     fn approvals_line_names_what_runs_unasked_at_each_level() {
         assert!(approvals("ask").ends_with("each bash, edit_file and web_fetch call."));
-        assert!(approvals("web").contains("web_fetch runs without asking"));
         assert!(approvals("guarded").contains("unless a denylist flags the command"));
         assert!(approvals("all").contains("nothing checks them"));
-        for level in ["ask", "web", "guarded", "all"] {
+        for level in ["ask", "guarded", "all"] {
             assert!(approvals(level).starts_with("\n- Approvals: "));
         }
     }

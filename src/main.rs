@@ -23,7 +23,7 @@ use serde_json::json;
 use std::{ffi::OsString, io, process::ExitCode, sync::Arc};
 use tokio::sync::mpsc::Receiver;
 
-const SYNOPSIS: &str = "mrpip [--no-tools] [--approve LEVEL] [--resume ID] [--verbose]";
+const SYNOPSIS: &str = "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]";
 
 const HELP: &str = "
 
@@ -38,25 +38,21 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;
               queries go to the provider); off (default)
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
-  (--approve) is only ever a flag: it is never read from the environment, the config file or a saved session.
+  (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
 Tools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).
   With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
   bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
 --no-tools: text-only chat.
---approve LEVEL: what runs without asking, for this run only. Each action is still shown.
-  ask (default): every bash command, file edit and web fetch is shown and happens only if you answer y.
-  web: fetch every web_fetch URL without asking. bash and file edits still ask. Risky: a fetched URL can carry
-    workspace data out (a page can tell the model to request https://attacker/?q=<your data>) and can reach localhost
-    and private-network hosts.
-  guarded: also approve file edits and bash commands without asking, unless a guard flags the bash command: recursive rm,
-    disk formatting and raw-device writes, git reset --hard, git clean -f, force pushes, recursive chmod/chown of system
-    or home directories, shutdown/reboot, fork bombs, and anything it cannot analyse. Flagged commands ask as usual,
-    with the reason. The guard is a short denylist, NOT a sandbox and NOT a promise of safety: it cannot see what a
-    script, build tool or interpreter does, edits and network access are not checked, and anything the model reads
-    can steer it.
-  all: approve EVERY bash command, file edit and web fetch without asking. NOTHING IS CHECKED. bash is not sandboxed:
-    the model can run any command, reach outside the workspace, change or delete anything you can, and reach the
-    network, with nobody checking. Use only where a mistake is cheap to undo.
+By default every bash command, file edit and web fetch is shown and happens only if you answer y.
+--purr: approve file edits, web fetches and bash commands without asking, for this run only, unless a guard flags the
+  bash command: recursive rm, disk formatting and raw-device writes, git reset --hard, git clean -f, force pushes,
+  recursive chmod/chown of system or home directories, shutdown/reboot, fork bombs, and anything it cannot analyse.
+  Flagged commands ask as usual, with the reason. Each action is still shown.
+  The guard is a short denylist, NOT a sandbox and NOT a promise of safety: it cannot see what a script, build tool or
+  interpreter does, edits and network access are not checked, and anything the model reads can steer it.
+--dangerously-purr: approve EVERY bash command, file edit and web fetch without asking, for this run only. NOTHING IS
+  CHECKED. bash is not sandboxed: the model can run any command, reach outside the workspace, change or delete anything
+  you can, and reach the network, with nobody checking. Use only where a mistake is cheap to undo.
 --resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).
   Session logs hold everything the model saw, including file contents and command output; never the API key.
 --verbose: also log API request/response metadata and raw tool inputs and outputs to stderr
@@ -68,14 +64,11 @@ Tools are on by default: read_file, list_files, code_search, bash, edit_file and
 A flag's value may also be written --flag=value.
 In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
 
-/// `--approve` levels, least to most authority (#72). Each includes the ones before it.
-const LEVELS: [&str; 4] = ["ask", "web", "guarded", "all"];
-
 #[derive(Debug, Default, PartialEq)]
 struct Options {
     no_tools: bool,
     verbose: bool,
-    /// One of `LEVELS`; `None` is `ask`.
+    /// `--purr` ("guarded", #69) or `--dangerously-purr` ("all", #68); `None` asks.
     approve: Option<&'static str>,
     resume: Option<String>,
 }
@@ -92,9 +85,7 @@ fn removed(flag: &str) -> Option<&'static str> {
     Some(match flag {
         "--tools" => "--tools was removed: tools are on by default",
         "--workspace" => "--workspace was removed: start mrpip in that directory instead",
-        "--auto-web-fetch" => "--auto-web-fetch was replaced by --approve web",
-        "--purr" => "--purr was replaced by --approve guarded",
-        "--dangerously-purr" => "--dangerously-purr was replaced by --approve all",
+        "--auto-web-fetch" => "--auto-web-fetch was removed: web fetches ask first unless --purr",
         _ => return None,
     })
 }
@@ -121,14 +112,22 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
         if let Some(message) = removed(flag) {
             return Err(message.into());
         }
-        if !["--no-tools", "--verbose", "--approve", "--resume"].contains(&flag) {
+        if ![
+            "--no-tools",
+            "--verbose",
+            "--purr",
+            "--dangerously-purr",
+            "--resume",
+        ]
+        .contains(&flag)
+        {
             return Err(usage());
         }
         if seen.iter().any(|seen| seen == flag) {
             return Err(format!("{flag} given more than once"));
         }
         seen.push(flag.to_owned());
-        let takes_value = flag == "--approve" || flag == "--resume";
+        let takes_value = flag == "--resume";
         if !takes_value && inline.is_some() {
             return Err(format!("{flag} takes no value"));
         }
@@ -141,19 +140,19 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
         match flag {
             "--no-tools" => options.no_tools = true,
             "--verbose" => options.verbose = true,
-            "--approve" => {
-                let level =
-                    value().and_then(|value| LEVELS.into_iter().find(|level| *level == value));
-                options.approve =
-                    Some(level.ok_or("--approve requires a level: ask, web, guarded or all")?);
+            "--purr" | "--dangerously-purr" => {
+                if options.approve.is_some() {
+                    return Err("give --purr or --dangerously-purr, not both".into());
+                }
+                options.approve = Some(if flag == "--purr" { "guarded" } else { "all" });
             }
             _ => {
                 options.resume = Some(value().ok_or("--resume requires a session id or `last`")?);
             }
         }
     }
-    if options.no_tools && options.approve.is_some_and(|level| level != "ask") {
-        return Err("--approve needs tools; drop --no-tools".into());
+    if options.no_tools && options.approve.is_some() {
+        return Err("--purr and --dangerously-purr need tools; drop --no-tools".into());
     }
     Ok(Cli::Run(options))
 }
@@ -203,7 +202,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         register_code_search(&mut registry, &workspace)?;
         register_bash(&mut registry, &workspace)?;
         register_edit_file(&mut registry, &workspace)?;
-        register_web_fetch(&mut registry, approve != "ask")?;
+        register_web_fetch(&mut registry)?;
         Some((
             registry,
             ToolContext {
@@ -233,7 +232,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Hosted search rides on tool rounds, so it follows --no-tools (#54).
         "web_search": web_search && tools.is_some(),
         "workspace": tools.as_ref().map(|(_, context, _)| &context.workspace),
-        // One of `LEVELS`. This run's flag only: never read back on resume.
+        // "ask", "guarded" (--purr) or "all" (--dangerously-purr). This run's flag only: never read back on resume.
         "approve": tools.as_ref().map_or("ask", |(.., approve)| approve),
     });
     let (mut history, mut stats) = (Vec::new(), Stats::default());
@@ -268,13 +267,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         ];
         match settings["approve"].as_str() {
-            Some("all") => {
-                info.push("approvals  OFF: ANY bash command runs unasked (--approve all)".into())
+            Some("all") => info
+                .push("approvals  OFF: ANY bash command runs unasked (--dangerously-purr)".into()),
+            Some("guarded") => {
+                info.push("approvals  auto; bash behind a denylist, NOT a sandbox (--purr)".into())
             }
-            Some("guarded") => info.push(
-                "approvals  auto; bash behind a denylist, NOT a sandbox (--approve guarded)".into(),
-            ),
-            Some("web") => info.push("web_fetch  auto-approved (--approve web)".into()),
             _ => {}
         }
         eprintln!("{}", banner(style.color, &info));

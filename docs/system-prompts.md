@@ -54,7 +54,7 @@ formatting rules and their own tools.
   without a shell, without system/global git config or `MRPIP_API_KEY`, with a
   1-second timeout per command.
 - With tools on, two more Environment lines come before the git facts (#71).
-  `chat::approvals` states this run's `--approve` level (which of bash,
+  `chat::approvals` states this run's approval level (which of bash,
   edit_file and web_fetch ask the user first), so the model knows whether a
   person sees a call before it runs. `chat::cli_tools` lists which of about 80
   known binaries (`gh`, `rg`, `jq`, language toolchains, container and cloud

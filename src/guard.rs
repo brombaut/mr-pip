@@ -1,4 +1,4 @@
-//! The `--approve guarded` guard (#69): may this bash command run without asking?
+//! The `--purr` guard (#69): may this bash command run without asking?
 //! `guard` returns the reason the user must be asked, or `None`.
 //!
 //! This is a denylist over a small shell tokenizer, NOT a sandbox. It knows a

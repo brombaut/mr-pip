@@ -252,10 +252,10 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // Usage as of the turn's start; the next prompt shows the new totals.
         let items = status_items(agent, options);
         let session = options.session.as_ref();
-        // `--approve guarded` or `--approve all` (#72); at any other level approvals ask.
+        // `--purr` or `--dangerously-purr`; otherwise approvals ask.
         let auto = match options.settings["approve"].as_str() {
-            Some("guarded") => Some("--approve guarded"),
-            Some("all") => Some("--approve all"),
+            Some("guarded") => Some("--purr"),
+            Some("all") => Some("--dangerously-purr"),
             _ => None,
         };
         let cancellation = Cancellation::default();
@@ -371,9 +371,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         if interrupted || prompt.is_closed() {
                             continue;
                         }
-                        // --approve guarded (#69): the guard's reason to ask about a bash command.
+                        // --purr (#69): the guard's reason to ask about a bash command.
                         let flagged = match (auto, bash_command(&prompt.action)) {
-                            (Some("--approve guarded"), Some(command)) => guard(command),
+                            (Some("--purr"), Some(command)) => guard(command),
                             _ => None,
                         };
                         // Show the action, then approve it unasked. Type-ahead
@@ -404,7 +404,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
                             if let Some(reason) = &flagged {
-                                writeln!(errors, "--approve guarded asks first: {}", display_text(reason))?;
+                                writeln!(errors, "--purr asks first: {}", display_text(reason))?;
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             match text.rsplit_once('\n') {

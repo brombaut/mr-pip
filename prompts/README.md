@@ -4,7 +4,7 @@ Static model-facing instructions compiled into the harness with `include_str!` (
 
 | File | Sent when |
 |---|---|
-| `system.md` | Every request: the system prompt (`instructions` on Responses, `system` on Anthropic), followed by an `# Environment` section built in `chat::system_prompt` (workspace, OS, date; with tools, the `--approve` level from `chat::approvals`, the CLI tools found on `PATH` from `chat::cli_tools` and a git snapshot from `chat::git_snapshot`), then with tools a `# Project instructions` section of AGENTS.md/CLAUDE.md files from `chat::project_instructions` |
+| `system.md` | Every request: the system prompt (`instructions` on Responses, `system` on Anthropic), followed by an `# Environment` section built in `chat::system_prompt` (workspace, OS, date; with tools, the approval level from `chat::approvals`, the CLI tools found on `PATH` from `chat::cli_tools` and a git snapshot from `chat::git_snapshot`), then with tools a `# Project instructions` section of AGENTS.md/CLAUDE.md files from `chat::project_instructions` |
 | `system-tools.md` | Every request while tools are on: added after `system.md` |
 | `compact.md` | `/compact`: appended as the last user message to ask for a summary |
 | `compact-note.md` | After `/compact`: the note that replaces the old history, followed by the summary |

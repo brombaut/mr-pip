@@ -13,7 +13,7 @@ flowchart TB
         input[Input thread<br/>keys or lines]
         term[Chat loop<br/>draws, prompts, cancels]
         render[Display rules<br/>sanitize, allowlist, redact secrets]
-        guard["Command guard<br/>denylist for --approve guarded"]
+        guard["Command guard<br/>denylist for --purr"]
     end
     subgraph core [Core]
         chat[Chat rules<br/>turn, finish, commands, approvals]
@@ -31,7 +31,7 @@ flowchart TB
 
     user --> input --> term
     term --> render --> user
-    term -. "under --approve guarded: may this bash command run unasked?" .-> guard
+    term -. "under --purr: may this bash command run unasked?" .-> guard
     term <--> chat
     chat <--> agent
     chat --> log
@@ -61,7 +61,7 @@ The split between the frontend and the chat rules is deliberate. The frontend su
 
 Startup is a straight line, ordered so that authority is fixed before anything talks to the network:
 
-1. **Arguments, then settings.** Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The auto-approve flag (`--approve web`, `guarded` or `all`) exists only as an argument: it is never read from the environment, the config file or a saved session, so authority to skip a question is always granted for one run by the person starting it. The config file can hold the API key, so it is refused if other users can read it.
+1. **Arguments, then settings.** Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The auto-approve flags (`--purr` and `--dangerously-purr`) exist only as arguments: they are never read from the environment, the config file or a saved session, so authority to skip a question is always granted for one run by the person starting it. The config file can hold the API key, so it is refused if other users can read it.
 2. **Tools and their authority.** If tools are on (the default with the Responses protocol), the registry is built and each tool is registered against the workspace. The workspace directory is opened and *pinned* here, once: the file tools hold that open directory for the life of the process rather than re-resolving a path on every call. The approval channel is created at the same time and handed to the tools as their only way to ask the user anything.
 3. **Credentials.** Only now are the endpoint, key and model required and checked.
 4. **Session.** A new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)). The log's first line is the active settings, never the key.
@@ -118,7 +118,7 @@ sequenceDiagram
     T->>U: prints the reply, token count, next prompt
 ```
 
-This is the default path, where the user answers. Under `--approve guarded` or `--approve all` the terminal may deliver the answer itself, without the "asks y/n" step; everything else in the diagram, including the `approval` log line, is the same.
+This is the default path, where the user answers. Under `--purr` or `--dangerously-purr` the terminal may deliver the answer itself, without the "asks y/n" step; everything else in the diagram, including the `approval` log line, is the same.
 
 The pieces of that, in order:
 
@@ -159,17 +159,16 @@ The path fails closed at every step: no confirmation handler, a closed channel, 
 
 ### Auto-approval
 
-One run-only flag, `--approve`, lets an approval be answered without asking. Its levels act at two different places, on purpose:
+Two run-only flags let an approval be answered without asking. Both act in the terminal, when a prompt arrives:
 
-| Level | Where it acts | Effect |
-| --- | --- | --- |
-| `web` | Inside the `web_fetch` handler | That tool never requests approval. No other tool can see or use the level. |
-| `guarded` | In the terminal, when a prompt arrives | Edits are approved unasked. A `bash` command is first passed to the **command guard**; if the guard has no objection it is approved unasked, otherwise the user is asked as usual, with the guard's reason shown. Includes `web`. |
-| `all` | In the terminal, when a prompt arrives | Every prompt is approved unasked. Nothing is checked. Includes `web`. |
+| Flag | Effect |
+| --- | --- |
+| `--purr` | Edits and web fetches are approved unasked. A `bash` command is first passed to the **command guard**; if the guard has no objection it is approved unasked, otherwise the user is asked as usual, with the guard's reason shown. |
+| `--dangerously-purr` | Every prompt is approved unasked. Nothing is checked. |
 
-The tools do not know these modes exist: `bash` and `edit_file` request approval exactly as before, and each action is still shown and logged. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
+The tools do not know these modes exist: `bash`, `edit_file` and `web_fetch` request approval exactly as before, and each action is still shown and logged. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
 
-The command guard is a pure function from command text to "ask, because …" or "no objection". It splits the text the way a shell would (quotes, pipelines, lists, substitutions, heredocs), looks through wrappers such as `sudo` and nested `bash -c`, and matches each command against a short denylist of well-known destructive operations. Text it cannot split with confidence, and commands whose program name is computed, are asked about. It is a guardrail and not a sandbox: it cannot see what a script, build tool or interpreter does, so `bash` under `--approve guarded` still has no boundary beyond the user's trust in the run. The rules are in [reference.md](reference.md).
+The command guard is a pure function from command text to "ask, because …" or "no objection". It splits the text the way a shell would (quotes, pipelines, lists, substitutions, heredocs), looks through wrappers such as `sudo` and nested `bash -c`, and matches each command against a short denylist of well-known destructive operations. Text it cannot split with confidence, and commands whose program name is computed, are asked about. It is a guardrail and not a sandbox: it cannot see what a script, build tool or interpreter does, so `bash` under `--purr` still has no boundary beyond the user's trust in the run. The rules are in [reference.md](reference.md).
 
 The provider's hosted web search, when enabled, is a different thing: the provider runs it before replying. Mr. Pip only sees that it happened and reports it like a tool call that already finished.
 
@@ -229,7 +228,7 @@ Input arrives from a dedicated thread, as keystrokes on a terminal or whole line
 | --- | --- |
 | Startup wiring | `src/main.rs`, `src/config.rs` |
 | Terminal frontend | `src/terminal.rs`, `src/line_editor.rs`, `src/render.rs` |
-| Command guard for `--approve guarded` | `src/guard.rs` |
+| Command guard for `--purr` | `src/guard.rs` |
 | Credential redaction for display | `src/redact.rs` |
 | Chat rules | `src/chat.rs` |
 | Agent and tool loop | `src/agent.rs` |

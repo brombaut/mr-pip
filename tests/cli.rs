@@ -89,7 +89,7 @@ fn responses_api_is_the_default_and_anthropic_is_text_only() {
     let output = command().env_remove("MRPIP_API").output().unwrap();
     assert!(output.status.success());
     // An approval level has nothing to approve there, and is not an error.
-    let output = command().args(["--approve", "guarded"]).output().unwrap();
+    let output = command().args(["--purr"]).output().unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"You: \n");
 }

@@ -431,32 +431,26 @@ fn invalid_flags_fail_before_settings_with_a_specific_message_and_without_leakin
             vec!["--verbose=outside-private"],
             "--verbose takes no value",
         ),
+        (vec!["--purr=outside-private"], "--purr takes no value"),
+        (vec!["--purr", "--purr"], "--purr given more than once"),
         (
-            vec!["--approve"],
-            "--approve requires a level: ask, web, guarded or all",
+            vec!["--purr", "--dangerously-purr"],
+            "give --purr or --dangerously-purr, not both",
         ),
         (
-            vec!["--approve", "outside-private"],
-            "--approve requires a level",
-        ),
-        (vec!["--approve="], "--approve requires a level"),
-        (vec!["--approve", "--verbose"], "--approve requires a level"),
-        (
-            vec!["--approve", "web", "--approve=all"],
-            "--approve given more than once",
+            vec!["--dangerously-purr", "--purr"],
+            "give --purr or --dangerously-purr, not both",
         ),
         (
-            vec!["--no-tools", "--approve", "web"],
-            "--approve needs tools; drop --no-tools",
+            vec!["--no-tools", "--purr"],
+            "--purr and --dangerously-purr need tools; drop --no-tools",
         ),
         (
-            vec!["--approve=guarded", "--no-tools"],
-            "--approve needs tools",
+            vec!["--dangerously-purr", "--no-tools"],
+            "--purr and --dangerously-purr need tools",
         ),
-        (
-            vec!["--approve", "all", "--no-tools"],
-            "--approve needs tools",
-        ),
+        // The short-lived --approve flag (#72) is gone, with no replacement message.
+        (vec!["--approve", "guarded"], "usage: mrpip"),
         (vec!["--resume"], "--resume requires a session id or `last`"),
         (vec!["--resume="], "--resume requires"),
         (
@@ -476,9 +470,7 @@ fn invalid_flags_fail_before_settings_with_a_specific_message_and_without_leakin
             vec!["--workspace=outside-private"],
             "--workspace was removed",
         ),
-        (vec!["--auto-web-fetch"], "replaced by --approve web"),
-        (vec!["--purr"], "replaced by --approve guarded"),
-        (vec!["--dangerously-purr"], "replaced by --approve all"),
+        (vec!["--auto-web-fetch"], "--auto-web-fetch was removed"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_mrpip"))
             .args(&args)
@@ -514,15 +506,14 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
             &output.stderr
         };
         let message = String::from_utf8_lossy(message);
-        assert!(message.contains("mrpip [--no-tools] [--approve LEVEL] [--resume ID] [--verbose]"));
+        assert!(message.contains(
+            "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]"
+        ));
         if flag == "--help" {
-            assert!(message.contains("--approve LEVEL: what runs without asking"));
-            assert!(message.contains("web: fetch every web_fetch URL without asking"));
-            assert!(message.contains("localhost"));
-            assert!(message.contains("guarded: also approve file edits and bash commands"));
+            assert!(message.contains("--purr: approve file edits, web fetches and bash commands"));
             assert!(message.contains("NOT a sandbox and NOT a promise of safety"));
-            assert!(message.contains("all: approve EVERY bash command"));
-            assert!(!message.contains("purr") && !message.contains("--workspace"));
+            assert!(message.contains("--dangerously-purr: approve EVERY bash command"));
+            assert!(!message.contains("--approve") && !message.contains("--workspace"));
         }
     }
 }
@@ -543,7 +534,7 @@ fn help_and_version_are_recognised_anywhere_on_the_command_line() {
     for args in [
         &["--verbose", "--help"][..],
         &["-h", "--no-tools"],
-        &["--approve", "all", "--help"],
+        &["--dangerously-purr", "--help"],
         // Help wins over --version and over an argument that would be an error.
         &["--version", "--help"],
         &["--unknown", "-h"],
@@ -890,21 +881,18 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
         String::from_utf8_lossy(&output.stdout).into_owned()
             + &String::from_utf8_lossy(&output.stderr)
     };
-    let shown = run(&["--approve", "guarded"], "run it\n/tools\n");
+    let shown = run(&["--purr"], "run it\n/tools\n");
+    assert!(shown.contains("auto-approved (--purr):"), "{shown}");
     assert!(
-        shown.contains("auto-approved (--approve guarded):"),
+        shown.contains("bash (auto-approved by --purr unless the guard asks)"),
         "{shown}"
     );
     assert!(
-        shown.contains("bash (auto-approved by --approve guarded unless the guard asks)"),
+        shown.contains("edit_file (auto-approved by --purr)"),
         "{shown}"
     );
     assert!(
-        shown.contains("edit_file (auto-approved by --approve guarded)"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("web_fetch (auto-approved by --approve guarded)"),
+        shown.contains("web_fetch (auto-approved by --purr)"),
         "{shown}"
     );
     assert!(shown.contains("NOT a sandbox"), "{shown}");
@@ -924,31 +912,22 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     assert_eq!(log[0]["approve"], "guarded");
     let approval = log.iter().find(|line| line["type"] == "approval").unwrap();
     assert_eq!(approval["decision"], "approved");
-    assert_eq!(approval["by"], "--approve guarded");
+    assert_eq!(approval["by"], "--purr");
 
     // Resuming without the flag asks again: the saved mode is not authority.
     let shown = run(&["--resume", "last"], "/tools\n");
     assert!(shown.contains("bash (asks first)"), "{shown}");
-    assert!(!shown.contains("--approve"), "{shown}");
+    assert!(!shown.contains("purr"), "{shown}");
     let resume = records()
         .into_iter()
         .find(|line| line["type"] == "resume")
         .unwrap();
     assert_eq!(resume["approve"], "ask");
 
-    let shown = run(&["--approve=all", "--resume", "last"], "/tools\n");
+    let shown = run(&["--dangerously-purr", "--resume", "last"], "/tools\n");
     assert!(
-        shown.contains("bash (auto-approved by --approve all)"),
+        shown.contains("bash (auto-approved by --dangerously-purr)"),
         "{shown}"
     );
     assert!(shown.contains("NOTHING is checked"), "{shown}");
-
-    // `web` covers web_fetch only.
-    let shown = run(&["--approve", "web", "--resume", "last"], "/tools\n");
-    assert!(shown.contains("bash (asks first)"), "{shown}");
-    assert!(shown.contains("edit_file (asks first)"), "{shown}");
-    assert!(
-        shown.contains("web_fetch (auto-approved by --approve web)"),
-        "{shown}"
-    );
 }
