@@ -28,6 +28,8 @@ pub(crate) const COMMAND: &str = "\x1b[38;5;208m";
 /// Back to the default text color, leaving other styling alone.
 pub(crate) const PLAIN: &str = "\x1b[39m";
 pub(crate) const DIM: &str = "\x1b[2m";
+/// Normal weight again, keeping any color.
+const UNDIM: &str = "\x1b[22m";
 pub(crate) const RESET: &str = "\x1b[0m";
 /// Keyword hues in the dim tool lines (#64), by meaning and from Pip's coat:
 /// a tool's name (his orange), a success (tan), a failure (red, the one
@@ -61,6 +63,16 @@ impl Style {
 
     pub(crate) fn paint(&self, code: &'static str) -> &'static str {
         if self.color { code } else { "" }
+    }
+
+    /// A tool input's value inside a dim line: undimmed, so what actually runs
+    /// (the command, path or URL) reads apart from the labels around it.
+    fn value(&self, text: &str) -> String {
+        if self.color {
+            format!("{UNDIM}{text}{DIM}")
+        } else {
+            text.to_owned()
+        }
     }
 
     /// A fixed label inside a dim line: undimmed and colored, then back to dim.
@@ -663,10 +675,11 @@ pub(crate) fn display_event(
                             value.truncate(cut);
                             value.push('…');
                         }
-                        write!(errors, " {key}={}", serde_json::Value::String(value))?;
+                        let value = serde_json::Value::String(value).to_string();
+                        write!(errors, " {key}={}", style.value(&value))?;
                     }
                     Some(value @ (serde_json::Value::Bool(_) | serde_json::Value::Number(_))) => {
-                        write!(errors, " {key}={value}")?;
+                        write!(errors, " {key}={}", style.value(&value.to_string()))?;
                     }
                     None if call.name == "list_files"
                         && input.as_ref().is_some_and(|v| v.is_object()) =>
@@ -772,8 +785,11 @@ pub(crate) fn display_event(
 /// neutralizes tabs and Unicode format characters (zero-width, bidi controls),
 /// prefixes every line so blank runs stay visible, and states the exact size.
 /// With `color`, the `confirm:` header and the question are in the approval
-/// color (#78) and edit_file diff lines are tinted, all after neutralization,
-/// so color never hides or alters a character.
+/// color (#78) and the action is told apart from its frame: the `  | ` gutter
+/// is dim, the first line has the tool's name in its hue (and bash's fixed
+/// ` in <workspace>:` dim), so what is specific to this request (the command,
+/// URL, path or diff) is what stands out; edit_file diff lines are tinted. All after neutralization, so color
+/// never hides or alters a character.
 pub(crate) fn prompt_text(action: &str, color: bool) -> String {
     let hidden = |c: char| {
         (c.is_control() && c != '\n')
@@ -789,18 +805,33 @@ pub(crate) fn prompt_text(action: &str, color: bool) -> String {
     let mut replaced = false;
     let diff = color && action.starts_with("edit_file ");
     for (index, line) in action.split('\n').enumerate() {
-        text.push_str("  | ");
+        replaced |= line.contains(hidden);
+        let line: String = line
+            .chars()
+            .map(|c| if hidden(c) { '\u{fffd}' } else { c })
+            .collect();
+        if !color {
+            text.push_str(&format!("  | {line}\n"));
+            continue;
+        }
+        text.push_str(&format!("{DIM}  | {UNDIM}"));
+        // The first line names the tool: `bash in <workspace>:`.
+        let name = line.find([' ', ':']).map_or(&*line, |end| &line[..end]);
         let tint = match line.as_bytes().first() {
+            _ if index == 0 && TOOLS.iter().any(|(tool, _)| *tool == name) => {
+                // bash's ` in <workspace>:` is the same every time; an edit's
+                // path or a note's scope is part of what is being approved.
+                let rest = &line[name.len()..];
+                let dim = if rest.starts_with(" in ") { DIM } else { "" };
+                text.push_str(&format!("\x1b[{TOOL}m{name}\x1b[39m{dim}{rest}{RESET}\n"));
+                continue;
+            }
             _ if !diff || index == 0 => "",
             Some(b'-') => "\x1b[31m",
             Some(b'+') => "\x1b[32m",
             _ => "",
         };
-        text.push_str(tint);
-        for c in line.chars() {
-            replaced |= hidden(c);
-            text.push(if hidden(c) { '\u{fffd}' } else { c });
-        }
+        text.push_str(&format!("{tint}{line}"));
         if !tint.is_empty() {
             text.push_str(RESET);
         }
@@ -886,19 +917,27 @@ mod tests {
         assert!(!plain.contains('\x1b'));
         let colored = prompt_text(action, true);
         assert!(
-            colored.contains("  | \x1b[31m- old\u{fffd}\x1b[0m\n"),
+            colored.contains("  | \x1b[22m\x1b[31m- old\u{fffd}\x1b[0m\n"),
             "{colored:?}"
         );
-        assert!(colored.contains("  | \x1b[32m+ new\x1b[0m\n"));
-        assert!(colored.contains("  |   keep\n"));
+        assert!(colored.contains("  | \x1b[22m\x1b[32m+ new\x1b[0m\n"));
+        assert!(colored.contains("\x1b[2m  | \x1b[22m  keep\n"));
         // The stated size is still the exact action, not the styled text.
         assert!(colored.contains(&format!("{}-byte", action.len())));
-        // Only edits are tinted; the header and question are colored either way (#78).
+        // Only edits are tinted; the header and question are colored either way
+        // (#78), the tool named in its hue, and the frame dim around the command.
         let bash = prompt_text("bash in /w:\n- x", true);
         assert_eq!(
             bash,
-            "\x1b[1;38;5;220mconfirm:\x1b[0m\n  | bash in /w:\n  | - x\n\x1b[1;38;5;220mapprove the 2-line, 15-byte request above? [y/N]\x1b[0m "
+            "\x1b[1;38;5;220mconfirm:\x1b[0m\n\
+             \x1b[2m  | \x1b[22m\x1b[38;5;208mbash\x1b[39m\x1b[2m in /w:\x1b[0m\n\
+             \x1b[2m  | \x1b[22m- x\n\
+             \x1b[1;38;5;220mapprove the 2-line, 15-byte request above? [y/N]\x1b[0m "
         );
+        // A first line that names no tool is payload like any other.
+        assert!(prompt_text("bashful in /w:\nx", true).contains("\x1b[22mbashful in /w:\n"));
+        // An edit's path is part of the request, so it is not dimmed.
+        assert!(colored.contains("\x1b[38;5;208medit_file\x1b[39m a.rs:\x1b[0m\n"));
         assert_eq!(
             approval_rule(Style::default(), 24),
             "── approval needed ─────"
@@ -1255,7 +1294,7 @@ mod tests {
         let colored = lines(Style { color: true, ..tty });
         assert!(!colored.contains("private-"), "{colored:?}");
         for line in [
-            "\x1b[2m  ⎿ tool: \x1b[22;38;5;208mbash\x1b[39;2m command=\"shown-command\"\x1b[0m\n",
+            "\x1b[2m  ⎿ tool: \x1b[22;38;5;208mbash\x1b[39;2m command=\x1b[22m\"shown-command\"\x1b[2m\x1b[0m\n",
             "result: \x1b[22;38;5;180mok\x1b[39;2m (exit_code=0)\n",
             "result: \x1b[22;38;5;196mfailed\x1b[39;2m (exit_code=2)\n",
             "\x1b[22;38;5;196merror\x1b[39;2m: tool failed (details withheld)\n",
@@ -1276,7 +1315,7 @@ mod tests {
         ] {
             stripped = stripped.replace(code, "");
         }
-        let stripped = stripped.replace("\x1b[39;2m", "");
+        let stripped = stripped.replace("\x1b[39;2m", "").replace(UNDIM, "");
         assert_eq!(stripped.replace("\x1b[2m", "").replace(RESET, ""), plain);
     }
 

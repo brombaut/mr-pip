@@ -518,7 +518,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
                             // Nothing is asked, so the header loses its approval color.
                             let header = format!("{}confirm:{}", style.paint(ASK), style.paint(RESET));
-                            writeln!(errors, "{}", shown.replacen(&header, &format!("auto-approved ({flag}):"), 1))?;
+                            writeln!(errors, "{}", shown.replacen(&header, &format!("{}auto-approved ({flag}):{}", style.paint(DIM), style.paint(RESET)), 1))?;
                             prompt.answer(Approval::Approved, flag, session)?;
                             continue;
                         }
