@@ -1,57 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 610" width="900" height="610" role="img" aria-label="Layered architecture: terminal frontend, chat rules, agent, then the model client and tool registry">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 700" width="900" height="700" role="img" aria-label="Layered architecture: terminal frontend, chat rules, agent, then the model client and tool registry">
 <title>Layered architecture: terminal frontend, chat rules, agent, then the model client and tool registry</title>
 <style>
-  :root{--bg:#ffffff;--box:#f6f8fa;--line:#afb8c1;--text:#1f2328;--muted:#656d76;--acc:#d9730d;--accbg:#fff1e5;--ok:#1a7f37;--okbg:#e6f6ea;--ask:#9a6700;--askbg:#fff8c5;--bad:#cf222e;--badbg:#ffebe9}
-  @media (prefers-color-scheme:dark){:root{--bg:#0d1117;--box:#161b22;--line:#6e7681;--text:#e6edf3;--muted:#9198a1;--acc:#f0883e;--accbg:#3b2210;--ok:#3fb950;--okbg:#10301a;--ask:#d29922;--askbg:#33290a;--bad:#f85149;--badbg:#3d1316}}
-  text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
-  .t{font-weight:600}.s{font-size:12px;fill:var(--muted)}.h{font-size:16px;font-weight:700}.c{text-anchor:middle}
-  .box{fill:var(--box);stroke:var(--line);stroke-width:1.5}
-  .acc{fill:var(--accbg);stroke:var(--acc);stroke-width:2}
-  .ok{fill:var(--okbg);stroke:var(--ok);stroke-width:1.5}
-  .ask{fill:var(--askbg);stroke:var(--ask);stroke-width:1.5}
-  .bad{fill:var(--badbg);stroke:var(--bad);stroke-width:1.5}
-  .ln{fill:none;stroke:var(--line);stroke-width:2}
-  .lacc{fill:none;stroke:var(--acc);stroke-width:2.5}
-  .dash{stroke-dasharray:5 4}
-  .arr{fill:var(--line)}.arra{fill:var(--acc)}
+:root{--bg:#fff;--panel:#f6f8fa;--bd:#d0d7de;--line:#7d8590;--text:#1f2328;--muted:#59636e;--on:#fff;
+--blue:#0969da;--blue-t:#ddf4ff;--orange:#d9730d;--orange-t:#fff1e5;--amber:#9a6700;--amber-t:#fff8c5;
+--green:#1a7f37;--green-t:#dafbe1;--red:#cf222e;--red-t:#ffebe9;--shadow:#1f2328}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#151b23;--bd:#30363d;--line:#7d8590;--text:#e6edf3;--muted:#9198a1;--on:#0d1117;
+--blue:#4493f8;--blue-t:#10243f;--orange:#f0883e;--orange-t:#3a2410;--amber:#d29922;--amber-t:#352b0b;
+--green:#3fb950;--green-t:#0f2e1a;--red:#f85149;--red-t:#3d1316;--shadow:#000}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
+.ti{font-size:19px;font-weight:700}.su{font-size:13px;fill:var(--muted)}
+.t{font-weight:650}.s{font-size:12px;fill:var(--muted)}.cap{font-size:11px;font-weight:700;letter-spacing:.09em;fill:var(--muted)}
+.m{text-anchor:middle}.bn{font-size:12px;font-weight:700;fill:var(--on);text-anchor:middle}
+.card{fill:var(--bg);stroke:var(--bd)}
+.panel{fill:var(--panel);stroke:var(--bd)}
+.n{fill:var(--bg);stroke:var(--bd);stroke-width:1.5;filter:url(#sh)}
+.blue{fill:var(--blue-t);stroke:var(--blue);stroke-width:1.5;filter:url(#sh)}
+.orange{fill:var(--orange-t);stroke:var(--orange);stroke-width:1.75;filter:url(#sh)}
+.amber{fill:var(--amber-t);stroke:var(--amber);stroke-width:1.5;filter:url(#sh)}
+.green{fill:var(--green-t);stroke:var(--green);stroke-width:1.5;filter:url(#sh)}
+.red{fill:var(--red-t);stroke:var(--red);stroke-width:1.5;filter:url(#sh)}
+.f-blue{fill:var(--blue)}.f-orange{fill:var(--orange)}.f-amber{fill:var(--amber)}.f-green{fill:var(--green)}.f-red{fill:var(--red)}.f-n{fill:var(--line)}
+.e{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.eo{fill:none;stroke:var(--orange);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.dash{stroke-dasharray:6 5}
+.pill{fill:var(--bg);stroke:var(--bd)}
+.ah{fill:var(--line)}.aho{fill:var(--orange)}
 </style>
 <defs>
-  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arr"/></marker>
-  <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arra"/></marker>
+<filter id="sh" x="-10%" y="-12%" width="120%" height="135%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="var(--shadow)" flood-opacity=".13"/></filter>
+<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--line)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--orange)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker>
 </defs>
-<rect width="900" height="610" class="bg" style="fill:var(--bg)"/>
-<text x="450" y="28" class="h c">The parts of Mr. Pip</text>
-<rect x="40" y="50" width="820" height="110" rx="10" class="box"/><text x="450.0" y="110.0" class="t c"></text>
-<text x="60" y="74" class="t">Terminal frontend</text>
-<text x="60" y="92" class="s">owns the screen, the typed line, the answer to each approval, the cancel decision</text>
-<rect x="60" y="104" width="180" height="44" rx="8" class="box"/><text x="150.0" y="124.0" class="t c">Input thread</text><text x="150.0" y="142.0" class="s c">keys or lines</text>
-<rect x="258" y="104" width="180" height="44" rx="8" class="box"/><text x="348.0" y="124.0" class="t c">Chat loop</text><text x="348.0" y="142.0" class="s c">draws, prompts, cancels</text>
-<rect x="456" y="104" width="180" height="44" rx="8" class="box"/><text x="546.0" y="124.0" class="t c">Display rules</text><text x="546.0" y="142.0" class="s c">sanitize, allowlist, redact</text>
-<rect x="654" y="104" width="180" height="44" rx="8" class="box"/><text x="744.0" y="124.0" class="t c">Command guard</text><text x="744.0" y="142.0" class="s c">denylist for --purr</text>
-<rect x="40" y="200" width="820" height="70" rx="10" class="box"/><text x="450.0" y="240.0" class="t c"></text>
-<text x="60" y="224" class="t">Chat rules</text>
-<text x="60" y="242" class="s">turn start and finish, slash commands, approval channel, usage counters, what gets logged</text>
-<rect x="40" y="310" width="400" height="70" rx="10" class="acc"/><text x="240.0" y="350.0" class="t c"></text>
-<text x="60" y="334" class="t">Agent</text>
-<text x="60" y="352" class="s">history, system prompt, the inference-and-tools loop</text>
-<rect x="480" y="310" width="380" height="70" rx="10" class="box"/><text x="670.0" y="350.0" class="t c"></text>
-<text x="500" y="334" class="t">Session log</text>
-<text x="500" y="352" class="s">append-only JSON lines in ~/.mrpip/sessions</text>
-<rect x="40" y="430" width="170" height="56" rx="10" class="box"/><text x="125.0" y="456.0" class="t c">Model client</text><text x="125.0" y="474.0" class="s c">Responses or Anthropic</text>
-<rect x="250" y="430" width="190" height="56" rx="10" class="box"/><text x="345.0" y="456.0" class="t c">Tool registry</text><text x="345.0" y="474.0" class="s c">validate and dispatch</text>
-<rect x="40" y="520" width="170" height="44" rx="10" class="box"/><text x="125.0" y="547.0" class="t c">Inference service</text>
-<rect x="480" y="430" width="185" height="56" rx="10" class="ok"/><text x="572.5" y="456.0" class="t c">Read-only tools</text><text x="572.5" y="474.0" class="s c">run without asking</text>
-<rect x="685" y="430" width="175" height="56" rx="10" class="ask"/><text x="772.5" y="456.0" class="t c">Tools that ask</text><text x="772.5" y="474.0" class="s c">bash edit_file web_fetch</text>
-<rect x="480" y="520" width="380" height="44" rx="10" class="box"/><text x="670.0" y="547.0" class="t c">Workspace (pinned directory)</text>
-<path d="M450 160 V198" class="ln" marker-end="url(#a)"/>
-<path d="M240 270 V308" class="ln" marker-end="url(#a)"/>
-<path d="M670 270 V308" class="ln" marker-end="url(#a)"/>
-<path d="M125 380 V428" class="ln" marker-end="url(#a)"/>
-<path d="M345 380 V428" class="ln" marker-end="url(#a)"/>
-<path d="M125 486 V518" class="ln" marker-end="url(#a)"/>
-<path d="M440 458 H478" class="ln" marker-end="url(#a)"/>
-<path d="M573 486 V518" class="ln" marker-end="url(#a)"/>
-<path d="M772 486 V518" class="ln" marker-end="url(#a)"/>
-<path d="M460 458 V408 H772 V428" class="ln" marker-end="url(#a)"/>
-<text x="450" y="596" class="s c">Each layer only knows about the one below it. Approval requests travel back up from the tools to the terminal (see approvals diagram).</text>
+<rect x=".75" y=".75" width="898.5" height="698.5" rx="16" class="card"/>
+<text x="32" y="44" class="ti">The parts of Mr. Pip</text><text x="32" y="64" class="su">Three layers, each knowing only about the one below it.</text>
+<rect x="32" y="88" width="836" height="124" rx="14" class="panel"/>
+<text x="52" y="114" class="cap">TERMINAL FRONTEND</text><text x="52" y="133" class="s">owns the screen, the typed line, the answer to each approval, the cancel decision</text>
+<rect x="52" y="146" width="186" height="48" rx="12" class="n"/>
+<text x="145.0" y="167.0" class="t m">Input thread</text><text x="145.0" y="185.0" class="s m">keys or lines</text>
+<rect x="254" y="146" width="186" height="48" rx="12" class="n"/>
+<text x="347.0" y="167.0" class="t m">Chat loop</text><text x="347.0" y="185.0" class="s m">draws, prompts, cancels</text>
+<rect x="456" y="146" width="186" height="48" rx="12" class="n"/>
+<text x="549.0" y="167.0" class="t m">Display rules</text><text x="549.0" y="185.0" class="s m">sanitize, redact</text>
+<rect x="658" y="146" width="186" height="48" rx="12" class="n"/>
+<text x="751.0" y="167.0" class="t m">Command guard</text><text x="751.0" y="185.0" class="s m">denylist for --purr</text>
+<rect x="32" y="244" width="836" height="66" rx="14" class="panel"/>
+<text x="52" y="270" class="cap">CHAT RULES</text><text x="52" y="289" class="s">turn start and finish, slash commands, approval channel, usage counters, what gets logged</text>
+<rect x="32" y="360" width="420" height="70" rx="12" class="orange"/>
+<text x="242.0" y="392.0" class="t m">Agent</text><text x="242.0" y="410.0" class="s m">history, system prompt, inference and tool loop</text>
+<rect x="480" y="360" width="388" height="70" rx="12" class="n"/>
+<text x="674.0" y="392.0" class="t m">Session log</text><text x="674.0" y="410.0" class="s m">append-only JSON lines in ~/.mrpip/sessions</text>
+<rect x="32" y="476" width="200" height="64" rx="12" class="n"/>
+<text x="132.0" y="505.0" class="t m">Model client</text><text x="132.0" y="523.0" class="s m">Responses or Anthropic</text>
+<rect x="272" y="476" width="200" height="64" rx="12" class="n"/>
+<text x="372.0" y="505.0" class="t m">Tool registry</text><text x="372.0" y="523.0" class="s m">validate and dispatch</text>
+<rect x="512" y="476" width="170" height="64" rx="12" class="green"/>
+<text x="597.0" y="505.0" class="t m">Read-only tools</text><text x="597.0" y="523.0" class="s m">read, list, search</text>
+<rect x="698" y="476" width="170" height="64" rx="12" class="amber"/>
+<text x="783.0" y="505.0" class="t m">Tools that ask</text><text x="783.0" y="523.0" class="s m">bash, edit, fetch</text>
+<rect x="32" y="580" width="200" height="52" rx="12" class="n"/>
+<text x="132.0" y="611.0" class="t m">Inference service</text>
+<rect x="512" y="580" width="356" height="52" rx="12" class="n"/>
+<text x="690.0" y="611.0" class="t m">Workspace (pinned directory)</text>
+<path d="M450 212 L450 244" class="e" marker-end="url(#a)"/>
+<path d="M242 310 L242 360" class="e" marker-end="url(#a)"/>
+<path d="M674 310 L674 360" class="e" marker-end="url(#a)"/>
+<path d="M132 430 L132 476" class="e" marker-end="url(#a)"/>
+<path d="M372 430 L372 476" class="e" marker-end="url(#a)"/>
+<path d="M472 508 L512 508" class="e" marker-end="url(#a)"/>
+<path d="M492 508 L492.0 466.0 Q492 456 502.0 456.0 L773.0 456.0 Q783 456 783.0 466.0 L783 476" class="e" marker-end="url(#a)"/>
+<path d="M132 540 L132 580" class="e" marker-end="url(#a)"/>
+<path d="M597 540 L597 580" class="e" marker-end="url(#a)"/>
+<path d="M783 540 L783 580" class="e" marker-end="url(#a)"/>
+<text x="450" y="668" class="s m">Approval requests travel back up from the tools that ask, through the chat rules, to the terminal.</text>
 </svg>

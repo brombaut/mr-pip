@@ -1,78 +1,135 @@
 #!/usr/bin/env python3
-"""Render docs/img/cycle.gif: the Mr. Pip turn cycle. Needs Pillow and DejaVu fonts.
+"""Render docs/img/cycle.gif: the Mr. Pip turn cycle (same layout as agent-loop.svg).
+Needs Pillow and the DejaVu fonts.
 
     python3 scripts/make_cycle_gif.py
 """
-from PIL import Image, ImageDraw, ImageFont
+import math
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-W, H, K = 900, 330, 2  # K: supersampling factor for smooth edges
+W, H, K = 990, 440, 2  # K: supersampling for smooth edges
 F = "/usr/share/fonts/truetype/dejavu/DejaVuSans%s.ttf"
-font = lambda s, b=False: ImageFont.truetype(F % ("-Bold" if b else ""), s * K)
-BG, BOX, LINE, TXT, MUTED = "#ffffff", "#f6f8fa", "#afb8c1", "#1f2328", "#656d76"
-ACC, ACCBG, OK, OKBG, ASK, ASKBG = "#d9730d", "#fff1e5", "#1a7f37", "#e6f6ea", "#9a6700", "#fff8c5"
-
-# name, subtitle, centre x, centre y, idle fill, idle outline
-S = [
-    ("You", "type a message", 90, 90, BOX, LINE),
-    ("Agent", "history + message", 270, 90, BOX, LINE),
-    ("Model", "one request, one reply", 470, 90, BOX, LINE),
-    ("Approval", "exact action shown", 670, 90, ASKBG, ASK),
-    ("Tool", "runs in the workspace", 810, 200, BOX, LINE),
-    ("Reply", "shown to you", 470, 230, OKBG, OK),
+font = lambda s, b=False: ImageFont.truetype(F % ("-Bold" if b else ""), round(s * K))
+BG, PANEL, BD, LINE, TXT, MUTED = "#ffffff", "#f6f8fa", "#d0d7de", "#7d8590", "#1f2328", "#59636e"
+C = {  # kind: (fill, stroke)
+    "n": ("#ffffff", BD), "blue": ("#ddf4ff", "#0969da"), "orange": ("#fff1e5", "#d9730d"),
+    "amber": ("#fff8c5", "#9a6700"), "green": ("#dafbe1", "#1a7f37"),
+}
+ACC = "#d9730d"
+Y = 112
+# key: (kind, x, y, w, h, title, sub, badge)
+N = {
+    "you": ("n", 28, Y, 150, 76, "You", "type a message", "1"),
+    "agent": ("blue", 216, Y, 180, 76, "Agent", "adds it to history", "2"),
+    "model": ("orange", 434, Y, 180, 76, "Model", "request and reply", "3"),
+    "reply": ("green", 818, Y, 144, 76, "Reply", "shown to you", "✓"),
+    "tool": ("n", 606, 282, 200, 76, "Tool round", "validate, ask, run", "4"),
+}
+DIA = (706, Y + 38, 66, 52)  # cx, cy, half-w, half-h
+cen = lambda k: (N[k][1] + N[k][3] / 2, N[k][2] + N[k][4] / 2)
+P = {k: cen(k) for k in N}
+P["dia"] = DIA[:2]
+LOOP = [(606, 320), (306, 320), (306, Y + 76)]  # tool round -> agent (visible edge)
+EDGES = [[(178, 150), (216, 150)], [(396, 150), (434, 150)], [(614, 150), (640, 150)],
+         [(772, 150), (818, 150)], [(706, 202), (706, 282)], LOOP]
+STEPS = [  # (waypoints, caption)
+    ([P["you"]], "1. You type a message."),
+    ([P["you"], P["agent"]], "2. The agent adds it to the conversation history."),
+    ([P["agent"], P["model"]], "3. One request goes to the model."),
+    ([P["model"], P["dia"]], "4. The model asks to run a command."),
+    ([P["dia"], (706, 320), P["tool"]], "4. Mr. Pip shows it and waits for your yes. Then the tool runs."),
+    ([P["tool"], (606, 320), (306, 320), P["agent"]], "5. The result is committed and the model is asked again."),
+    ([P["agent"], P["model"], P["dia"], P["reply"]], "This time the model just answers."),
+    ([P["reply"]], "The reply is shown. Every step was logged, and Esc cancels any time."),
 ]
-BW, BH = 150, 62
-# (from, to, caption)  -- to == from means "stay"
-STEPS = [
-    (0, 0, "1. You type a message."),
-    (0, 1, "2. The agent stages it with the conversation history."),
-    (1, 2, "3. One request goes to the model."),
-    (2, 3, "4. The model asks to run a command. Mr. Pip shows it and waits."),
-    (3, 4, "5. You say yes (or --purr and its guard do). The tool runs."),
-    (4, 2, "6. The result goes back to the model, and it is asked again."),
-    (2, 5, "7. This time it just answers."),
-    (5, 5, "8. The reply is shown. Every step was logged. Esc cancels any time."),
-]
-ARROWS = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 2), (2, 5)]
+ACTIVE = lambda i: ["you", "agent", "model", "dia", "tool", "agent", "reply", "reply"][i]
 
 
-def edge(a, b):
-    (_, _, ax, ay, *_), (_, _, bx, by, *_) = S[a], S[b]
-    dx, dy = bx - ax, by - ay
-    k = 1 / max(abs(dx) / (BW / 2 + 1), abs(dy) / (BH / 2 + 1))
-    return (ax + dx * k, ay + dy * k), (bx - dx * k, by - dy * k)
+def sc(*v):
+    return [x * K for x in v]
 
 
-def frame(active, pos, caption):
+def arrow(d, pts, col, wd):
+    d.line(sc(*[c for p in pts for c in p]), fill=col, width=round(wd * K), joint="curve")
+    (x0, y0), (x1, y1) = pts[-2], pts[-1]
+    a = math.atan2(y1 - y0, x1 - x0)
+    tip = (x1, y1)
+    l = [(x1 - 9 * math.cos(a - 0.45), y1 - 9 * math.sin(a - 0.45)), (x1 - 9 * math.cos(a + 0.45), y1 - 9 * math.sin(a + 0.45))]
+    d.line(sc(*l[0], *tip, *l[1]), fill=col, width=round(wd * K), joint="curve")
+
+
+def box(d, k, on):
+    kind, x, y, w, h, title, sub, badge = N[k]
+    fill, out = C[kind]
+    d.rounded_rectangle(sc(x, y, x + w, y + h), 12 * K, fill=C["orange"][0] if on else fill,
+                        outline=ACC if on else out, width=round((3 if on else 1.5) * K))
+    cy = y + h / 2
+    bc = ACC if on else (out if kind != "n" else LINE)
+    d.ellipse(sc(x + 12, cy - 12, x + 36, cy + 12), fill=bc)
+    d.text(((x + 24) * K, cy * K), badge, font=font(12, True), fill="#fff", anchor="mm")
+    d.text(((x + 46) * K, (cy - 8) * K), title, font=font(14, True), fill=TXT, anchor="lm")
+    d.text(((x + 46) * K, (cy + 11) * K), sub, font=font(12), fill=MUTED, anchor="lm")
+
+
+def diamond(d, on):
+    cx, cy, hw, hh = DIA
+    d.polygon(sc(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy), fill="#fff1e5" if on else C["amber"][0])
+    d.line(sc(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy, cx, cy - hh), fill=ACC if on else C["amber"][1],
+           width=round((3 if on else 1.5) * K), joint="curve")
+    d.text((cx * K, (cy - 6) * K), "Tool calls", font=font(14, True), fill=TXT, anchor="mm")
+    d.text((cx * K, (cy + 12) * K), "in the reply?", font=font(12), fill=MUTED, anchor="mm")
+
+
+def base():
     im = Image.new("RGB", (W * K, H * K), BG)
+    sh = Image.new("L", im.size, 0)
+    sd = ImageDraw.Draw(sh)
+    for kind, x, y, w, h, *_ in N.values():
+        sd.rounded_rectangle(sc(x, y + 3, x + w, y + h + 3), 12 * K, fill=60)
+    im.paste("#1f2328", mask=sh.filter(ImageFilter.GaussianBlur(5 * K)))
     d = ImageDraw.Draw(im)
-    sc = lambda *v: [x * K for x in v]
-    for a, b in ARROWS:
-        (x1, y1), (x2, y2) = edge(a, b)
-        d.line(sc(x1, y1, x2, y2), fill=LINE, width=2 * K)
-    for i, (name, sub, cx, cy, fill, out) in enumerate(S):
-        on = i == active
-        d.rounded_rectangle(sc(cx - BW / 2, cy - BH / 2, cx + BW / 2, cy + BH / 2), 10 * K,
-                            fill=ACCBG if on else fill, outline=ACC if on else out, width=(3 if on else 2) * K)
-        d.text((cx * K, (cy - 9) * K), name, font=font(15, True), fill=TXT, anchor="mm")
-        d.text((cx * K, (cy + 14) * K), sub, font=font(11), fill=MUTED, anchor="mm")
+    d.rounded_rectangle(sc(1, 1, W - 1, H - 1), 16 * K, outline=BD, width=K)
+    d.text((32 * K, 44 * K), "One turn of Mr. Pip", font=font(19, True), fill=TXT, anchor="ls")
+    d.text((32 * K, 64 * K), "From your message to the reply.", font=font(13), fill=MUTED, anchor="ls")
+    for e in EDGES:
+        arrow(d, e, LINE, 1.75)
+    return im
+
+
+def frame(bg, active, pos, caption):
+    im = bg.copy()
+    d = ImageDraw.Draw(im)
+    for k in N:
+        box(d, k, active == k)
+    diamond(d, active == "dia")
+    d.rounded_rectangle(sc(28, 384, W - 28, 420), 18 * K, fill=PANEL, outline=BD, width=K)
+    d.text((W / 2 * K, 402 * K), caption, font=font(14), fill=TXT, anchor="mm")
     x, y = pos
-    d.ellipse(sc(x - 9, y - 9, x + 9, y + 9), fill=ACC, outline=BG, width=2 * K)
-    d.rounded_rectangle(sc(20, 280, W - 20, 318), 10 * K, fill=BOX, outline=LINE, width=2 * K)
-    d.text((W / 2 * K, 299 * K), caption, font=font(14), fill=TXT, anchor="mm")
-    d.text((W / 2 * K, 24 * K), "One turn of Mr. Pip", font=font(17, True), fill=TXT, anchor="mm")
+    d.ellipse(sc(x - 9, y - 9, x + 9, y + 9), fill=ACC, outline="#fff", width=2 * K)
     return im.resize((W, H), Image.LANCZOS)
 
 
+def along(pts, u):
+    seg = [math.dist(a, b) for a, b in zip(pts, pts[1:])]
+    t = u * sum(seg)
+    for (a, b), L in zip(zip(pts, pts[1:]), seg):
+        if t <= L:
+            return (a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L)
+        t -= L
+    return pts[-1]
+
+
+bg = base()
 frames, durs = [], []
-for a, b, cap in STEPS:
-    ca, cb = S[a][2:4], S[b][2:4]
-    if a == b:
-        frames.append(frame(a, ca, cap)); durs.append(1500)
+for i, (pts, cap) in enumerate(STEPS):
+    act = ACTIVE(i)
+    if len(pts) == 1:
+        frames.append(frame(bg, act, pts[0], cap)); durs.append(1800)
         continue
-    for t in range(9):  # dot travels a -> b, box b lights up on arrival
-        u = t / 8
-        frames.append(frame(b if u == 1 else a, (ca[0] + (cb[0] - ca[0]) * u, ca[1] + (cb[1] - ca[1]) * u), cap))
-        durs.append(1200 if u == 1 else 70)
-frames[0].save("docs/img/cycle.gif", save_all=True, append_images=frames[1:], duration=durs, loop=0,
-               optimize=True)
+    n = 6 * (len(pts) - 1)
+    for t in range(n + 1):
+        u = t / n
+        frames.append(frame(bg, act if u == 1 else None, along(pts, u), cap))
+        durs.append(1400 if u == 1 else 60)
+frames[0].save("docs/img/cycle.gif", save_all=True, append_images=frames[1:], duration=durs, loop=0, optimize=True)
 print(len(frames), "frames")

@@ -8,11 +8,13 @@ A system-design tour of Mr. Pip: the parts, what each is responsible for, what s
 
 ![Flow of one turn: you, agent, model, then either a reply or a tool round that loops back](img/agent-loop.svg)
 
-1. You type a message. The agent adds it to the conversation and asks the model.
-2. The model either answers (done) or asks for tools.
-3. Read-only tools run at once. `bash`, `edit_file` and `web_fetch` show the exact action and wait for a yes (see [Tools and authorization](#tools-and-authorization)).
-4. The results go back to the model, and it is asked again. This repeats until it answers.
-5. Everything is appended to a session log, and Esc cancels the turn at any point.
+1. You type a message.
+2. The agent adds it to the conversation and sends it to the model.
+3. The model either answers (done) or asks for tools.
+4. Read-only tools run at once. `bash`, `edit_file` and `web_fetch` show the exact action and wait for a yes (see [Tools and authorization](#tools-and-authorization)).
+5. The results go back to the model, and it is asked again. This repeats until it answers.
+
+Every step is appended to a session log, and Esc cancels the turn at any point.
 
 The rest of this page goes deeper on each part.
 

@@ -49,7 +49,7 @@ class D:
 
     def fits(s, text, w, size, bold, pad):
         est = len(text) * size * (0.60 if bold else 0.55)
-        assert est <= w - pad, f"text too wide for box ({est:.0f} > {w-pad}): {text!r}"
+        assert est <= w - pad + 2, f"text too wide for box ({est:.0f} > {w-pad}): {text!r}"
 
     def node(s, x, y, w, h, kind, title, sub=None, badge=None):
         r = 12
@@ -78,7 +78,7 @@ class D:
         s.parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" class="panel"/>')
         s.parts.append(f'<text x="{x+20}" y="{y+26}" class="cap">{cap}</text><text x="{x+20}" y="{y+45}" class="s">{desc}</text>')
 
-    def edge(s, pts, orange=False, dash=False, start=False, r=10):
+    def edge(s, pts, orange=False, dash=False, start=False, r=10, arrow=True):
         d = f"M{pts[0][0]} {pts[0][1]}"
         for i in range(1, len(pts) - 1):
             (x0, y0), (x1, y1), (x2, y2) = pts[i - 1], pts[i], pts[i + 1]
@@ -93,7 +93,8 @@ class D:
         d += f" L{pts[-1][0]} {pts[-1][1]}"
         cls = ("eo" if orange else "e") + (" dash" if dash else "")
         ms = f' marker-start="url(#{"o" if orange else "a"})"' if start else ""
-        s.parts.append(f'<path d="{d}" class="{cls}" marker-end="url(#{"o" if orange else "a"})"{ms}/>')
+        me = f' marker-end="url(#{"o" if orange else "a"})"' if arrow else ""
+        s.parts.append(f'<path d="{d}" class="{cls}"{me}{ms}/>')
 
     def pill(s, cx, cy, text):
         w = len(text) * 6.3 + 18
@@ -109,26 +110,107 @@ class D:
 
 
 # ---------------------------------------------------------------- 1. turn cycle
-d = D(980, 420, "One turn of Mr. Pip", "From your message to the reply. The numbers match the steps in architecture.md.",
+d = D(990, 440, "One turn of Mr. Pip", "From your message to the reply. The numbers match the steps in architecture.md.",
       "The Mr. Pip turn cycle: you type, the agent asks the model, tool calls loop through approval and tools until the model replies")
-Y = 120
-d.node(32, Y, 170, 76, "n", "You", "type a message", 1)
-d.node(250, Y, 190, 76, "blue", "Agent", "adds it to history", 2)
-d.node(488, Y, 190, 76, "orange", "Model", "one request, one reply", 3)
-d.diamond(790, Y + 38, 70, 52, "amber", "Tool calls", "in the reply?")
-d.node(900 - 8 + 0, Y, 0, 0, "n", "") if False else None
-d.node(32 + 0, 0, 0, 0, "n", "") if False else None
-d.edge([(202, Y + 38), (250, Y + 38)])
-d.edge([(440, Y + 38), (488, Y + 38)])
-d.edge([(678, Y + 38), (720, Y + 38)])
-# reply: below-right of the diamond, via "no"
-d.node(742, 290, 200, 64, "green", "Reply", "shown to you", "✓")
-d.edge([(860, Y + 38), (940, Y + 38), (940, 322), (942, 322)]) if False else None
-d.edge([(790, Y + 90), (790, 290)])
-d.pill(790, 240, "no")
-# tool round
-d.node(488, 290, 220, 64, "n", "Tool round", "validate, ask, run", 4)
-d.edge([(860, Y + 38), (920, Y + 38), (920, 322), (942, 322)]) if False else None
-d.edge([(860, Y + 38), (932, Y + 38), (932, 258), (640, 258), (640, 290)]) if False else None
-d.edge([(790, Y + 90), (790, 290)]) if False else None
-d.save("agent-loop.svg") if False else None
+Y = 112
+d.node(28, Y, 150, 76, "n", "You", "type a message", 1)
+d.node(216, Y, 180, 76, "blue", "Agent", "adds it to history", 2)
+d.node(434, Y, 180, 76, "orange", "Model", "request and reply", 3)
+d.diamond(706, Y + 38, 66, 52, "amber", "Tool calls", "in the reply?")
+d.node(818, Y, 144, 76, "green", "Reply", "shown to you", "\u2713")
+d.edge([(178, Y + 38), (216, Y + 38)])
+d.edge([(396, Y + 38), (434, Y + 38)], orange=True)
+d.edge([(614, Y + 38), (640, Y + 38)], orange=True)
+d.edge([(772, Y + 38), (818, Y + 38)])
+d.pill(795, Y + 38, "no")
+d.node(606, 282, 200, 76, "n", "Tool round", "validate, ask, run", 4)
+d.edge([(706, Y + 90), (706, 282)])
+d.pill(706, 240, "yes")
+d.edge([(606, 320), (306, 320), (306, Y + 76)], orange=True)
+d.pill(456, 320, "5 \u00b7 results committed, ask again")
+d.parts.append('<rect x="28" y="384" width="934" height="36" rx="18" class="panel"/>')
+for x, c, t in [(60, "f-blue", "Every step is appended to the session log"), (402, "f-amber", "Esc cancels at any point"), (640, "f-green", "No server, no hidden state")]:
+    d.parts.append(f'<circle cx="{x}" cy="402" r="4.5" class="{c}"/>')
+    d.text(x + 14, 406, t)
+d.save("agent-loop.svg")
+
+# ---------------------------------------------------------------- 2. layers
+d = D(900, 700, "The parts of Mr. Pip", "Three layers, each knowing only about the one below it.",
+      "Layered architecture: terminal frontend, chat rules, agent, then the model client and tool registry")
+d.panel(32, 88, 836, 124, "TERMINAL FRONTEND", "owns the screen, the typed line, the answer to each approval, the cancel decision")
+for i, (t, sub) in enumerate([("Input thread", "keys or lines"), ("Chat loop", "draws, prompts, cancels"), ("Display rules", "sanitize, redact"), ("Command guard", "denylist for --purr")]):
+    d.node(52 + i * 202, 146, 186, 48, "n", t, sub)
+d.panel(32, 244, 836, 66, "CHAT RULES", "turn start and finish, slash commands, approval channel, usage counters, what gets logged")
+d.node(32, 360, 420, 70, "orange", "Agent", "history, system prompt, inference and tool loop")
+d.node(480, 360, 388, 70, "n", "Session log", "append-only JSON lines in ~/.mrpip/sessions")
+d.node(32, 476, 200, 64, "n", "Model client", "Responses or Anthropic")
+d.node(272, 476, 200, 64, "n", "Tool registry", "validate and dispatch")
+d.node(512, 476, 170, 64, "green", "Read-only tools", "read, list, search")
+d.node(698, 476, 170, 64, "amber", "Tools that ask", "bash, edit, fetch")
+d.node(32, 580, 200, 52, "n", "Inference service")
+d.node(512, 580, 356, 52, "n", "Workspace (pinned directory)")
+d.edge([(450, 212), (450, 244)])
+d.edge([(242, 310), (242, 360)])
+d.edge([(674, 310), (674, 360)])
+d.edge([(132, 430), (132, 476)])
+d.edge([(372, 430), (372, 476)])
+d.edge([(472, 508), (512, 508)])
+d.edge([(492, 508), (492, 456), (783, 456), (783, 476)])
+d.edge([(132, 540), (132, 580)])
+d.edge([(597, 540), (597, 580)])
+d.edge([(783, 540), (783, 580)])
+d.text(450, 668, "Approval requests travel back up from the tools that ask, through the chat rules, to the terminal.", "s", True)
+d.save("layers.svg")
+
+# ---------------------------------------------------------------- 3. approvals
+d = D(960, 632, "What happens when the model calls a tool", "Read-only tools run; everything else shows the exact action and waits for an answer.",
+      "Tool-call approval flow: read-only tools run, others show the action and wait for you, --purr or --dangerously-purr")
+d.node(330, 90, 280, 52, "orange", "Tool call from the model")
+d.edge([(470, 142), (470, 166)])
+d.diamond(470, 210, 120, 44, "amber", "Read-only tool?", "read, list, search")
+d.node(40, 182, 250, 56, "green", "Runs without asking", "confined to the workspace")
+d.edge([(350, 210), (290, 210)])
+d.pill(320, 210, "yes")
+d.edge([(470, 254), (470, 300)])
+d.pill(470, 277, "no: bash, edit_file, web_fetch")
+d.node(330, 300, 280, 56, "amber", "Show the exact action", "the command, the diff or the URL")
+d.edge([(470, 356), (470, 386)])
+d.diamond(470, 430, 130, 44, "blue", "Who answers?", "set by flags at startup")
+d.node(40, 402, 230, 56, "blue", "Default: you", "only y or yes approves")
+d.edge([(340, 430), (270, 430)])
+d.node(650, 376, 270, 80, "n", "--purr", "edits and fetches: auto")
+d.text(785, 446, "bash: guard agrees = auto, else asks", "s", True)
+d.node(650, 466, 270, 52, "red", "--dangerously-purr", "everything auto, nothing checked")
+d.edge([(600, 430), (650, 430)])
+d.edge([(626, 430), (626, 492), (650, 492)])
+d.node(330, 516, 280, 56, "green", "Approved", "logged with who answered, then runs")
+d.node(40, 516, 230, 56, "red", "Not approved", "model is told, nothing runs")
+d.edge([(155, 458), (155, 516)])
+d.pill(155, 487, "n, Esc, no input")
+d.edge([(230, 458), (230, 486), (370, 486), (370, 516)])
+d.pill(300, 486, "y")
+d.edge([(920, 416), (940, 416), (940, 544), (610, 544)])
+d.edge([(920, 492), (940, 492)], arrow=False)
+d.pill(775, 544, "auto-approved, still shown and logged")
+d.text(480, 606, "Anything unclear fails closed: no handler, closed channel, cancelled turn or vanished terminal all mean \u201cnot approved\u201d.", "s", True)
+d.save("approvals.svg")
+
+# ---------------------------------------------------------------- 4. system prompt
+d = D(900, 670, "How the system prompt is assembled", "Once, at startup. It is stored beside history, not in it.",
+      "System prompt assembly: base prompt, tool rules, environment and project instructions, stored beside history")
+cards = [("n", "prompts/system.md", "identity, communication, terminal writing style", "always"),
+         ("amber", "prompts/system-tools.md", "tool rules, approvals, testing, destructive commands", "only with tools on"),
+         ("green", "# Environment", "workspace, OS, date, approval level, CLI tools, git snapshot", "tools on adds approvals, CLI tools, git"),
+         ("blue", "# Project instructions", "AGENTS.md / CLAUDE.md up to the git root, plus ~/.mrpip", "tools on, 32 KiB cap")]
+for i, (k, t, sub, tag) in enumerate(cards):
+    y = 96 + i * 76
+    d.node(32, y, 520, 62, k, t, sub, i + 1)
+    d.text(572, y + 35, tag)
+d.node(32, 430, 300, 64, "orange", "System prompt", "sent as instructions / system")
+d.node(368, 430, 300, 64, "n", "History", "messages, replies, tool results")
+d.edge([(182, 386), (182, 430)])
+d.node(200, 550, 300, 64, "orange", "Every request", "carries both, plus the tool list")
+d.edge([(182, 494), (182, 522), (280, 522), (280, 550)])
+d.edge([(518, 494), (518, 522), (420, 522), (420, 550)])
+d.text(450, 646, "So /compact, /new and /resume keep it, and session logs never store it.", "s", True)
+d.save("prompt.svg")

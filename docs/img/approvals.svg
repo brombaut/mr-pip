@@ -1,53 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 575" width="940" height="575" role="img" aria-label="Tool-call approval flow: read-only tools run, others show the action and wait for an answer from you, --purr or --dangerously-purr">
-<title>Tool-call approval flow: read-only tools run, others show the action and wait for an answer from you, --purr or --dangerously-purr</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 632" width="960" height="632" role="img" aria-label="Tool-call approval flow: read-only tools run, others show the action and wait for you, --purr or --dangerously-purr">
+<title>Tool-call approval flow: read-only tools run, others show the action and wait for you, --purr or --dangerously-purr</title>
 <style>
-  :root{--bg:#ffffff;--box:#f6f8fa;--line:#afb8c1;--text:#1f2328;--muted:#656d76;--acc:#d9730d;--accbg:#fff1e5;--ok:#1a7f37;--okbg:#e6f6ea;--ask:#9a6700;--askbg:#fff8c5;--bad:#cf222e;--badbg:#ffebe9}
-  @media (prefers-color-scheme:dark){:root{--bg:#0d1117;--box:#161b22;--line:#6e7681;--text:#e6edf3;--muted:#9198a1;--acc:#f0883e;--accbg:#3b2210;--ok:#3fb950;--okbg:#10301a;--ask:#d29922;--askbg:#33290a;--bad:#f85149;--badbg:#3d1316}}
-  text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
-  .t{font-weight:600}.s{font-size:12px;fill:var(--muted)}.h{font-size:16px;font-weight:700}.c{text-anchor:middle}
-  .box{fill:var(--box);stroke:var(--line);stroke-width:1.5}
-  .acc{fill:var(--accbg);stroke:var(--acc);stroke-width:2}
-  .ok{fill:var(--okbg);stroke:var(--ok);stroke-width:1.5}
-  .ask{fill:var(--askbg);stroke:var(--ask);stroke-width:1.5}
-  .bad{fill:var(--badbg);stroke:var(--bad);stroke-width:1.5}
-  .ln{fill:none;stroke:var(--line);stroke-width:2}
-  .lacc{fill:none;stroke:var(--acc);stroke-width:2.5}
-  .dash{stroke-dasharray:5 4}
-  .arr{fill:var(--line)}.arra{fill:var(--acc)}
+:root{--bg:#fff;--panel:#f6f8fa;--bd:#d0d7de;--line:#7d8590;--text:#1f2328;--muted:#59636e;--on:#fff;
+--blue:#0969da;--blue-t:#ddf4ff;--orange:#d9730d;--orange-t:#fff1e5;--amber:#9a6700;--amber-t:#fff8c5;
+--green:#1a7f37;--green-t:#dafbe1;--red:#cf222e;--red-t:#ffebe9;--shadow:#1f2328}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#151b23;--bd:#30363d;--line:#7d8590;--text:#e6edf3;--muted:#9198a1;--on:#0d1117;
+--blue:#4493f8;--blue-t:#10243f;--orange:#f0883e;--orange-t:#3a2410;--amber:#d29922;--amber-t:#352b0b;
+--green:#3fb950;--green-t:#0f2e1a;--red:#f85149;--red-t:#3d1316;--shadow:#000}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
+.ti{font-size:19px;font-weight:700}.su{font-size:13px;fill:var(--muted)}
+.t{font-weight:650}.s{font-size:12px;fill:var(--muted)}.cap{font-size:11px;font-weight:700;letter-spacing:.09em;fill:var(--muted)}
+.m{text-anchor:middle}.bn{font-size:12px;font-weight:700;fill:var(--on);text-anchor:middle}
+.card{fill:var(--bg);stroke:var(--bd)}
+.panel{fill:var(--panel);stroke:var(--bd)}
+.n{fill:var(--bg);stroke:var(--bd);stroke-width:1.5;filter:url(#sh)}
+.blue{fill:var(--blue-t);stroke:var(--blue);stroke-width:1.5;filter:url(#sh)}
+.orange{fill:var(--orange-t);stroke:var(--orange);stroke-width:1.75;filter:url(#sh)}
+.amber{fill:var(--amber-t);stroke:var(--amber);stroke-width:1.5;filter:url(#sh)}
+.green{fill:var(--green-t);stroke:var(--green);stroke-width:1.5;filter:url(#sh)}
+.red{fill:var(--red-t);stroke:var(--red);stroke-width:1.5;filter:url(#sh)}
+.f-blue{fill:var(--blue)}.f-orange{fill:var(--orange)}.f-amber{fill:var(--amber)}.f-green{fill:var(--green)}.f-red{fill:var(--red)}.f-n{fill:var(--line)}
+.e{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.eo{fill:none;stroke:var(--orange);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.dash{stroke-dasharray:6 5}
+.pill{fill:var(--bg);stroke:var(--bd)}
+.ah{fill:var(--line)}.aho{fill:var(--orange)}
 </style>
 <defs>
-  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arr"/></marker>
-  <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arra"/></marker>
+<filter id="sh" x="-10%" y="-12%" width="120%" height="135%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="var(--shadow)" flood-opacity=".13"/></filter>
+<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--line)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--orange)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker>
 </defs>
-<rect width="940" height="575" class="bg" style="fill:var(--bg)"/>
-<text x="450" y="28" class="h c">What happens when the model calls a tool</text>
-<rect x="330" y="50" width="240" height="48" rx="10" class="acc"/><text x="450.0" y="79.0" class="t c">Tool call from the model</text>
-<path d="M450 120 L560 160 L450 200 L340 160 z" class="box"/><text x="450" y="158" class="t c">Read-only tool?</text>
-<text x="450" y="175" class="s c">read_file list_files code_search</text>
-<rect x="40" y="135" width="220" height="56" rx="10" class="ok"/><text x="150.0" y="161.0" class="t c">Run without asking</text><text x="150.0" y="179.0" class="s c">paths confined to the workspace</text>
-<path d="M450 98 V118" class="ln" marker-end="url(#a)"/>
-<path d="M340 160 H262" class="ln" marker-end="url(#a)"/>
-<text x="300" y="152" class="s c">yes</text>
-<path d="M450 200 V232" class="ln" marker-end="url(#a)"/>
-<text x="462" y="220" class="s">no: bash, edit_file, web_fetch</text>
-<rect x="310" y="232" width="280" height="52" rx="10" class="ask"/><text x="450.0" y="256.0" class="t c">Show the exact action</text><text x="450.0" y="274.0" class="s c">the command, the diff, or the URL</text>
-<path d="M450 284 V306" class="ln" marker-end="url(#a)"/>
-<path d="M450 306 L580 346 L450 386 L320 346 z" class="box"/><text x="450" y="344" class="t c">Who answers?</text>
-<text x="450" y="361" class="s c">flag chosen at startup</text>
-<rect x="650" y="296" width="240" height="64" rx="10" class="box"/><text x="770" y="324" class="t c">--purr</text><text x="770" y="342" class="s c">edits, fetches: auto</text><text x="770" y="357" class="s c" style="font-size:11px">bash: guard ok = auto, else asks you</text>
-<rect x="650" y="384" width="240" height="52" rx="10" class="bad"/><text x="770" y="408" class="t c">--dangerously-purr</text><text x="770" y="426" class="s c">everything auto, nothing checked</text>
-<rect x="30" y="320" width="220" height="52" rx="10" class="box"/><text x="140" y="344" class="t c">default: ask you</text><text x="140" y="362" class="s c">only y or yes approves</text>
-<path d="M320 346 H252" class="ln" marker-end="url(#a)"/>
-<rect x="330" y="470" width="280" height="52" rx="10" class="ok"/><text x="470" y="494" class="t c">Approved: logged, then run</text><text x="470" y="512" class="s c">the log records who answered</text>
-<rect x="30" y="470" width="220" height="52" rx="10" class="bad"/><text x="140" y="494" class="t c">Not approved</text><text x="140" y="512" class="s c">model is told, nothing runs</text>
-<path d="M140 372 V468" class="ln" marker-end="url(#a)"/>
-<text x="152" y="425" class="s">n, Esc, no input</text>
-<path d="M230 372 C240 430 330 430 370 468" class="ln" marker-end="url(#a)"/>
-<text x="300" y="420" class="s c">y</text>
-<path d="M580 346 H614 V326 H648" class="ln" marker-end="url(#a)"/>
-<path d="M614 346 V410 H648" class="ln" marker-end="url(#a)"/>
-<path d="M890 326 H916 V450 H470 V468" class="ln" marker-end="url(#a)"/>
-<path d="M890 410 H916" class="ln"/>
-<text x="700" y="438" class="s c">auto-approved: still shown and logged</text>
-<text x="450" y="556" class="s c">Anything unclear fails closed: no handler, closed channel, cancelled turn or vanished terminal all mean "not approved".</text>
+<rect x=".75" y=".75" width="958.5" height="630.5" rx="16" class="card"/>
+<text x="32" y="44" class="ti">What happens when the model calls a tool</text><text x="32" y="64" class="su">Read-only tools run; everything else shows the exact action and waits for an answer.</text>
+<rect x="330" y="90" width="280" height="52" rx="12" class="orange"/>
+<text x="470.0" y="121.0" class="t m">Tool call from the model</text>
+<path d="M470 142 L470 166" class="e" marker-end="url(#a)"/>
+<path d="M470 166 L590 210 L470 254 L350 210 Z" class="amber" stroke-linejoin="round"/>
+<text x="470" y="208" class="t m">Read-only tool?</text><text x="470" y="225" class="s m">read, list, search</text>
+<rect x="40" y="182" width="250" height="56" rx="12" class="green"/>
+<text x="165.0" y="207.0" class="t m">Runs without asking</text><text x="165.0" y="225.0" class="s m">confined to the workspace</text>
+<path d="M350 210 L290 210" class="e" marker-end="url(#a)"/>
+<rect x="301.6" y="200" width="36.9" height="20" rx="10" class="pill"/><text x="320" y="214" class="s m">yes</text>
+<path d="M470 254 L470 300" class="e" marker-end="url(#a)"/>
+<rect x="366.5" y="267" width="207.0" height="20" rx="10" class="pill"/><text x="470" y="281" class="s m">no: bash, edit_file, web_fetch</text>
+<rect x="330" y="300" width="280" height="56" rx="12" class="amber"/>
+<text x="470.0" y="325.0" class="t m">Show the exact action</text><text x="470.0" y="343.0" class="s m">the command, the diff or the URL</text>
+<path d="M470 356 L470 386" class="e" marker-end="url(#a)"/>
+<path d="M470 386 L600 430 L470 474 L340 430 Z" class="blue" stroke-linejoin="round"/>
+<text x="470" y="428" class="t m">Who answers?</text><text x="470" y="445" class="s m">set by flags at startup</text>
+<rect x="40" y="402" width="230" height="56" rx="12" class="blue"/>
+<text x="155.0" y="427.0" class="t m">Default: you</text><text x="155.0" y="445.0" class="s m">only y or yes approves</text>
+<path d="M340 430 L270 430" class="e" marker-end="url(#a)"/>
+<rect x="650" y="376" width="270" height="80" rx="12" class="n"/>
+<text x="785.0" y="413.0" class="t m">--purr</text><text x="785.0" y="431.0" class="s m">edits and fetches: auto</text>
+<text x="785" y="446" class="s m">bash: guard agrees = auto, else asks</text>
+<rect x="650" y="466" width="270" height="52" rx="12" class="red"/>
+<text x="785.0" y="489.0" class="t m">--dangerously-purr</text><text x="785.0" y="507.0" class="s m">everything auto, nothing checked</text>
+<path d="M600 430 L650 430" class="e" marker-end="url(#a)"/>
+<path d="M626 430 L626.0 482.0 Q626 492 636.0 492.0 L650 492" class="e" marker-end="url(#a)"/>
+<rect x="330" y="516" width="280" height="56" rx="12" class="green"/>
+<text x="470.0" y="541.0" class="t m">Approved</text><text x="470.0" y="559.0" class="s m">logged with who answered, then runs</text>
+<rect x="40" y="516" width="230" height="56" rx="12" class="red"/>
+<text x="155.0" y="541.0" class="t m">Not approved</text><text x="155.0" y="559.0" class="s m">model is told, nothing runs</text>
+<path d="M155 458 L155 516" class="e" marker-end="url(#a)"/>
+<rect x="95.6" y="477" width="118.8" height="20" rx="10" class="pill"/><text x="155" y="491" class="s m">n, Esc, no input</text>
+<path d="M230 458 L230.0 476.0 Q230 486 240.0 486.0 L360.0 486.0 Q370 486 370.0 496.0 L370 516" class="e" marker-end="url(#a)"/>
+<rect x="287.9" y="476" width="24.3" height="20" rx="10" class="pill"/><text x="300" y="490" class="s m">y</text>
+<path d="M920 416 L930.0 416.0 Q940 416 940.0 426.0 L940.0 534.0 Q940 544 930.0 544.0 L610 544" class="e" marker-end="url(#a)"/>
+<path d="M920 492 L940 492" class="e"/>
+<rect x="649.5" y="534" width="251.1" height="20" rx="10" class="pill"/><text x="775" y="548" class="s m">auto-approved, still shown and logged</text>
+<text x="480" y="606" class="s m">Anything unclear fails closed: no handler, closed channel, cancelled turn or vanished terminal all mean “not approved”.</text>
 </svg>
