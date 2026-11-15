@@ -332,8 +332,6 @@ pub enum ApiError {
     },
     MalformedResponse(serde_json::Error),
     InvalidResponse(&'static str),
-    /// A crew member used up its requests (#76).
-    OutOfTurns,
 }
 
 impl fmt::Display for ApiError {
@@ -361,7 +359,6 @@ impl fmt::Display for ApiError {
                 }
                 write!(f, ": {message}")
             }
-            Self::OutOfTurns => write!(f, "ran out of turns"),
             Self::MalformedResponse(error) => write!(f, "malformed model API response: {error}"),
             Self::InvalidResponse(message) => write!(f, "invalid model API response: {message}"),
         }
