@@ -5,8 +5,7 @@ use mr_pip::{
     chat::{self, Approvals, Prompt, Stats},
     code_search::register_code_search,
     config::{
-        self, Api, Config, ConfigFile, context_window, max_tokens, sessions_enabled,
-        web_search_enabled,
+        self, Api, Config, ConfigFile, context_window, max_tokens, sessions_enabled, web_search,
     },
     edit_file::register_edit_file,
     line_editor::{RawMode, spawn_input, spawn_keys},
@@ -18,6 +17,7 @@ use mr_pip::{
     terminal::{ChatOptions, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
     web_fetch::register_web_fetch,
+    web_search::register_web_search,
 };
 use serde_json::json;
 use std::{ffi::OsString, io, process::ExitCode, sync::Arc};
@@ -35,8 +35,8 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
   sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off
   context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)
-  web_search  MRPIP_WEB_SEARCH  on lets the model use the provider's hosted web_search tool (needs tools and a provider that runs it;
-              queries go to the provider); off (default)
+  web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
+              hosted uses the provider's own web_search tool (only some providers run one); off (default)
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
 Tools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).
@@ -184,7 +184,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let max_tokens = max_tokens(&file)?;
     let save = sessions_enabled(&file)?;
     let context_window = context_window(&file)?;
-    let web_search = web_search_enabled(&file)?;
+    let web_search = web_search(&file)?;
     if options.resume.is_some() && !save {
         return Err("--resume needs sessions = on".into());
     }
@@ -203,6 +203,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         register_bash(&mut registry, &workspace)?;
         register_edit_file(&mut registry, &workspace)?;
         register_web_fetch(&mut registry)?;
+        if web_search == "local" {
+            register_web_search(&mut registry)?;
+        }
         Some((
             registry,
             ToolContext {
@@ -229,8 +232,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "max_tokens": max_tokens,
         "context_window": context_window,
         "tools": tools.is_some(),
-        // Hosted search rides on tool rounds, so it follows --no-tools (#54).
-        "web_search": web_search && tools.is_some(),
+        // Search is a tool either way, so it follows --no-tools (#54, #59).
+        "web_search": if tools.is_some() { web_search } else { "off" },
         "workspace": tools.as_ref().map(|(_, context, _)| &context.workspace),
         // "ask", "guarded" (--purr) or "all" (--dangerously-purr). This run's flag only: never read back on resume.
         "approve": tools.as_ref().map_or("ask", |(.., approve)| approve),
@@ -286,7 +289,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?
-                .with_web_search(settings["web_search"] == true);
+                .with_web_search(settings["web_search"] == "hosted");
             let workspace = tools
                 .as_ref()
                 .map(|(_, context, _)| context.workspace.clone());

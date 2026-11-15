@@ -8,7 +8,7 @@ Static model-facing instructions compiled into the harness with `include_str!` (
 | `system-tools.md` | Every request while tools are on: added after `system.md` |
 | `compact.md` | `/compact`: appended as the last user message to ask for a summary |
 | `compact-note.md` | After `/compact`: the note that replaces the old history, followed by the summary |
-| `tools/<name>.md` | Tool description, in every request while tools are on (`read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`) |
+| `tools/<name>.md` | Tool description, in every request while tools are on (`read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, and `web_search` when it is `local`) |
 
 Tool *parameter* descriptions are `///` doc comments on each tool's `Input` struct in `src/` (schemars turns them into the JSON schema; it can't take them from a file).
 

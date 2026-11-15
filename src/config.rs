@@ -104,12 +104,13 @@ pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
     }
 }
 
-/// Whether to declare the provider's hosted `web_search` tool (#54): `off`
-/// (default) or `on`. Only some Responses servers run it.
-pub fn web_search_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
+/// Web search: `off` (default), `local` (our own `web_search` tool, any
+/// provider, #59) or `hosted` (the provider's tool, #54; only some run it).
+pub fn web_search(file: &ConfigFile) -> Result<&'static str, ConfigError> {
     match lookup(&|name| env::var(name).ok(), file, "web_search").as_deref() {
-        Some("off") | None => Ok(false),
-        Some("on") => Ok(true),
+        Some("off") | None => Ok("off"),
+        Some("local") => Ok("local"),
+        Some("hosted") => Ok("hosted"),
         Some(_) => Err(ConfigError::InvalidWebSearch),
     }
 }
@@ -249,7 +250,7 @@ impl fmt::Display for ConfigError {
             ),
             Self::InvalidWebSearch => write!(
                 f,
-                "web_search (MRPIP_WEB_SEARCH or {CONFIG_PATH}) must be `on` or `off`"
+                "web_search (MRPIP_WEB_SEARCH or {CONFIG_PATH}) must be `local`, `hosted` or `off`"
             ),
             Self::FileUnreadable => write!(f, "cannot read {CONFIG_PATH}"),
             Self::FilePermissions => write!(

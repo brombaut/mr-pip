@@ -23,7 +23,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.
 - 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
-- 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL. No search service or API key needed; he just needs to know where to look.
+- 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL. Set `web_search = local` and he can search too, with no API key.
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.
 - ⌨️ **Slash commands.** Start a new session, switch models, check token usage or compact the conversation without leaving the chat.
@@ -70,7 +70,7 @@ Those three are required. The optional ones:
 | `max_tokens` | `4096` | Output budget per request. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is. |
 | `sessions` | `on` | Save every session to `~/.mrpip/sessions/`. `off` disables saving and `--resume`. |
-| `web_search` | `off` | `on` lets the model use the provider's hosted web search, on providers that run one. |
+| `web_search` | `off` | `local` adds a `web_search` tool that works with any provider (no key; queries go to [Exa](https://exa.ai)). `hosted` uses the provider's own web search, on providers that run one. |
 
 Every setting can also come from an environment variable, which wins over the file: `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_API` and so on.
 

@@ -54,6 +54,19 @@ async fn run(client: Client, url: String, context: ToolContext) -> ToolOutcome {
     }
 }
 
+/// Cut `text` to at most `max` bytes on a character boundary; true if cut.
+pub fn truncate(text: &mut String, max: usize) -> bool {
+    if text.len() <= max {
+        return false;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    true
+}
+
 async fn fetch(client: &Client, url: Url) -> ToolOutcome {
     let mut response = match client.get(url).send().await {
         Ok(response) => response,
@@ -107,14 +120,7 @@ async fn fetch(client: &Client, url: Url) -> ToolOutcome {
     } else {
         raw.into_owned()
     };
-    if content.len() > MAX_TEXT_BYTES {
-        let mut end = MAX_TEXT_BYTES;
-        while !content.is_char_boundary(end) {
-            end -= 1;
-        }
-        content.truncate(end);
-        truncated = true;
-    }
+    truncated |= truncate(&mut content, MAX_TEXT_BYTES);
     let output = json!({
         "url": final_url,
         "status": status,

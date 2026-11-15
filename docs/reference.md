@@ -46,7 +46,7 @@ Every session is saved and can be resumed (see Saved sessions below).
    # max_tokens = 8192    # default: 4096
    # context_window = 128000  # optional; set to your model's actual context window
    # sessions = off       # default: on (see "Saved sessions")
-   # web_search = on      # default: off (see "`web_search`")
+   # web_search = local   # default: off (see "`web_search`")
    ```
    `base_url`, `api_key` and `model` are required; a missing or blank one is named
    in a clear error with a nonzero exit. To use the local OpenCode router, set
@@ -131,9 +131,8 @@ directories are skipped. They are read once, so restart after editing them.
 `web_fetch(url)` reads one web page so the model can check current docs, release
 notes and versions instead of guessing. It's a plain GET from your machine: no
 search service, separate API key or search quota. It is available with tools
-on the Responses protocol; Anthropic chat remains text-only. There is **no
-search**, so the model must already know the URL (docs.rs, crates.io, GitHub
-releases, official docs).
+on the Responses protocol; Anthropic chat remains text-only. It does not
+search: the model must know the URL, or find it with `web_search` (below).
 
 - **Asks first**, like `bash`: the exact URL is shown and fetched only on `y`.
   It only reads, but a URL can carry data out (a prompt-injected page could ask
@@ -266,25 +265,26 @@ Reply text is shown while the model writes it, not after the request ends.
 - Only a reply's first text part streams; any further part appears when the
   response completes.
 
-### `web_search` (#54)
+### `web_search` (#54, #59)
 
-`web_search = on` (or `MRPIP_WEB_SEARCH=on`) adds the provider's hosted
-`web_search` tool to every tool round, so the model can look up docs, error
-messages and current versions. The **provider** runs the search; mrpip only
-declares the tool and replays the `web_search_call` items it returns. It needs
-tools on (it follows `--no-tools` and `api = anthropic`) and needs no approval,
-since it only reads.
+`web_search` (or `MRPIP_WEB_SEARCH`) is `off` (default), `local` or `hosted`.
+Either way it needs tools on (it follows `--no-tools` and `api = anthropic`),
+needs no approval since it only reads, and **queries leave your machine**: the
+model writes them, possibly from workspace content.
 
-- **Queries leave your machine:** the model writes them, possibly from workspace
-  content, and the provider sends them to its search service.
-- Each search shows as `tool: web_search query="…"` and `result: ok` (or
-  `failed`). The sources show only with `--verbose`. Searches count in
-  `/tools` and are logged like other tool calls.
-- Off by default because only some Responses servers run it. OpenAI's does; a
-  server without it may return an HTTP error (shown as usual), or may ignore the
-  tool silently. The OpenCode router currently drops it silently, so the model
-  answers without searching. `web_fetch` does not need hosted-search support,
-  but still needs tools on the Responses protocol and a known URL.
+- **`local`** adds mrpip's own `web_search(query)` tool, so it works with any
+  model on any provider. The query goes to [Exa](https://exa.ai)'s public
+  endpoint (`https://mcp.exa.ai/mcp`), which needs no API key. The model gets
+  the top 5 results (title, URL, excerpt), capped at 16 KiB, with a 30 s
+  timeout, and can read a full page with `web_fetch`.
+- **`hosted`** declares the provider's hosted `web_search` tool instead. The
+  provider runs the search; mrpip only replays the `web_search_call` items it
+  returns. Only some Responses servers run it. OpenAI's does; a server without
+  it may return an HTTP error, or may drop the tool silently (the OpenCode
+  router does), so the model answers without searching.
+
+Each search shows as `tool: web_search query="…"` and `result: ok` (or an
+error), counts in `/tools` and is logged like other tool calls.
 
 ### `bash` and the approval prompt (#14, #15)
 
@@ -589,7 +589,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file` and `web_fetch` unless tools are off (`--no-tools` or `api = anthropic`).
+The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file` and `web_fetch` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both

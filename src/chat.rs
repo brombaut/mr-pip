@@ -307,8 +307,10 @@ impl Stats {
             "guarded" => lines[1] = "--purr: edit_file and web_fetch run WITHOUT asking; so does bash, unless the guard flags the command (a known destructive command, or one it cannot analyse). The guard is a short denylist, NOT a sandbox: an unflagged command can still reach any path or the network.".into(),
             _ => {}
         }
-        if settings["web_search"] == true {
-            lines.push("web_search (no approval): run by the provider (web_search = on); queries go to it and its search service".into());
+        match settings["web_search"].as_str() {
+            Some("hosted") => lines.push("web_search (no approval): run by the provider (web_search = hosted); queries go to it and its search service".into()),
+            Some("local") => lines.push("web_search runs without asking (web_search = local); queries go to Exa (exa.ai).".into()),
+            _ => {}
         }
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
@@ -355,7 +357,7 @@ fn plural(count: u64, word: &str) -> String {
 }
 
 fn limits(tool: &str) -> Option<String> {
-    use crate::{bash, code_search, edit_file, list_files, read_file, web_fetch};
+    use crate::{bash, code_search, edit_file, list_files, read_file, web_fetch, web_search};
     Some(match tool {
         "read_file" => format!("{} bytes per file", read_file::MAX_READ_BYTES),
         "list_files" => format!(
@@ -379,6 +381,12 @@ fn limits(tool: &str) -> Option<String> {
             web_fetch::TIMEOUT.as_secs(),
             web_fetch::MAX_DOWNLOAD_BYTES,
             web_fetch::MAX_TEXT_BYTES
+        ),
+        "web_search" => format!(
+            "{} s timeout, {} results, {} bytes of text returned",
+            web_search::TIMEOUT.as_secs(),
+            web_search::RESULTS,
+            web_search::MAX_TEXT_BYTES
         ),
         _ => return None,
     })

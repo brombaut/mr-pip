@@ -760,7 +760,7 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
     assert!(!log.contains("test-key"));
 }
 
-/// #54: `web_search = on` declares the provider's hosted tool; a search it ran
+/// #54: `web_search = hosted` declares the provider's hosted tool; a search it ran
 /// shows as one tool line with its query, and the item is replayed next turn.
 #[tokio::test]
 #[cfg(target_os = "linux")]
@@ -788,7 +788,7 @@ async fn real_binary_hosted_web_search_is_declared_shown_and_replayed() {
     let output = tokio::task::spawn_blocking(move || {
         let mut child = fake
             .command()
-            .env("MRPIP_WEB_SEARCH", "on")
+            .env("MRPIP_WEB_SEARCH", "hosted")
             .current_dir(&workspace)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -837,10 +837,9 @@ fn invalid_web_search_setting_is_a_clear_error() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("web_search (MRPIP_WEB_SEARCH or ~/.mrpip/config) must be `on` or `off`")
-    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains(
+        "web_search (MRPIP_WEB_SEARCH or ~/.mrpip/config) must be `local`, `hosted` or `off`"
+    ));
 }
 
 #[tokio::test]
