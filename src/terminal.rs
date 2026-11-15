@@ -6,8 +6,9 @@ use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::guard::guard;
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    CLEAR_LIVE, DIM, RESET, ReplyStream, SPINNER, Style, USER, display_event, display_text,
-    help_text, live_prompt, prompt_text, rule, running_label, short_path, status_bar, width,
+    ASK, CLEAR_LIVE, DIM, RESET, ReplyStream, SPINNER, Style, USER, approval_rule, display_event,
+    display_text, help_text, live_prompt, prompt_text, rule, running_label, short_path, status_bar,
+    width,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -395,7 +396,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
-                            writeln!(errors, "{}", shown.replacen("confirm:", &format!("auto-approved ({flag}):"), 1))?;
+                            // Nothing is asked, so the header loses its approval color.
+                            let header = format!("{}confirm:{}", style.paint(ASK), style.paint(RESET));
+                            writeln!(errors, "{}", shown.replacen(&header, &format!("auto-approved ({flag}):"), 1))?;
                             prompt.answer(Approval::Approved, flag, session)?;
                             continue;
                         }
@@ -420,7 +423,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 // The question line gets the bar under it, like the chat prompt.
                                 Some((head, question)) if style.tty => write!(
                                     errors,
-                                    "{head}\n{}",
+                                    "{}\n{head}\n{}",
+                                    approval_rule(style, width()),
                                     live_prompt("", question, &status_bar(style, &items, APPROVAL_HINT, width()))
                                 )?,
                                 _ => write!(errors, "{text}")?,

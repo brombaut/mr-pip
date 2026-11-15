@@ -20,6 +20,9 @@ pub struct Style {
 pub(crate) const ACCENT: &str = "\x1b[1;38;5;208m";
 /// The user's `>` prompt on a terminal: blue, so it never reads as Pip's orange.
 pub(crate) const USER: &str = "\x1b[1;38;5;75m";
+/// A pending approval (#78): bold gold, used for nothing else, so a question
+/// that waits on the user can't be taken for tool output.
+pub(crate) const ASK: &str = "\x1b[1;38;5;220m";
 pub(crate) const DIM: &str = "\x1b[2m";
 pub(crate) const RESET: &str = "\x1b[0m";
 /// Keyword hues in the dim tool lines (#64), by meaning and from Pip's coat:
@@ -184,6 +187,18 @@ pub(crate) fn rule(style: Style, width: usize) -> String {
         "{}{}{}",
         style.paint(DIM),
         "─".repeat(width),
+        style.paint(RESET)
+    )
+}
+
+/// The line that opens an approval prompt on a terminal (#78): full width and
+/// labelled, so the prompt stands out without color too.
+pub(crate) fn approval_rule(style: Style, width: usize) -> String {
+    let label = "── approval needed ";
+    format!(
+        "{}{label}{}{}",
+        style.paint(ASK),
+        "─".repeat(width.saturating_sub(label.chars().count())),
         style.paint(RESET)
     )
 }
@@ -752,8 +767,9 @@ pub(crate) fn display_event(
 /// reordered, or scrolled away unnoticed (#36). Unlike `display_text`, this also
 /// neutralizes tabs and Unicode format characters (zero-width, bidi controls),
 /// prefixes every line so blank runs stay visible, and states the exact size.
-/// With `color`, edit_file diff lines are tinted after neutralization, so color
-/// never hides or alters a character.
+/// With `color`, the `confirm:` header and the question are in the approval
+/// color (#78) and edit_file diff lines are tinted, all after neutralization,
+/// so color never hides or alters a character.
 pub(crate) fn prompt_text(action: &str, color: bool) -> String {
     let hidden = |c: char| {
         (c.is_control() && c != '\n')
@@ -764,7 +780,8 @@ pub(crate) fn prompt_text(action: &str, color: bool) -> String {
                 | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{1d173}'..='\u{1d17a}'
                 | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
     };
-    let mut text = String::from("confirm:\n");
+    let (ask, reset) = if color { (ASK, RESET) } else { ("", "") };
+    let mut text = format!("{ask}confirm:{reset}\n");
     let mut replaced = false;
     let diff = color && action.starts_with("edit_file ");
     for (index, line) in action.split('\n').enumerate() {
@@ -792,7 +809,7 @@ pub(crate) fn prompt_text(action: &str, color: bool) -> String {
         ""
     };
     text + &format!(
-        "approve the {lines}-line, {}-byte request above{note}? [y/N] ",
+        "{ask}approve the {lines}-line, {}-byte request above{note}? [y/N]{reset} ",
         action.len()
     )
 }
@@ -872,7 +889,16 @@ mod tests {
         assert!(colored.contains("  |   keep\n"));
         // The stated size is still the exact action, not the styled text.
         assert!(colored.contains(&format!("{}-byte", action.len())));
-        assert!(!prompt_text("bash in /w:\n- x", true).contains('\x1b'));
+        // Only edits are tinted; the header and question are colored either way (#78).
+        let bash = prompt_text("bash in /w:\n- x", true);
+        assert_eq!(
+            bash,
+            "\x1b[1;38;5;220mconfirm:\x1b[0m\n  | bash in /w:\n  | - x\n\x1b[1;38;5;220mapprove the 2-line, 15-byte request above? [y/N]\x1b[0m "
+        );
+        assert_eq!(
+            approval_rule(Style::default(), 24),
+            "── approval needed ─────"
+        );
     }
 
     #[test]

@@ -18,6 +18,10 @@ payload can't hide behind a run of blank lines or padding. Tabs, control
 characters and invisible or direction-changing Unicode (zero-width and bidi
 controls) are shown as `�` (U+FFFD), and the prompt says so (#36).
 
+On a terminal the prompt opens with a full-width `── approval needed ──` line,
+and with color that line, `confirm:` and the question are bold gold, a color
+nothing else uses (#78). Piped output is unchanged.
+
 Only `y` or `yes` typed after the prompt appears runs it. Anything else denies it.
 EOF or an input error also means unavailable. The model gets a recoverable
 `rejected` result and nothing runs. Lines typed before the prompt appeared are
