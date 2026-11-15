@@ -1,0 +1,124 @@
+# Approvals
+
+The approval prompt, the two flags that answer it for you, and the `--purr` command guard. [Reference index](../reference.md).
+
+## The approval prompt (#14, #15)
+
+Before **every** `bash` call the exact command is shown on stderr:
+
+```text
+confirm:
+  | bash in /path/to/workspace:
+  | cargo test
+approve the 2-line, 38-byte request above? [y/N]
+```
+
+Every line is marked with `  | ` and the answer line gives the exact size, so a
+payload can't hide behind a run of blank lines or padding. Tabs, control
+characters and invisible or direction-changing Unicode (zero-width and bidi
+controls) are shown as `�` (U+FFFD), and the prompt says so (#36).
+
+Only `y` or `yes` typed after the prompt appears runs it. Anything else denies it.
+EOF or an input error also means unavailable. The model gets a recoverable
+`rejected` result and nothing runs. Lines typed before the prompt appeared are
+discarded and reported, so type-ahead can never approve a command. Ctrl-C at the
+prompt runs nothing, and a prompt the tool stopped waiting on can't be answered.
+
+## `--purr` and `--dangerously-purr` (#68, #69)
+
+By default every approval is asked. Two flags answer approvals for you, for
+one run; give one or the other, not both:
+
+| Flag | `web_fetch` | `edit_file` | `bash` |
+|------|-------------|-------------|--------|
+| (none, the default) | ask | ask | ask |
+| `--purr` | approved unasked | approved unasked | approved unasked, unless the guard flags the command; then it asks |
+| `--dangerously-purr` | approved unasked | approved unasked | approved unasked, always |
+
+- Opt-in per run: never read from config or the environment and never saved.
+  A resumed session does not get the flag back; pass it again. Both flags
+  need tools (`--no-tools` is an error). With `api = anthropic` there are no
+  tools, so they have no effect.
+- Each action is still shown, under
+  `auto-approved (--purr):` or `auto-approved (--dangerously-purr):`
+  instead of `confirm:`, with the same command text or diff and no question.
+  Workspace path checks, limits and timeouts are unchanged: only the question
+  is skipped.
+- When the guard flags a command, `--purr asks first: <reason>` is
+  printed above the usual `confirm:` prompt. Only `y` or `yes` runs it; any
+  other answer leaves it unexecuted, as without the flag.
+- Keys typed while a turn runs are kept for the next message, except when the
+  guard asks: then they are discarded, as for any approval prompt. Esc still
+  cancels the turn and Ctrl-C still exits.
+- The banner and `/tools` show the flag. The session log's `session_start`
+  (and `resume`) settings carry `"approve"`: `"ask"`, `"guarded"` (`--purr`)
+  or `"all"` (`--dangerously-purr`). Every `approval` line has `"by"`:
+  `"user"`, `"--purr"` or `"--dangerously-purr"`.
+
+**`--purr` is a guardrail, not a sandbox and not a promise of safety.** The
+guard is a short denylist. It cannot see what a script, a build tool
+(`make`, `npm run`), or an interpreter (`python -c`, `perl -e`) does, and it
+does not catch every destructive program or an obfuscated command. File edits
+and network access are not checked. Any file or page the model reads can
+steer it (prompt injection).
+
+**`--dangerously-purr` checks nothing.** `bash` is not sandboxed, so the model
+can run any command, reach outside the workspace, change or delete any file
+you can, and reach the network. Use it only where a mistake is cheap to undo:
+a container or a throwaway VM.
+
+### What the `--purr` guard asks about
+
+The rules live in `src/guard.rs` (`ALWAYS` and `rule`). A command is asked
+about when any command inside it matches:
+
+- **Deletion:** `rm` with a recursive flag (`-r`, `-R`, `-rf`, `-fr`, split
+  flags, `--recursive` and its abbreviations, `--no-preserve-root`), with or
+  without `-f`; `find … -delete`; `shred`. Plain `rm file` and `rm -f file`
+  run unasked.
+- **Disks and devices:** `mkfs*`, `mkswap`, `wipefs`, `blkdiscard`, `fdisk`,
+  `sfdisk`, `cfdisk`, `gdisk`, `sgdisk`, `parted`; `dd` with `of=` a `/dev`
+  device or a computed target; output redirected to a `/dev` path other than
+  the pseudo-files (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`,
+  `/dev/fd/…`, …).
+- **Git:** `git reset --hard`; `git clean` with `-f`/`--force` (not with
+  `-n`); `git push` with `-f`, `--force…`, `--mirror` or a `+refspec`.
+- **Permissions:** recursive `chmod`, `chown` or `chgrp` naming `/`, `~`,
+  `$HOME`, `/home/<user>`, or a path under a system directory (`/etc`,
+  `/usr`, `/var`, …).
+- **Power:** `shutdown`, `reboot`, `halt`, `poweroff`, `init 0`/`6`,
+  `systemctl poweroff|reboot|halt|kexec|suspend|hibernate`.
+- **Fork bombs:** a shell function that pipes into itself (`:(){ :|:& };:`).
+
+How commands are found:
+
+- The command text is split the way a shell would: quotes, escapes, comments
+  and heredoc bodies are respected, so `echo 'rm -rf x'` is just text. Every
+  command is checked: each side of `;`, `&&`, `||`, `|` and `&`, subshells and
+  groups, `if`/`for`/`while`/`case` bodies, and `$(…)`, backtick and `<(…)`
+  substitutions, including inside double quotes.
+- The program is matched by its base name, so `/bin/rm` and `\rm` are `rm`.
+- Wrappers are looked through: `sudo`, `doas`, `env`, `command`, `exec`,
+  `builtin`, `nohup`, `time`, `nice`, `ionice`, `timeout`, `stdbuf`,
+  `setsid`, `watch`, `busybox`, `xargs`, and `find -exec`.
+- Nested shells are analysed: the script given to `sh`/`bash`/`dash`/`zsh`/
+  `ksh`/`fish` `-c`, and the text given to `eval`.
+
+It also asks when it cannot analyse the command with confidence:
+
+- an unfinished quote or substitution, or very deep nesting;
+- a program name that is computed (`$CMD …`, `$(which rm) …`) or contains a
+  glob, also behind a wrapper (`sudo $CMD`);
+- `bash -c`/`eval` given computed text;
+- a shell that reads its commands from input (`curl … | sh`, `bash <<EOF`);
+- an unquoted heredoc whose body runs a command substitution.
+
+A script file (`bash build.sh`, `./run.sh`) runs unasked: its contents are not
+read.
+
+## Safety at this milestone
+
+Tools are on by default (`--no-tools` turns them off). File reads and searches are workspace-confined and unconfirmed.
+Every `bash` command and every `edit_file` change needs your explicit `y`
+([tool policy](../../PLAN.md#planned-tools-and-safety-boundary)). `bash` is **not
+sandboxed** beyond its working directory.

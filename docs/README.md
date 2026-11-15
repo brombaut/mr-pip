@@ -3,7 +3,8 @@
 | Read this | When you want |
 | --- | --- |
 | [architecture.md](architecture.md) | How Mr. Pip works inside: the turn cycle, the layers, approvals, persistence. Start here. |
-| [reference.md](reference.md) | Exact behavior: flags, limits, formats, per-tool details. |
+| [reference.md](reference.md) | Exact behavior: flags, limits, formats, per-tool details. An index to five pages in `reference/`. |
+| [roadmap.md](roadmap.md) | Where the project is going, and background reading. |
 | [system-prompts.md](system-prompts.md) | How the system prompt is built, and how other harnesses do it. |
 
 <picture>

@@ -1,0 +1,108 @@
+# Setup, flags and settings
+
+Building and installing Mr. Pip, the config file, and what is a flag versus a setting. [Reference index](../reference.md).
+
+## Build and verify
+
+1. Install the prerequisites:
+   - The stable [Rust toolchain](https://rustup.rs/), with edition 2024 support.
+   - Linux or macOS for chat (the signal handler uses Unix APIs). Tools need
+     Linux, kernel 5.6+ (openat2); elsewhere pass `--no-tools`.
+   - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on `PATH` for
+     `code_search`, and `bash` for the `bash` tool.
+   - Python 3 for the smoke scripts in `scripts/` only.
+2. Run the offline test suite (no API key required):
+   ```sh
+   cargo test --locked
+   ```
+3. Install the binary into `~/.cargo/bin` (make sure that's on your `PATH`). It
+   doesn't need the repo afterwards:
+   ```sh
+   cargo install --locked --path .
+   ```
+4. Create `~/.mrpip/config`. It holds your API key, so mrpip refuses to start if
+   other users can read or write it (like ssh):
+   ```sh
+   mkdir -m 700 -p ~/.mrpip
+   install -m 600 /dev/null ~/.mrpip/config
+   $EDITOR ~/.mrpip/config
+   ```
+   ```toml
+   # ~/.mrpip/config: `key = value` lines, `#` comments, quotes optional
+   base_url = "https://api.openai.com/v1"
+   api_key = "sk-..."
+   model = "gpt-5"
+   # api = "anthropic"   # default: responses (OpenAI Responses API)
+   # max_tokens = 8192    # default: 4096
+   # context_window = 128000  # optional; set to your model's actual context window
+   # sessions = off       # default: on (see "Saved sessions")
+   # web_search = local   # default: off (see "`web_search`")
+   ```
+   `base_url`, `api_key` and `model` are required; a missing or blank one is named
+   in a clear error with a nonzero exit. To use the local OpenCode router, set
+   `base_url = "http://127.0.0.1:8787/v1"` and `model = "auto"`.
+5. Run `mrpip` from any directory.
+
+Each setting can also come from an env var, which wins over the file:
+`MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
+`MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`.
+A blank env var is ignored. The key is sent only to `base_url` (never to
+redirects), which must be HTTP(S) without embedded credentials, query, or
+fragment. `.env` files are ignored by Git but are **not** loaded by the
+application. During development, `cargo run --locked -- <flags>` runs the same
+binary from the checkout.
+
+`context_window` is an optional positive decimal token count used by `/usage`
+and the terminal status bar to show context fullness. It does not change the
+provider's limit, reserve tokens, or trigger automatic compaction; use `/compact`
+to summarize history when needed.
+
+The Responses client replays native output (including reasoning metadata) without
+duplicating displayed text, and rejects unsupported tool calls. Native history is
+bound to that client; it is not portable across protocols. Inference can consume
+your provider quota.
+
+## Flags and settings (#72)
+
+```
+mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]
+```
+
+The rule for which a choice is:
+
+- A **flag** is a choice for this run: `--no-tools`, `--purr`,
+  `--dangerously-purr`, `--resume`, `--verbose`. Flags are never saved.
+  Anything that skips a question (`--purr`, `--dangerously-purr`) is only
+  ever a flag: it is never read from the environment,
+  the config file or a saved session, so that authority is always granted for
+  one run by the person starting it.
+- A **setting** is a durable preference: `api`, `base_url`, `api_key`,
+  `model` (and `model.<role>`), `max_tokens`, `sessions`, `context_window`,
+  `web_search`. Settings
+  come from `MRPIP_*` environment variables, then `~/.mrpip/config`.
+- The **workspace** is neither: it is the directory mrpip is started in.
+
+A flag's value may be written `--flag VALUE` or `--flag=VALUE`. `--help`/`-h`
+and `--version`/`-V` are recognised anywhere on the command line (help first).
+Giving a flag twice is an error that names the flag. Flags are checked before
+settings are loaded, so a bad command line fails without needing credentials.
+
+Removed in #72, each with an error that says so: `--tools` (tools are on by
+default), `--workspace PATH` (`cd PATH` first) and `--auto-web-fetch` (web
+fetches ask first unless `--purr` or `--dangerously-purr` is given).
+
+## `--verbose` (#19)
+
+`--verbose` is an explicit opt-in that adds the raw, unredacted data to the [tool lines](chat.md#tool-activity-on-screen-70). Each
+inference request logs its history length, and each reply logs its `status`,
+token usage and item count. Every tool call's raw arguments and full outcome are
+logged as one JSON line (`verbose: tool input …` / `verbose: tool output …`).
+That means bash commands and output, file contents, edit text and search results
+**are printed** to stderr. Control characters show as `�`. The normal `tool:` and
+`result:` lines still appear.
+
+The harness does not include the configured API key or auth headers in its
+diagnostics. `bash` and `code_search` run without `MRPIP_API_KEY` in their
+environment. This is not credential isolation or secret filtering: an approved
+shell command can still read credentials from accessible files or other sources,
+and verbose output prints whatever a tool reads or returns.

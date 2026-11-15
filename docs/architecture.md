@@ -156,7 +156,7 @@ There is no await between collecting a round's results and committing it. If the
 
 ## The crew
 
-`delegate` is declared like any tool, but the loop in `src/agent.rs` runs it itself: it starts the same loop again for a crew member (`socks`, `mittens`, `garfield` or `cheshire`) with a fresh history, that role's prompt, model and tools, and returns the last message as the tool result. The crew member's events are passed up wrapped in `AgentEvent::Crew(name, event)`, so the display nests them, the session log tags them and the token totals include them, while the main history gains only the call and its result. A role's registry never holds `delegate`, so delegation is one level deep. See "The crew" in [reference.md](reference.md).
+`delegate` is declared like any tool, but the loop in `src/agent.rs` runs it itself: it starts the same loop again for a crew member (`socks`, `mittens`, `garfield` or `cheshire`) with a fresh history, that role's prompt, model and tools, and returns the last message as the tool result. The crew member's events are passed up wrapped in `AgentEvent::Crew(name, event)`, so the display nests them, the session log tags them and the token totals include them, while the main history gains only the call and its result. A role's registry never holds `delegate`, so delegation is one level deep. See [The crew](reference/tools.md#the-crew-delegate-76) in the reference.
 
 ## Tools and authorization
 
@@ -199,7 +199,7 @@ The **command guard** is a pure function from command text to "ask, because …"
 - It matches each command against a short denylist of well-known destructive operations.
 - Text it cannot split with confidence, and commands whose program name is computed, are asked about.
 
-It is a guardrail and not a sandbox: it cannot see what a script, build tool or interpreter does, so `bash` under `--purr` still has no boundary beyond the user's trust in the run. The rules are in [reference.md](reference.md).
+It is a guardrail and not a sandbox: it cannot see what a script, build tool or interpreter does, so `bash` under `--purr` still has no boundary beyond the user's trust in the run. The rules are in the [approvals reference](reference/approvals.md#what-the---purr-guard-asks-about).
 
 The provider's hosted web search, when enabled, is a different thing: the provider runs it before replying. Mr. Pip only sees that it happened and reports it like a tool call that already finished.
 

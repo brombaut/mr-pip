@@ -102,7 +102,7 @@ The directory you start in is the **workspace**: he can read anything in it with
 | `--version`, `-V` | Print the version and exit. |
 | `--help`, `-h` | Print the full usage text and exit. |
 
-Flags are choices for one run; anything you want on every run is a [setting](docs/reference.md) in `~/.mrpip/config`.
+Flags are choices for one run; anything you want on every run is a [setting](docs/reference/setup.md#flags-and-settings-72) in `~/.mrpip/config`.
 
 Some common combinations:
 
@@ -122,7 +122,7 @@ By default he asks before every `bash` command, file edit and web fetch. Two fla
 | `--purr` | runs unasked | runs unasked | runs unasked, unless the guard flags the command |
 | `--dangerously-purr` | runs unasked | runs unasked | runs unasked, always |
 
-- `--purr`: a convenience guardrail, **not a sandbox and not a promise of safety**. Before a `bash` command runs unasked, a guard looks for a short list of well-known destructive commands (recursive `rm`, disk formatting and raw-device writes, `git reset --hard`, `git clean -f`, force pushes, recursive `chmod`/`chown` of system or home directories, shutdown and reboot, fork bombs) and asks you about those, and about anything it cannot analyse, with the reason. It cannot see what a script, a build tool or an interpreter such as `python -c` does, so plenty of harmful commands pass. File edits and network access are not checked at all, and anything he reads can steer him. The exact rules are in [docs/reference.md](docs/reference.md).
+- `--purr`: a convenience guardrail, **not a sandbox and not a promise of safety**. Before a `bash` command runs unasked, a guard looks for a short list of well-known destructive commands (recursive `rm`, disk formatting and raw-device writes, `git reset --hard`, `git clean -f`, force pushes, recursive `chmod`/`chown` of system or home directories, shutdown and reboot, fork bombs) and asks you about those, and about anything it cannot analyse, with the reason. It cannot see what a script, a build tool or an interpreter such as `python -c` does, so plenty of harmful commands pass. File edits and network access are not checked at all, and anything he reads can steer him. The exact rules are in [docs/reference/approvals.md](docs/reference/approvals.md#what-the---purr-guard-asks-about).
 - `--dangerously-purr`: **nothing is checked.** `bash` is not sandboxed (the workspace limits the file tools, not the shell), so he can run any command, reach outside the workspace, change or delete any file you can, and reach the network. Anything he reads can steer him. Use it only where a mistake is cheap to undo, such as a throwaway container or VM.
 
 Both flags need tools and are never saved: a resumed session asks again unless you pass the flag again. Give one or the other, not both.
@@ -153,11 +153,11 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 
 To send a message that starts with `/`, type `//`.
 
-Each tool call shows as a dim `tool:` line with its inputs, such as `tool: bash command="cargo test"` or `tool: code_search pattern="fn main" path="src"`. Values that look like credentials are replaced with `[redacted]`: anything after a name ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` (so `MRPIP_API_KEY=…` and `.env` lines), authorization headers, and well-known token formats. This is best-effort tidying of the display, not a security boundary: a secret it does not recognize is shown, approval prompts always show the exact command, and the session log keeps the real inputs. `--verbose` adds the raw inputs and outputs. The rules are in [docs/reference.md](docs/reference.md).
+Each tool call shows as a dim `tool:` line with its inputs, such as `tool: bash command="cargo test"` or `tool: code_search pattern="fn main" path="src"`. Values that look like credentials are replaced with `[redacted]`: anything after a name ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` (so `MRPIP_API_KEY=…` and `.env` lines), authorization headers, and well-known token formats. This is best-effort tidying of the display, not a security boundary: a secret it does not recognize is shown, approval prompts always show the exact command, and the session log keeps the real inputs. `--verbose` adds the raw inputs and outputs. The rules are in [docs/reference/chat.md](docs/reference/chat.md#tool-activity-on-screen-70).
 
 ## Learn more
 
-- [docs/reference.md](docs/reference.md): setup, configuration, each tool's exact behavior and safety boundary, and the session log format.
+- [docs/reference.md](docs/reference.md): an index to setup, configuration, each tool's exact behavior and safety boundary, and the session log format.
 - [docs/architecture.md](docs/architecture.md): how it works inside: the components, a turn end to end, and the safety boundaries.
 - [PLAN.md](PLAN.md): design decisions and where the project is heading.
 - [Geoffrey Huntley's workshop](https://ghuntley.com/agent/): where it all started.

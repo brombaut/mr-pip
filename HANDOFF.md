@@ -145,7 +145,7 @@ OpenCode router that's `base_url = "http://127.0.0.1:8787/v1"`, `model = "auto"`
 printf 'Use code_search to find X\n' | (cd /tmp/scratch-ws && /path/to/mr-pip/target/debug/mrpip)
 ```
 
-Historical live checks are recorded in [docs/reference.md](docs/reference.md).
+Historical live checks are recorded in [docs/reference/verification.md](docs/reference/verification.md).
 Do not infer live verification of newer tools from those earlier checks.
 
 ## Open work, in suggested order
