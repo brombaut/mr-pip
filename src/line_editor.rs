@@ -235,6 +235,9 @@ pub struct Editor {
     history: Vec<String>,
     recall: Option<usize>,
     draft: Vec<char>,
+    /// Styling for the start of the line in the box (#81): how many
+    /// characters, then the codes that turn the style on and off.
+    pub mark: (usize, &'static str, &'static str),
     /// The last thing that happened was a Ctrl-C: the next one exits (#79).
     leaving: bool,
 }
@@ -347,6 +350,10 @@ impl Editor {
         self.line.is_empty()
     }
 
+    pub fn text(&self) -> String {
+        self.line.iter().collect()
+    }
+
     pub fn draw(&mut self, out: &mut impl Write) -> io::Result<()> {
         if let Some(column) = self.shown.filter(|column| *column > 0) {
             write!(out, "\x1b[{column}D")?;
@@ -364,7 +371,7 @@ impl Editor {
     /// Redraw the whole box from its top row: `top`, then the prompt and the
     /// line wrapped at `width` (and at its newlines), then `bottom`; the cursor
     /// ends at its place in the line. Every move is relative, so scrolling at
-    /// the screen bottom is fine.
+    /// the screen bottom is fine. `mark` styles the line's start.
     pub fn draw_box(
         &mut self,
         out: &mut impl Write,
@@ -374,6 +381,7 @@ impl Editor {
         width: usize,
         bottom: &str,
     ) -> io::Result<()> {
+        let mark = self.mark;
         let width = width.max(prompt_cols + 1);
         if let Some((above, column, drawn)) = &self.box_at {
             // After a shrink the terminal reflows each row above the cursor
@@ -403,6 +411,9 @@ impl Editor {
             if index == self.cursor {
                 at = Some((rows.len(), column));
             }
+            if index == 0 && mark.0 > 0 {
+                write!(out, "{}", mark.1)?;
+            }
             if *c == '\n' {
                 writeln!(out)?;
                 rows.push(column);
@@ -410,6 +421,9 @@ impl Editor {
             } else {
                 write!(out, "{c}")?;
                 column += 1;
+            }
+            if index + 1 == mark.0 {
+                write!(out, "{}", mark.2)?;
             }
         }
         // The end of the line takes a cell too, so a full last row gets one more.
@@ -691,6 +705,19 @@ mod tests {
         let mut screen = Vec::new();
         editor.draw_box(&mut screen, "T", "> ", 2, 4, "B").unwrap();
         assert!(screen.starts_with(b"\x1b[22A\r"));
+    }
+
+    #[test]
+    fn box_styles_only_the_marked_start_of_the_line() {
+        let mut editor = Editor::default();
+        typed(&mut editor, "/ab cd");
+        let mut screen = Vec::new();
+        editor.mark = (3, "<", ">");
+        editor.draw_box(&mut screen, "T", "> ", 2, 80, "B").unwrap();
+        assert_eq!(
+            String::from_utf8(screen).unwrap(),
+            "\r\x1b[JT\n> </ab> cd\nB\x1b[1A\r\x1b[8C"
+        );
     }
 
     #[test]

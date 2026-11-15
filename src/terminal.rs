@@ -6,9 +6,9 @@ use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::guard::guard;
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    ASK, CLEAR_LIVE, DIM, RESET, ReplyStream, SPINNER, Style, USER, approval_rule, display_event,
-    display_text, help_text, live_prompt, prompt_text, rule, running_label, short_path, status_bar,
-    width,
+    ASK, CLEAR_LIVE, COMMAND, DIM, PLAIN, RESET, ReplyStream, SPINNER, Style, USER, approval_rule,
+    display_event, display_text, help_text, live_prompt, prompt_text, rule, running_label,
+    short_path, status_bar, width,
 };
 use crate::session::Session;
 use crate::tools::{Approval, Cancellation, ToolEvent};
@@ -83,6 +83,13 @@ fn draw_box(
         IDLE_HINT
     };
     let bar = status_bar(style, items, hint, width);
+    // A known `/command` is colored as it is typed (#81); without color the
+    // slash alone marks it.
+    editor.mark = (
+        chat::command_len(&editor.text()),
+        style.paint(COMMAND),
+        style.paint(PLAIN),
+    );
     // "> " is two columns; its color codes take none.
     editor.draw_box(output, &rule, prompt, 2, width, &format!("{rule}\n{bar}"))
 }

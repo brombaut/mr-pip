@@ -23,6 +23,10 @@ pub(crate) const USER: &str = "\x1b[1;38;5;75m";
 /// A pending approval (#78): bold gold, used for nothing else, so a question
 /// that waits on the user can't be taken for tool output.
 pub(crate) const ASK: &str = "\x1b[1;38;5;220m";
+/// A known `/command` in the input box (#81): the hue `/help` lists them in.
+pub(crate) const COMMAND: &str = "\x1b[38;5;208m";
+/// Back to the default text color, leaving other styling alone.
+pub(crate) const PLAIN: &str = "\x1b[39m";
 pub(crate) const DIM: &str = "\x1b[2m";
 pub(crate) const RESET: &str = "\x1b[0m";
 /// Keyword hues in the dim tool lines (#64), by meaning and from Pip's coat:

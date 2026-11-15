@@ -924,6 +924,27 @@ const HELP: &str = "\
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.";
 
+/// Every command name, aliases too, in `/help` order.
+pub const COMMANDS: [&str; 13] = [
+    "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "tools", "memory",
+    "compact", "exit", "quit",
+];
+
+/// How many leading characters of `line` are a known `/command` (#81), for the
+/// input box to color; 0 when it does not start with one.
+pub fn command_len(line: &str) -> usize {
+    let rest = line.trim_start();
+    let name = rest
+        .strip_prefix('/')
+        .and_then(|rest| rest.split(char::is_whitespace).next());
+    match name {
+        Some(name) if COMMANDS.contains(&name) => {
+            line.chars().count() - rest.chars().count() + 1 + name.len()
+        }
+        _ => 0,
+    }
+}
+
 pub fn parse(line: &str) -> Line<'_> {
     let Some(rest) = line.trim_start().strip_prefix('/') else {
         return Line::Message(line);
@@ -949,13 +970,9 @@ pub fn parse(line: &str) -> Line<'_> {
         ("exit" | "quit", None) => return Line::Exit,
         _ => None,
     };
-    let known = [
-        "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "tools",
-        "compact", "exit", "quit",
-    ];
     match command {
         Some(command) => Line::Command(command),
-        None if known.contains(&name) => {
+        None if COMMANDS.contains(&name) => {
             Line::Invalid(format!("wrong arguments for /{name}; see /help"))
         }
         None => Line::Invalid(format!(
@@ -1234,6 +1251,23 @@ mod tests {
     }
 
     #[test]
+    fn command_len_covers_a_known_command_and_nothing_else() {
+        for (line, len) in [
+            ("/model", 6),
+            ("  /model m2", 8),
+            ("/quit\nnow", 5),
+            ("/mod", 0),
+            ("/models", 0),
+            ("//model", 0),
+            ("/ help", 0),
+            ("say /help", 0),
+            ("", 0),
+        ] {
+            assert_eq!(command_len(line), len, "{line:?}");
+        }
+    }
+
+    #[test]
     fn parse_tells_messages_commands_and_mistakes_apart() {
         assert_eq!(parse("  hello"), Line::Message("  hello"));
         assert_eq!(parse("//etc/hosts?"), Line::Message("/etc/hosts?"));
@@ -1255,6 +1289,7 @@ mod tests {
             ("/model a b", "wrong arguments for /model"),
             ("/etc/hosts what is this", "unknown command /etc/hosts"),
             ("/", "unknown command /;"),
+            ("/memory now", "wrong arguments for /memory"),
         ] {
             assert!(
                 matches!(parse(line), Line::Invalid(text) if text.starts_with(start)),

@@ -30,6 +30,8 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   session's earlier messages. A newline inside a message: Shift+Enter where the
   terminal reports it (mrpip asks for xterm modifyOtherKeys; inside tmux that
   needs `extended-keys on`), Alt+Enter, or `\` then Enter, which works anywhere.
+  A known slash command is colored as soon as its name is complete (#81);
+  without color the text is unchanged and the `/` marks it.
   Keys typed while a turn runs fill the next message
   and appear at its prompt; they can never answer an approval prompt, which
   starts empty. Replies get markdown styling (#66): headings, bullets (nested ones
