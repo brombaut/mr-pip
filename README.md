@@ -15,7 +15,10 @@ The real Pip is a ginger cat with one eye, firm opinions, and no interest in you
 
 ## How he works
 
-![A Mr. Pip turn: you type, the model replies, tools run after approval, the model answers](docs/img/cycle.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/cycle-dark.gif">
+  <img src="docs/img/cycle.gif" width="880" alt="Animated turn cycle: you type a message, the agent stages it and asks the model, the model calls a tool, the tool is checked, approved and run, the results are committed, the model is asked again and answers">
+</picture>
 
 The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md).
 

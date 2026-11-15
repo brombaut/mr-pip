@@ -4,15 +4,20 @@ A system-design tour of Mr. Pip: the parts, what each is responsible for, what s
 
 ## In 60 seconds
 
-![Animated: a Mr. Pip turn, from typed message through the model, approval and a tool, back to the model and a reply](img/cycle.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/cycle-dark.gif">
+  <img src="img/cycle.gif" width="880" alt="Animated turn cycle: you type a message, the agent stages it and asks the model, the model calls a tool, the tool is checked, approved and run, the results are committed, the model is asked again and answers">
+</picture>
 
-![Flow of one turn: you, agent, model, then either a reply or a tool round that loops back](img/agent-loop.svg)
+1. **You** type a message.
+2. The **agent** stages it with the conversation so far and sends that to the model.
+3. The **model** either answers with text (the turn is done) or asks for tools.
+4. A **tool round** runs the calls in order. Read-only tools run at once; `bash`, `edit_file` and `web_fetch` show the exact action and wait for a yes (see [Tools and authorization](#tools-and-authorization)).
+5. The **results** are committed to history and the model is asked again. This repeats until it answers.
 
-1. You type a message.
-2. The agent adds it to the conversation and sends it to the model.
-3. The model either answers (done) or asks for tools.
-4. Read-only tools run at once. `bash`, `edit_file` and `web_fetch` show the exact action and wait for a yes (see [Tools and authorization](#tools-and-authorization)).
-5. The results go back to the model, and it is asked again. This repeats until it answers.
+The same cycle as a still:
+
+![One turn of Mr. Pip: you, agent, model, then either a reply or a tool round whose results loop back to the agent](img/agent-loop.svg)
 
 Every step is appended to a session log, and Esc cancels the turn at any point.
 
@@ -22,51 +27,9 @@ The rest of this page goes deeper on each part.
 
 Mr. Pip is one process with one conversation. A person types a message; the model answers, possibly after asking for tools to be run on its behalf; everything is appended to a log as it happens. There is no server, no background work, and no state the provider keeps for us: each inference request carries the whole conversation.
 
-![Layered architecture: terminal frontend, chat rules, agent, then model client and tool registry](img/layers.svg)
+![The parts of Mr. Pip: terminal frontend, chat rules, agent and session log, then model client, tool registry and tools; approval requests travel back up to the terminal](img/layers.svg)
 
-<details>
-<summary>Detailed wiring (Mermaid)</summary>
-
-```mermaid
-flowchart TB
-    user([User])
-    subgraph frontend [Terminal frontend]
-        input[Input thread<br/>keys or lines]
-        term[Chat loop<br/>draws, prompts, cancels]
-        render[Display rules<br/>sanitize, allowlist, redact secrets]
-        guard["Command guard<br/>denylist for --purr"]
-    end
-    subgraph core [Core]
-        chat[Chat rules<br/>turn, finish, commands, approvals]
-        agent[Agent<br/>history + tool loop]
-        registry[Tool registry<br/>validate + dispatch]
-    end
-    subgraph tools [Tools]
-        ro[read_file, list_files, code_search]
-        rw[bash, edit_file, web_fetch]
-    end
-    client[Model client<br/>Responses or Anthropic]
-    api[(Inference service)]
-    log[(Session log<br/>~/.mrpip/sessions)]
-    ws[(Workspace)]
-
-    user --> input --> term
-    term --> render --> user
-    term -. "under --purr: may this bash command run unasked?" .-> guard
-    term <--> chat
-    chat <--> agent
-    chat --> log
-    agent <--> client <--> api
-    agent --> registry --> ro & rw
-    ro --> ws
-    rw --> ws
-    rw -. "approval request" .-> chat
-    chat -. "prompt / answer" .-> term
-```
-
-</details>
-
-In the detailed diagram, the dotted lines are the approval path. Normally the terminal answers a prompt by asking the user; with an auto-approve flag it may answer on the user's behalf (see [Auto-approval](#auto-approval)).
+Solid arrows are calls, and they only go down. The dashed path is the one thing that travels up: an approval request, from a tool that asks first, through the chat rules, to the terminal. Normally the terminal answers by asking the user; with an auto-approve flag it may answer on the user's behalf (see [Auto-approval](#auto-approval)).
 
 Three layers, each knowing only about the one below it:
 
@@ -84,18 +47,29 @@ The split between the frontend and the chat rules is deliberate. The frontend su
 
 Startup is a straight line, ordered so that authority is fixed before anything talks to the network:
 
-1. **Arguments, then settings.** Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The auto-approve flags (`--purr` and `--dangerously-purr`) exist only as arguments: they are never read from the environment, the config file or a saved session, so authority to skip a question is always granted for one run by the person starting it. The config file can hold the API key, so it is refused if other users can read it.
-2. **Tools and their authority.** If tools are on (the default with the Responses protocol), the registry is built and each tool is registered against the workspace. The workspace directory is opened and *pinned* here, once: the file tools hold that open directory for the life of the process rather than re-resolving a path on every call. The approval channel is created at the same time and handed to the tools as their only way to ask the user anything.
-3. **Credentials.** Only now are the endpoint, key and model required and checked.
-4. **Session.** A new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)). The log's first line is the active settings, never the key.
-5. **Agent.** A client for the configured protocol and an agent around it. The system prompt is assembled once (diagram in [system-prompts.md](system-prompts.md#what-mr-pip-does)): the base prompt, the tool rules if tools are on, the environment (workspace, OS, date), a one-time git snapshot, and any project instruction files found between the workspace and its git root. It is stored beside history, not in it, so clearing, compacting or resuming a conversation never loses it.
-6. **Terminal.** The interrupt handler is registered, the terminal goes into raw mode if it is one, an input thread starts, and the chat loop begins.
+| # | Step | What happens |
+| --- | --- | --- |
+| 1 | **Arguments, then settings** | Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The config file can hold the API key, so it is refused if other users can read it. |
+| 2 | **Tools and their authority** | If tools are on (the default with the Responses protocol), the registry is built and each tool is registered against the workspace. The workspace directory is opened and *pinned* once: the file tools hold that open directory for the life of the process instead of re-resolving a path on every call. The approval channel is created here too, and handed to the tools as their only way to ask the user anything. |
+| 3 | **Credentials** | Only now are the endpoint, key and model required and checked. |
+| 4 | **Session** | A new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)). The log's first line is the active settings, never the key. |
+| 5 | **Agent** | A client for the configured protocol and an agent around it. The system prompt is assembled once (see below). |
+| 6 | **Terminal** | The interrupt handler is registered, the terminal goes into raw mode if it is one, an input thread starts, and the chat loop begins. |
+
+The auto-approve flags (`--purr` and `--dangerously-purr`) exist only as arguments. They are never read from the environment, the config file or a saved session, so authority to skip a question is always granted for one run by the person starting it.
+
+The system prompt is the base prompt, the tool rules if tools are on, the environment (workspace, OS, date), a one-time git snapshot, and any project instruction files found between the workspace and its git root. It is stored beside history, not in it, so clearing, compacting or resuming a conversation never loses it. Details are in [system-prompts.md](system-prompts.md#what-mr-pip-does).
+
+![System prompt assembly: four parts joined once at startup, sent with every request beside the history and the tool list](img/prompt.svg)
 
 Two protocols are supported, chosen by configuration. They are wire formats, not providers: any server speaking one of them works. History is kept in Responses-shaped items in both cases; the Anthropic client translates on the way out and back and is text-only, so tools require the Responses protocol.
 
 ## A turn, end to end
 
-A turn is everything between the user pressing Enter and the next prompt. Here is one where the model runs a shell command and then answers:
+A turn is everything between the user pressing Enter and the next prompt. The cycle at the top of the page is the short version; this is every message in a turn where the model runs one shell command and then answers.
+
+<details>
+<summary>Full sequence, message by message (Mermaid)</summary>
 
 ```mermaid
 sequenceDiagram
@@ -141,46 +115,66 @@ sequenceDiagram
     T->>U: prints the reply, token count, next prompt
 ```
 
-This is the default path, where the user answers. Under `--purr` or `--dangerously-purr` the terminal may deliver the answer itself, without the "asks y/n" step; everything else in the diagram, including the `approval` log line, is the same.
+</details>
+
+That is the default path, where the user answers. Under `--purr` or `--dangerously-purr` the terminal may deliver the answer itself, without the "asks y/n" step; everything else, including the `approval` log line, is the same.
 
 The pieces of that, in order:
 
-**Input.** A line is first classified: a slash command runs locally between turns and never reaches the model; anything else is a message. (`/compact` is the exception that behaves like a turn: it asks the model for a summary and replaces history with it.)
+| Stage | What happens |
+| --- | --- |
+| **Input** | The line is classified. A slash command runs locally between turns and never reaches the model; anything else is a message. `/compact` is the exception that behaves like a turn: it asks the model for a summary and replaces history with it. |
+| **Staging** | The agent does not touch history when a turn starts. It works on a staged copy with the user's message appended. |
+| **Inference** | One request, one reply, no automatic retry. The request carries the system prompt, the full staged history, and the declaration of every registered tool. |
+| **Reading the reply** | The reply is a list of items. If none is a tool call, the reply is the answer: the staged history plus the reply becomes the history, and the turn is over. If any is, the agent enters a tool round. |
+| **Tool round** | Text that came with the calls is shown immediately. The registry runs the calls one at a time, in the order the model gave them. When every call has a result, the model's reply and all the results are committed to history together, and the loop sends the next request. |
+| **Settling** | When the agent returns, the chat rules *finish* the turn: decide whether a cancelled turn is kept or undone, write the closing `turn` line to the log, and hand the frontend an outcome to display. |
 
-**Staging.** The agent does not touch history when a turn starts. It works on a staged copy with the user's message appended. If the first request fails, history is exactly as it was and the user's message was never part of it.
+Three details behind that table:
 
-**Inference.** One request, one reply, no automatic retry. The Responses client asks for a stream (#62) and passes text on as it arrives, for display only; the reply is the complete response the stream ends with, so tool calls are never seen in pieces. The request carries the system prompt, the full staged history, and the declarations of every registered tool. The client checks the history's shape before sending (every tool call answered, in order, no reused IDs) and checks the reply's shape after receiving it, so a malformed exchange is an error at the boundary rather than corrupt history later.
+- **Streaming is for display only.** The Responses client asks for a stream (#62) and passes text on as it arrives. The reply is the complete response the stream ends with, so tool calls are never seen in pieces.
+- **Shape is checked at the boundary.** The client checks the history before sending (every tool call answered, in order, no reused IDs) and the reply after receiving it. A malformed exchange is an error there, not corrupt history later.
+- **A bad call is not a failed turn.** For each call the registry finds the handler by name, parses the arguments, and validates them against the tool's declared input shape. Unknown tool, bad JSON and wrong types all produce an ordinary result that goes back to the model, which can then correct itself.
 
-**Recognizing tool calls.** The reply is a list of items. If none is a tool call, the reply is the answer: the staged history plus the reply becomes the history, and the turn is over. If any is, the agent enters a tool round.
+A tool outcome is one of five kinds. The model sees it as structured data and decides what to do next.
 
-**A tool round.** Text that came with the calls is shown immediately. The calls go to the registry, which runs them one at a time in the order the model gave them. For each call the registry finds the handler by name, parses the arguments, and validates them against the tool's declared input shape. Every way this can go wrong (unknown tool, bad JSON, wrong types) produces an ordinary result that goes back to the model, which can then correct itself; none of them ends the turn. When every call has a result, the model's reply and all the results are committed to history together, and the loop sends the next request.
-
-**Results.** A tool outcome is one of five kinds: success; failed (it ran and reported failure); rejected (the user said no, or nobody could be asked); error (it could not run as asked); interrupted (cancelled, with a flag saying whether side effects may have happened). The model sees the outcome as structured data and decides what to do next.
-
-**Settling.** When the agent returns, the chat rules *finish* the turn: decide whether a cancelled turn should be kept or undone, write the closing `turn` line to the log, and hand the frontend an outcome to display.
+| Outcome | Meaning |
+| --- | --- |
+| success | It ran. |
+| failed | It ran and reported failure. |
+| rejected | The user said no, or nobody could be asked. |
+| error | It could not run as asked. |
+| interrupted | Cancelled, with a flag saying whether side effects may have happened. |
 
 ### The history invariant
 
-History is only ever replaced by a complete state: either a finished text reply, or a tool round in which every call has a matching result. There is no await between collecting a round's results and committing it. This is what makes every failure mode below simple: whatever happens, history is something that can be sent to the model again.
+History is only ever replaced by a complete state: either a finished text reply, or a tool round in which every call has a matching result. Until then the turn lives in a staged copy.
+
+![History during a turn: the message and a tool round are only staged until every call has a result, then committed together; the final reply is committed when it arrives](img/history.svg)
+
+There is no await between collecting a round's results and committing it. If the first request fails, history is exactly as it was and the user's message was never part of it. This is what makes every failure mode below simple: whatever happens, history is something that can be sent to the model again.
 
 ## Tools and authorization
 
+![Tool-call approval: read-only tools run; bash, edit_file and web_fetch ask first, answered by you, by --purr with its command guard, or by --dangerously-purr](img/approvals.svg)
+
 Tools fall into two groups with different trust.
 
-**Read-only tools** (`read_file`, `list_files`, `code_search`) run without asking. What keeps them safe is confinement: paths are resolved beneath the pinned workspace directory, by the kernel, refusing symlinks and `..`. A path that would leave the workspace cannot be opened, whatever the model asks for.
+| Group | Tools | What holds them |
+| --- | --- | --- |
+| **Read-only** | `read_file`, `list_files`, `code_search` | Confinement. They run without asking, but paths are resolved beneath the pinned workspace directory, by the kernel, refusing symlinks and `..`. A path that would leave the workspace cannot be opened, whatever the model asks for. |
+| **Ask first** | `bash`, `edit_file`, `web_fetch` | Approval. Each builds the exact text of what it is about to do (the command, the diff, the URL), requests approval, and acts only on an explicit yes. |
 
-**Tools that ask first** (`bash`, `edit_file`, `web_fetch`) each build the exact text of what they are about to do (the command, the diff, the URL), request approval, and act only on an explicit yes. Approval is the boundary here, and for `bash` it is the *only* one: the workspace is the command's working directory, not a sandbox. `web_fetch` asks even though it only reads, because a fetched URL is a way for content to leave the machine.
+For `bash`, approval is the *only* boundary: the workspace is the command's working directory, not a sandbox. `web_fetch` asks even though it only reads, because a fetched URL is a way for content to leave the machine.
 
 Approval travels on a channel that crosses the core/frontend boundary:
 
-- The tool asks its context to confirm an action and waits.
-- The chat rules turn that into a prompt carrying the action text and a one-shot reply slot, and queue it for the frontend.
-- The terminal discards anything typed before the prompt appeared, shows the action, and reads a fresh answer. Only `y` or `yes` approves. Esc, anything else, or end of input does not.
-- The decision is logged alongside the action it answers and who made it (the user, or a flag), then delivered to the waiting tool.
+1. The tool asks its context to confirm an action and waits.
+2. The chat rules turn that into a prompt carrying the action text and a one-shot reply slot, and queue it for the frontend.
+3. The terminal discards anything typed before the prompt appeared, shows the action, and reads a fresh answer. Only `y` or `yes` approves. Esc, anything else, or end of input does not.
+4. The decision is logged alongside the action it answers and who made it (the user, or a flag), then delivered to the waiting tool.
 
 The path fails closed at every step: no confirmation handler, a closed channel, a cancelled turn, or a frontend that goes away all resolve to "not approved", and the tool reports that to the model without acting. If the tool stops waiting, its prompt is invalidated, so a late answer can never approve something.
-
-![Approval flow: read-only tools run; others show the action, then you, --purr or --dangerously-purr answer](img/approvals.svg)
 
 ### Auto-approval
 
@@ -193,7 +187,13 @@ Two run-only flags let an approval be answered without asking. Both act in the t
 
 The tools do not know these modes exist: `bash`, `edit_file` and `web_fetch` request approval exactly as before, and each action is still shown and logged. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
 
-The command guard is a pure function from command text to "ask, because …" or "no objection". It splits the text the way a shell would (quotes, pipelines, lists, substitutions, heredocs), looks through wrappers such as `sudo` and nested `bash -c`, and matches each command against a short denylist of well-known destructive operations. Text it cannot split with confidence, and commands whose program name is computed, are asked about. It is a guardrail and not a sandbox: it cannot see what a script, build tool or interpreter does, so `bash` under `--purr` still has no boundary beyond the user's trust in the run. The rules are in [reference.md](reference.md).
+The **command guard** is a pure function from command text to "ask, because …" or "no objection":
+
+- It splits the text the way a shell would (quotes, pipelines, lists, substitutions, heredocs) and looks through wrappers such as `sudo` and nested `bash -c`.
+- It matches each command against a short denylist of well-known destructive operations.
+- Text it cannot split with confidence, and commands whose program name is computed, are asked about.
+
+It is a guardrail and not a sandbox: it cannot see what a script, build tool or interpreter does, so `bash` under `--purr` still has no boundary beyond the user's trust in the run. The rules are in [reference.md](reference.md).
 
 The provider's hosted web search, when enabled, is a different thing: the provider runs it before replying. Mr. Pip only sees that it happened and reports it like a tool call that already finished.
 
@@ -216,19 +216,28 @@ Two record types matter for resuming; the rest are an audit trail:
 - A **turn** record closes each turn with its status and exactly the history items that turn committed.
 - A **compact** record holds the whole history after a `/compact`, and supersedes everything before it.
 
-Resuming replays those records in order to rebuild history, and nothing else. The detailed event records are never reinterpreted, so the log can be as verbose as is useful without becoming a second source of truth. A resumed session must use the same protocol (history is native to one wire format) and must have tools if the original did. It does not inherit an auto-approve mode: the log records which mode a session ran in and who answered each approval, but only the flags of the current run grant authority. `/new` and `/resume` swap the session and the agent's history in place; the system prompt, being outside history, carries over.
+Resuming replays those records in order to rebuild history, and nothing else. The detailed event records are never reinterpreted, so the log can be as verbose as is useful without becoming a second source of truth.
+
+A resumed session:
+
+- must use the same protocol (history is native to one wire format) and must have tools if the original did;
+- does not inherit an auto-approve mode. The log records which mode a session ran in and who answered each approval, but only the flags of the current run grant authority.
+
+`/new` and `/resume` swap the session and the agent's history in place; the system prompt, being outside history, carries over.
 
 ## Stopping: errors, Esc and Ctrl-C
 
 There is one cancellation token per turn, shared by the frontend, the agent, approval waits and running tools. Cancelling does different things depending on where the turn is:
 
-- **Waiting on the model:** the request is dropped. Nothing was committed, so nothing needs undoing.
-- **Waiting on an approval:** the wait resolves as not approved.
-- **Running a tool:** the tool is told, cleans up (a shell command's whole process group is killed), and reports an interrupted result. Calls not yet started get a "not executed" result. The round is still committed whole.
+| Where the turn is | What cancelling does |
+| --- | --- |
+| Waiting on the model | The request is dropped. Nothing was committed, so nothing needs undoing. |
+| Waiting on an approval | The wait resolves as not approved. |
+| Running a tool | The tool is told, cleans up (a shell command's whole process group is killed), and reports an interrupted result. Calls not yet started get a "not executed" result. The round is still committed whole. |
 
 The rule underneath is that dispatch is never abandoned: the frontend signals cancellation and then keeps waiting for the turn to finish. Walking away from a running tool could not truthfully say what happened on disk.
 
-How a turn ends, and what is left behind:
+How a turn ends, and what is left behind (the [history diagram](#the-history-invariant) shows the same commit points):
 
 | Ending | Trigger | History | Chat |
 | --- | --- | --- | --- |
@@ -243,7 +252,14 @@ The last row is a design choice worth noticing: a session log write is treated l
 
 ## Where things flow on screen
 
-Replies go to standard output; tool activity, the spinner, approval prompts, warnings and errors go to standard error. Each tool call is one line naming the tool and its listed inputs (the command, the search pattern, the path or URL), followed by a result line with a status and a count, never the tool's output. With a terminal on both ends the frontend adds a live region (input box, spinner, status bar); without one it degrades to plain prompt-and-reply lines suitable for pipes and scripts. The core does not know which is in use.
+| Stream | What goes there |
+| --- | --- |
+| Standard output | Replies. |
+| Standard error | Tool activity, the spinner, approval prompts, warnings and errors. |
+
+Each tool call is one line naming the tool and its listed inputs (the command, the search pattern, the path or URL), followed by a result line with a status and a count, never the tool's output.
+
+With a terminal on both ends the frontend adds a live region (input box, spinner, status bar); without one it degrades to plain prompt-and-reply lines suitable for pipes and scripts. The core does not know which is in use.
 
 Input arrives from a dedicated thread, as keystrokes on a terminal or whole lines from a pipe, so the chat loop can watch for Esc while a turn runs. Keys typed during a turn edit the *next* message; they can never answer an approval prompt that had not yet appeared.
 
