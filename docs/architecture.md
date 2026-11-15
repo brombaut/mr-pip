@@ -267,7 +267,7 @@ Each tool call is one line naming the tool and its listed inputs (the command, t
 
 With a terminal on both ends the frontend adds a live region (input box, spinner, status bar); without one it degrades to plain prompt-and-reply lines suitable for pipes and scripts. The core does not know which is in use.
 
-Input arrives from a dedicated thread, as keystrokes on a terminal or whole lines from a pipe, so the chat loop can watch for Esc while a turn runs. Keys typed during a turn edit the *next* message; they can never answer an approval prompt that had not yet appeared.
+Input arrives from a dedicated thread, as keystrokes on a terminal or whole lines from a pipe, so the chat loop can watch for Esc while a turn runs. Keys typed during a turn edit the *next* message, and Enter queues it to start when the turn ends; neither the typed keys nor the queue can answer an approval prompt, which reads a fresh line of its own.
 
 ## Where to look in the code
 

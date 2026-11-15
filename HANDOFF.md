@@ -85,6 +85,9 @@ htmd for `web_fetch`. It's
   `chat::command_len` tells the box what to color, `chat::completions` what Tab
   can finish; the matches show in the status bar hint (`idle_hint`, `edit` in
   `src/terminal.rs`). There are no skills in Mr. Pip, so only commands complete.
+- **Queued messages** (#82): Enter mid-turn pushes the editor's line onto
+  `queue` in `run_chat_with_prompts`; the loop pops it instead of drawing the
+  prompt. Esc drops the queue into the editor's history. Terminal only.
 - **Ctrl-C** (#79): on a terminal `main.rs` hands the SIGINT stream to the chat
   loop (`ChatOptions::interrupts`). At the prompt `Editor::interrupt` clears the
   line and a second in a row exits; mid-turn one Ctrl-C still interrupts and

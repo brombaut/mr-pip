@@ -37,7 +37,12 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   Tab does nothing in ordinary text or when nothing matches.
   Keys typed while a turn runs fill the next message
   and appear at its prompt; they can never answer an approval prompt, which
-  starts empty. Replies get markdown styling (#66): headings, bullets (nested ones
+  starts empty. Enter during a turn queues that message (#82): it is shown as
+  `queued: …`, the status bar counts the queue, and each queued message (or
+  slash command) starts by itself, in order, when the turn before it ends,
+  failed turns included. Esc cancels the running turn and drops the rest of the
+  queue; Up recalls the dropped messages. Typing during a turn is not shown
+  until Enter. Replies get markdown styling (#66): headings, bullets (nested ones
   keep their indent, with a marker per level), bold, inline code, fenced
   blocks, `>` quotes, `---` rules, `[text](url)` links (shown as underlined
   text followed by the URL, never hidden behind it) and GitHub tables. A table

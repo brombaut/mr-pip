@@ -15,6 +15,7 @@ use crate::tools::{Approval, Cancellation, ToolEvent};
 use serde_json::Value;
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{self, Write};
 use std::path::Path;
@@ -41,7 +42,7 @@ pub struct ChatOptions {
 /// Status bar hints (#53), by what keys do right now.
 const IDLE_HINT: &str = "/help for commands";
 const LEAVING_HINT: &str = "ctrl+c again to exit";
-const BUSY_HINT: &str = "esc to cancel";
+const BUSY_HINT: &str = "enter to queue · esc to cancel";
 const APPROVAL_HINT: &str = "y/n · esc denies";
 
 /// The status bar's lines: where (model, workspace or tools off, session),
@@ -124,6 +125,16 @@ fn draw_box(
     editor.draw_box(output, &rule, prompt, 2, width, &format!("{rule}\n{bar}"))
 }
 
+/// The message as it stays in scrollback: a plain `> ` line where the box was.
+/// Flushed now: stdout buffers past the newline, and stderr may print next.
+fn echo(editor: &Editor, output: &mut impl Write, prompt: &str, line: &str) -> io::Result<()> {
+    write!(output, "{}", up(editor.box_row()))?;
+    // Later lines of a multi-line message line up after the `> `.
+    let text = display_text(line).replace('\n', "\n  ");
+    writeln!(output, "{CLEAR_LIVE}{prompt}{text}")?;
+    output.flush()
+}
+
 /// Cursor up `rows` rows (none for zero).
 fn up(rows: usize) -> String {
     if rows == 0 {
@@ -190,71 +201,77 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
     };
     // Keystrokes (a terminal) are edited here; whole lines (pipes) pass through.
     let mut editor = Editor::default();
+    // Messages entered while a turn ran (#82), oldest first. Each starts by
+    // itself when the turn before it ends. Approval prompts never read it.
+    let mut queue: VecDeque<String> = VecDeque::new();
     let mut input_open = true;
     let mut first = true;
     let prompt = format!("{}>{} ", style.paint(USER), style.paint(RESET));
     loop {
+        let queued = queue.pop_front();
         if style.tty {
             // A blank line between whatever came last and the next prompt.
             if !first {
                 writeln!(output)?;
             }
-            // Shows anything typed while the last turn ran.
             editor.forget_screen();
-            draw_box(
-                &mut editor,
-                output,
-                style,
-                &prompt,
-                &status_items(agent, options),
-            )?;
-        } else {
-            write!(output, "You: ")?;
-            output.flush()?;
-        }
-        first = false;
-        let line = loop {
-            let item = tokio::select! {
-                biased;
-                _ = &mut shutdown => None,
-                _ = signalled(&mut interrupts) => {
-                    if editor.interrupt() {
-                        break None;
-                    }
-                    draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
-                    continue;
-                }
-                _ = signalled(&mut winch) => {
-                    // Rewrap the box for the new width.
-                    draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
-                    continue;
-                }
-                item = input.recv() => item,
-            };
-            let key = match item.transpose()? {
-                Some(Input::Line(line)) => break Some(line),
-                Some(Input::Key(key)) => key,
-                None => break None,
-            };
-            match edit(&mut editor, key) {
-                Edit::Submit(line) => {
-                    // The box goes; the message stays in scrollback as a plain `> ` line.
-                    // Flushed now: stdout buffers past the newline, and stderr may print next.
-                    write!(output, "{}", up(editor.box_row()))?;
-                    // Later lines of a multi-line message line up after the `> `.
-                    let text = display_text(&line).replace('\n', "\n  ");
-                    writeln!(output, "{CLEAR_LIVE}{prompt}{text}")?;
-                    output.flush()?;
-                    break Some(line);
-                }
-                Edit::Eof => break None,
-                Edit::Continue | Edit::Esc => draw_box(
+            match &queued {
+                // No box: the queued message is shown as if just entered.
+                Some(line) => echo(&editor, output, &prompt, line)?,
+                // Shows anything typed while the last turn ran.
+                None => draw_box(
                     &mut editor,
                     output,
                     style,
                     &prompt,
                     &status_items(agent, options),
                 )?,
+            }
+        } else {
+            write!(output, "You: ")?;
+            output.flush()?;
+        }
+        first = false;
+        let line = if queued.is_some() {
+            queued
+        } else {
+            loop {
+                let item = tokio::select! {
+                    biased;
+                    _ = &mut shutdown => None,
+                    _ = signalled(&mut interrupts) => {
+                        if editor.interrupt() {
+                            break None;
+                        }
+                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
+                        continue;
+                    }
+                    _ = signalled(&mut winch) => {
+                        // Rewrap the box for the new width.
+                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
+                        continue;
+                    }
+                    item = input.recv() => item,
+                };
+                let key = match item.transpose()? {
+                    Some(Input::Line(line)) => break Some(line),
+                    Some(Input::Key(key)) => key,
+                    None => break None,
+                };
+                match edit(&mut editor, key) {
+                    Edit::Submit(line) => {
+                        echo(&editor, output, &prompt, &line)?;
+                        break Some(line);
+                    }
+                    Edit::Eof => break None,
+                    Edit::Continue | Edit::Esc => draw_box(
+                        &mut editor,
+                        output,
+                        style,
+                        &prompt,
+                        &status_items(agent, options),
+                    )?,
+                }
             }
         };
         let Some(line) = line else {
@@ -402,7 +419,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         ending = Ending::Interrupted;
                     }
                     turn = &mut turn => break turn?,
-                    // Keys typed mid-turn edit the next message, unseen until its prompt.
+                    // Keys typed mid-turn edit the next message, unseen until its
+                    // prompt; Enter queues it to start after this turn (#82).
                     item = input.recv(), if input_open && style.tty && !interrupted => match item {
                         // Esc cancels the turn (#40); unlike Ctrl-C, mrpip keeps running.
                         Some(Ok(Input::Key(Key::Esc))) => {
@@ -412,9 +430,19 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 spinner.set((spinner.get().0, "cancelling"));
                             }
                         }
-                        Some(Ok(Input::Key(Key::Enter | Key::Eof))) => {}
                         Some(Ok(Input::Key(key))) => {
-                            edit(&mut editor, key);
+                            if let Edit::Submit(line) = edit(&mut editor, key)
+                                && !line.trim().is_empty()
+                            {
+                                let (_, errors) = &mut *terminal.borrow_mut();
+                                if spinner.get().0 {
+                                    spinner.set((false, spinner.get().1));
+                                    write!(errors, "{CLEAR_LIVE}")?;
+                                }
+                                let text = display_text(&line).replace('\n', "\n          ");
+                                writeln!(errors, "{}  queued: {text}{}", style.paint(DIM), style.paint(RESET))?;
+                                queue.push_back(line);
+                            }
                         }
                         Some(Ok(Input::Line(_))) => {}
                         Some(Err(_)) | None => input_open = false,
@@ -431,7 +459,11 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             started.elapsed().as_secs_f32(),
                             style.paint(RESET),
                         );
-                        let bar = status_bar(style, &items, BUSY_HINT, width());
+                        let hint = match queue.len() {
+                            0 => BUSY_HINT.to_owned(),
+                            queued => format!("{queued} queued · {BUSY_HINT}"),
+                        };
+                        let bar = status_bar(style, &items, &hint, width());
                         write!(errors, "{}", live_prompt("", &line, &bar))?;
                         errors.flush()?;
                         spinner.set((true, spinner.get().1));
@@ -573,6 +605,17 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 } else {
                     writeln!(errors, "cancelled; your message is back in the input line")?;
                 }
+                // Esc stops the work, so nothing queued behind it starts by itself.
+                if !queue.is_empty() {
+                    writeln!(
+                        errors,
+                        "dropped {} queued message(s); Up recalls them",
+                        queue.len()
+                    )?;
+                    for queued in queue.drain(..) {
+                        editor.remember(&queued);
+                    }
+                }
                 errors.flush()?;
                 continue;
             }
@@ -647,6 +690,12 @@ mod tests {
             started: oneshot::Sender<()>,
             dropped: Rc<Cell<bool>>,
         },
+        /// Says it started, then replies once released.
+        Held {
+            started: oneshot::Sender<()>,
+            release: oneshot::Receiver<()>,
+            reply: Box<Step>,
+        },
     }
 
     #[derive(Clone)]
@@ -680,7 +729,20 @@ mod tests {
                 .borrow_mut()
                 .pop_front()
                 .expect("unexpected API call");
+            let step = match step {
+                Step::Held {
+                    started,
+                    release,
+                    reply,
+                } => {
+                    let _ = started.send(());
+                    let _ = release.await;
+                    *reply
+                }
+                step => step,
+            };
             match step {
+                Step::Held { .. } => unreachable!(),
                 Step::Reply(reply) => reply,
                 Step::Pending { started, dropped } => {
                     let _guard = DropFlag(dropped);
@@ -743,6 +805,85 @@ mod tests {
             assert_eq!(idle_hint(&editor), hint, "{typed:?}");
             assert!(matches!(edit(&mut editor, Key::Tab), Edit::Continue));
             assert_eq!(editor.text(), text);
+        }
+    }
+
+    #[tokio::test]
+    async fn enter_during_a_turn_queues_messages_in_order_and_esc_drops_the_rest() {
+        let (started_one, one_started) = oneshot::channel();
+        let (release_one, release) = oneshot::channel();
+        let (started_two, two_started) = oneshot::channel();
+        let client = FakeClient::new([
+            Step::Held {
+                started: started_one,
+                release,
+                reply: Box::new(text_reply("first")),
+            },
+            Step::Pending {
+                started: started_two,
+                dropped: Rc::new(Cell::new(false)),
+            },
+        ]);
+        let mut agent = Agent::new(client.clone(), "test", 100);
+        let (keys, mut input) = mpsc::channel(64);
+        let typed = |keys: &mpsc::Sender<io::Result<Input>>, text: &str| {
+            for c in text.chars() {
+                let key = if c == '\n' { Key::Enter } else { Key::Char(c) };
+                keys.try_send(Ok(Input::Key(key))).unwrap();
+            }
+        };
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        let mut options = ChatOptions {
+            style: Style {
+                tty: true,
+                ..Style::default()
+            },
+            ..ChatOptions::default()
+        };
+        let (_, mut prompts) = mpsc::channel(1);
+        let chat = run_chat_with_prompts(
+            &mut agent,
+            &mut input,
+            &mut prompts,
+            &mut output,
+            &mut errors,
+            pending(),
+            &mut options,
+        );
+        let user = async {
+            typed(&keys, "one\n");
+            one_started.await.unwrap();
+            // Two messages while the first turn runs; a blank Enter queues nothing.
+            typed(&keys, "two\n\nthree\n");
+            while keys.capacity() < keys.max_capacity() {
+                tokio::task::yield_now().await;
+            }
+            release_one.send(()).unwrap();
+            // "two" started by itself; Esc cancels it, then input ends.
+            two_started.await.unwrap();
+            keys.try_send(Ok(Input::Key(Key::Esc))).unwrap();
+            drop(keys);
+        };
+        let (result, ()) = tokio::join!(chat, user);
+        result.unwrap();
+        let requests = client.requests.borrow();
+        // "three" never reached the model: a third request would have panicked.
+        assert_eq!(requests.len(), 2);
+        assert_eq!(
+            requests[1].input.last(),
+            Some(&crate::api::user_message("two"))
+        );
+        let (output, errors) = (
+            String::from_utf8(output).unwrap(),
+            String::from_utf8(errors).unwrap(),
+        );
+        assert!(output.contains("> two\n"), "{output:?}");
+        for expected in [
+            "queued: two\n",
+            "queued: three\n",
+            "dropped 1 queued message(s); Up recalls them",
+        ] {
+            assert!(errors.contains(expected), "{expected}: {errors:?}");
         }
     }
 
