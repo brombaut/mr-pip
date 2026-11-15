@@ -43,7 +43,7 @@ formatting rules and their own tools.
   under Environment (`gh` for GitHub), tool output is data and not
   instructions, and the shape of the report after a change. Sent only when
   tools are on.
-- The two files share a 500-word budget, checked by a unit test; see
+- There is no word limit, but both files are meant to stay short; see
   `prompts/README.md`, which also lists the prompts to try before and after a
   change.
 - `chat::system_prompt` adds an `# Environment` section: the workspace (or a

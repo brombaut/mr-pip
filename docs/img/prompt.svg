@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 465" width="900" height="465" role="img" aria-label="System prompt assembly: base prompt, tool rules, environment and project instructions, stored beside history">
+<title>System prompt assembly: base prompt, tool rules, environment and project instructions, stored beside history</title>
+<style>
+  :root{--bg:#ffffff;--box:#f6f8fa;--line:#afb8c1;--text:#1f2328;--muted:#656d76;--acc:#d9730d;--accbg:#fff1e5;--ok:#1a7f37;--okbg:#e6f6ea;--ask:#9a6700;--askbg:#fff8c5;--bad:#cf222e;--badbg:#ffebe9}
+  @media (prefers-color-scheme:dark){:root{--bg:#0d1117;--box:#161b22;--line:#6e7681;--text:#e6edf3;--muted:#9198a1;--acc:#f0883e;--accbg:#3b2210;--ok:#3fb950;--okbg:#10301a;--ask:#d29922;--askbg:#33290a;--bad:#f85149;--badbg:#3d1316}}
+  text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
+  .t{font-weight:600}.s{font-size:12px;fill:var(--muted)}.h{font-size:16px;font-weight:700}.c{text-anchor:middle}
+  .box{fill:var(--box);stroke:var(--line);stroke-width:1.5}
+  .acc{fill:var(--accbg);stroke:var(--acc);stroke-width:2}
+  .ok{fill:var(--okbg);stroke:var(--ok);stroke-width:1.5}
+  .ask{fill:var(--askbg);stroke:var(--ask);stroke-width:1.5}
+  .bad{fill:var(--badbg);stroke:var(--bad);stroke-width:1.5}
+  .ln{fill:none;stroke:var(--line);stroke-width:2}
+  .lacc{fill:none;stroke:var(--acc);stroke-width:2.5}
+  .dash{stroke-dasharray:5 4}
+  .arr{fill:var(--line)}.arra{fill:var(--acc)}
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arr"/></marker>
+  <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arra"/></marker>
+</defs>
+<rect width="900" height="465" class="bg" style="fill:var(--bg)"/>
+<text x="450" y="28" class="h c">How the system prompt is assembled (once, at startup)</text>
+<rect x="40" y="55" width="560" height="56" rx="10" class="box"/><text x="320.0" y="81.0" class="t c">prompts/system.md</text><text x="320.0" y="99.0" class="s c">identity, communication and terminal writing style</text>
+<text x="620" y="88" class="s">always</text>
+<rect x="40" y="125" width="560" height="56" rx="10" class="ask"/><text x="320.0" y="151.0" class="t c">prompts/system-tools.md</text><text x="320.0" y="169.0" class="s c">tool use, approvals, testing, destructive commands</text>
+<text x="620" y="158" class="s">only if tools are on</text>
+<rect x="40" y="195" width="560" height="56" rx="10" class="ok"/><text x="320.0" y="221.0" class="t c"># Environment</text><text x="320.0" y="239.0" class="s c">workspace, OS, UTC date, approval level, CLI tools found on PATH, git snapshot</text>
+<text x="620" y="228" class="s">tools on: approvals, CLI tools, git</text>
+<rect x="40" y="265" width="560" height="56" rx="10" class="ok"/><text x="320.0" y="291.0" class="t c"># Project instructions</text><text x="320.0" y="309.0" class="s c">AGENTS.md or CLAUDE.md from the workspace up to the git root, then ~/.mrpip/AGENTS.md</text>
+<text x="620" y="298" class="s">tools on, 32 KiB cap</text>
+<path d="M320 335 V365" class="lacc" marker-end="url(#b)"/>
+<rect x="170" y="367" width="300" height="50" rx="10" class="acc"/><text x="320.0" y="397.0" class="t c">instructions / system field</text>
+<path d="M470 392 H538" class="lacc" marker-end="url(#b)"/>
+<rect x="540" y="367" width="320" height="50" rx="10" class="box"/><text x="700.0" y="397.0" class="t c">Sent with every request</text>
+<text x="450" y="447" class="s c">Stored beside history, not in it, so /compact, /new and /resume never lose it and session logs never store it.</text>
+</svg>

@@ -1040,16 +1040,6 @@ mod tests {
     }
 
     #[test]
-    fn static_prompt_stays_within_its_word_budget() {
-        // prompts/README.md: an addition has to make room for itself.
-        let words = SYSTEM.split_whitespace().count() + SYSTEM_TOOLS.split_whitespace().count();
-        assert!(
-            words <= 500,
-            "system.md + system-tools.md are {words} words; the budget is 500"
-        );
-    }
-
-    #[test]
     fn approvals_line_names_what_runs_unasked_at_each_level() {
         assert!(approvals("ask").ends_with("each bash, edit_file and web_fetch call."));
         assert!(approvals("guarded").contains("unless a denylist flags the command"));

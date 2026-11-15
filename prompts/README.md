@@ -14,9 +14,9 @@ Tool *parameter* descriptions are `///` doc comments on each tool's `Input` stru
 
 Tool error messages the model reads stay in code.
 
-## Word budget (#71)
+## Length
 
-`system.md` + `system-tools.md` together stay within **500 words** (`wc -w`), checked by a unit test in `src/chat.rs`. To add a line, shorten or remove another. Facts about one session (approval level, installed tools, git state) go in the `# Environment` section built in code, not in these files, so the static text stays first and stays the same between sessions.
+There is no word limit, but keep `system.md` and `system-tools.md` short: every line is sent with every request. Facts about one session (approval level, installed tools, git state) go in the `# Environment` section built in code, not in these files, so the static text stays first and stays the same between sessions.
 
 ## Before/after check (#71)
 

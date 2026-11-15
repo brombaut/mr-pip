@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 575" width="900" height="575" role="img" aria-label="Tool-call approval flow: read-only tools run, others show the action and wait for an answer from you, --purr or --dangerously-purr">
+<title>Tool-call approval flow: read-only tools run, others show the action and wait for an answer from you, --purr or --dangerously-purr</title>
+<style>
+  :root{--bg:#ffffff;--box:#f6f8fa;--line:#afb8c1;--text:#1f2328;--muted:#656d76;--acc:#d9730d;--accbg:#fff1e5;--ok:#1a7f37;--okbg:#e6f6ea;--ask:#9a6700;--askbg:#fff8c5;--bad:#cf222e;--badbg:#ffebe9}
+  @media (prefers-color-scheme:dark){:root{--bg:#0d1117;--box:#161b22;--line:#6e7681;--text:#e6edf3;--muted:#9198a1;--acc:#f0883e;--accbg:#3b2210;--ok:#3fb950;--okbg:#10301a;--ask:#d29922;--askbg:#33290a;--bad:#f85149;--badbg:#3d1316}}
+  text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
+  .t{font-weight:600}.s{font-size:12px;fill:var(--muted)}.h{font-size:16px;font-weight:700}.c{text-anchor:middle}
+  .box{fill:var(--box);stroke:var(--line);stroke-width:1.5}
+  .acc{fill:var(--accbg);stroke:var(--acc);stroke-width:2}
+  .ok{fill:var(--okbg);stroke:var(--ok);stroke-width:1.5}
+  .ask{fill:var(--askbg);stroke:var(--ask);stroke-width:1.5}
+  .bad{fill:var(--badbg);stroke:var(--bad);stroke-width:1.5}
+  .ln{fill:none;stroke:var(--line);stroke-width:2}
+  .lacc{fill:none;stroke:var(--acc);stroke-width:2.5}
+  .dash{stroke-dasharray:5 4}
+  .arr{fill:var(--line)}.arra{fill:var(--acc)}
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arr"/></marker>
+  <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arra"/></marker>
+</defs>
+<rect width="900" height="575" class="bg" style="fill:var(--bg)"/>
+<text x="450" y="28" class="h c">What happens when the model calls a tool</text>
+<rect x="330" y="50" width="240" height="48" rx="10" class="acc"/><text x="450.0" y="79.0" class="t c">Tool call from the model</text>
+<path d="M450 120 L560 160 L450 200 L340 160 z" class="box"/><text x="450" y="158" class="t c">Read-only tool?</text>
+<text x="450" y="175" class="s c">read_file list_files code_search</text>
+<rect x="40" y="135" width="220" height="56" rx="10" class="ok"/><text x="150.0" y="161.0" class="t c">Run without asking</text><text x="150.0" y="179.0" class="s c">paths confined to the workspace</text>
+<path d="M450 98 V118" class="ln" marker-end="url(#a)"/>
+<path d="M340 160 H262" class="ln" marker-end="url(#a)"/>
+<text x="300" y="152" class="s c">yes</text>
+<path d="M450 200 V232" class="ln" marker-end="url(#a)"/>
+<text x="462" y="220" class="s">no: bash, edit_file, web_fetch</text>
+<rect x="310" y="232" width="280" height="52" rx="10" class="ask"/><text x="450.0" y="256.0" class="t c">Show the exact action</text><text x="450.0" y="274.0" class="s c">the command, the diff, or the URL</text>
+<path d="M450 284 V306" class="ln" marker-end="url(#a)"/>
+<path d="M450 306 L580 346 L450 386 L320 346 z" class="box"/><text x="450" y="344" class="t c">Who answers?</text>
+<text x="450" y="361" class="s c">flag chosen at startup</text>
+<rect x="30" y="320" width="230" height="52" rx="10" class="box"/><text x="145.0" y="344.0" class="t c">default: ask you</text><text x="145.0" y="362.0" class="s c">only y or yes approves</text>
+<rect x="640" y="300" width="230" height="64" rx="10" class="box"/><text x="755.0" y="330.0" class="t c">--purr</text><text x="755.0" y="348.0" class="s c">edits, fetches: auto. bash: guard first</text>
+<rect x="640" y="380" width="230" height="52" rx="10" class="bad"/><text x="755.0" y="404.0" class="t c">--dangerously-purr</text><text x="755.0" y="422.0" class="s c">everything auto, nothing checked</text>
+<path d="M320 346 H262" class="ln" marker-end="url(#a)"/>
+<path d="M580 346 H638" class="ln" marker-end="url(#a)"/>
+<text x="609" y="338" class="s c">purr</text>
+<path d="M580 346 L610 346 V406 H638" class="ln" marker-end="url(#a)"/>
+<path d="M755 454 L835 484 L755 514 L675 484 z" class="box"/><text x="755" y="482" class="t c">Guard</text>
+<text x="755" y="499" class="s c">objects?</text>
+<path d="M755 364 V452" class="ln" marker-end="url(#a)"/>
+<rect x="330" y="470" width="280" height="52" rx="10" class="ok"/><text x="470.0" y="494.0" class="t c">Approved: logged, then run</text><text x="470.0" y="512.0" class="s c">the log records who answered</text>
+<rect x="30" y="470" width="250" height="52" rx="10" class="bad"/><text x="155.0" y="494.0" class="t c">Not approved</text><text x="155.0" y="512.0" class="s c">model is told, nothing runs</text>
+<path d="M675 484 H612" class="ln" marker-end="url(#a)"/>
+<text x="645" y="476" class="s c">no</text>
+<path d="M835 484 H880 V344 H872" class="ln dash" marker-end="url(#a)"/>
+<text x="884" y="420" class="s">ask</text>
+<path d="M145 372 V468" class="ln" marker-end="url(#a)"/>
+<text x="158" y="430" class="s">n, Esc, no input</text>
+<path d="M240 372 C240 420 330 420 380 468" class="ln" marker-end="url(#a)"/>
+<text x="300" y="414" class="s c">y</text>
+<text x="450" y="556" class="s c">Anything unclear fails closed: no handler, closed channel, cancelled turn or vanished terminal all mean "not approved".</text>
+</svg>
