@@ -12,7 +12,7 @@ A system-design tour of Mr. Pip: the parts, what each is responsible for, what s
 1. **You** type a message.
 2. The **agent** stages it with the conversation so far and sends that to the model.
 3. The **model** either answers with text (the turn is done) or asks for tools.
-4. A **tool round** runs the calls in order. Read-only tools run at once; `bash`, `edit_file` and `web_fetch` show the exact action and wait for a yes (see [Tools and authorization](#tools-and-authorization)).
+4. A **tool round** runs the calls in order. Read-only tools run at once; `bash`, `edit_file`, `web_fetch` and `remember` show the exact action and wait for a yes (see [Tools and authorization](#tools-and-authorization)).
 5. The **results** are committed to history and the model is asked again. This repeats until it answers.
 
 The same cycle as a still:
@@ -163,7 +163,7 @@ Tools fall into two groups with different trust.
 | Group | Tools | What holds them |
 | --- | --- | --- |
 | **Read-only** | `read_file`, `list_files`, `code_search` | Confinement. They run without asking, but paths are resolved beneath the pinned workspace directory, by the kernel, refusing symlinks and `..`. A path that would leave the workspace cannot be opened, whatever the model asks for. |
-| **Ask first** | `bash`, `edit_file`, `web_fetch` | Approval. Each builds the exact text of what it is about to do (the command, the diff, the URL), requests approval, and acts only on an explicit yes. |
+| **Ask first** | `bash`, `edit_file`, `web_fetch`, `remember` | Approval. Each builds the exact text of what it is about to do (the command, the diff, the URL, the note and its file), requests approval, and acts only on an explicit yes. |
 
 For `bash`, approval is the *only* boundary: the workspace is the command's working directory, not a sandbox. `web_fetch` asks even though it only reads, because a fetched URL is a way for content to leave the machine.
 
@@ -184,6 +184,8 @@ Two run-only flags let an approval be answered without asking. Both act in the t
 | --- | --- |
 | `--purr` | Edits and web fetches are approved unasked. A `bash` command is first passed to the **command guard**; if the guard has no objection it is approved unasked, otherwise the user is asked as usual, with the guard's reason shown. |
 | `--dangerously-purr` | Every prompt is approved unasked. Nothing is checked. |
+
+`remember` is the exception under both flags: a note to memory is always asked about (#60).
 
 The tools do not know these modes exist: `bash`, `edit_file` and `web_fetch` request approval exactly as before, and each action is still shown and logged. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
 
@@ -243,8 +245,8 @@ How a turn ends, and what is left behind (the [history diagram](#the-history-inv
 | --- | --- | --- | --- |
 | Reply | Model answered | Turn committed | Continues |
 | Failed | API or validation error | Complete tool rounds so far are kept; a failure on the first request leaves no trace | Error shown; continues |
-| Cancelled, nothing changed | Esc, before `bash` or `edit_file` ran | Turn removed entirely; the message is put back in the input line | Continues |
-| Cancelled, something changed | Esc, after `bash` or `edit_file` ran (or may have) | Kept, so the model knows what it did | Continues |
+| Cancelled, nothing changed | Esc, before `bash`, `edit_file` or `remember` ran | Turn removed entirely; the message is put back in the input line | Continues |
+| Cancelled, something changed | Esc, after `bash`, `edit_file` or `remember` ran (or may have) | Kept, so the model knows what it did | Continues |
 | Interrupted | Ctrl-C | Whatever was committed is logged | Exits after cleanup |
 | Write failure | The log or the display can't be written | Turn is cancelled and settled | Stops with the error |
 

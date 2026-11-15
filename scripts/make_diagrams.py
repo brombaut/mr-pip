@@ -241,8 +241,8 @@ def layers():
     d.node(32, 462, 180, 72, "Model client", "one HTTP call", "wire")
     d.node(244, 462, 180, 72, "Tool registry", "validate, dispatch", "bolt")
     d.add('<rect x="460" y="450" width="344" height="96" rx="14" class="panel"/>')
-    d.node(472, 462, 154, 72, "Read-only", "read, list, search", "eye", "green")
-    d.node(638, 462, 154, 72, "Ask first", "bash, edit, fetch", "shield", "amber")
+    d.node(472, 462, 154, 72, "Read-only", "held by confinement", "eye", "green")
+    d.node(638, 462, 154, 72, "Ask first", "act only on a yes", "shield", "amber")
     d.node(32, 574, 180, 48, "Inference service", icon="cloud", panel=True)
     d.node(472, 574, 320, 48, "Workspace (pinned directory)", icon="folder", panel=True)
     d.edge([(140, 222), (140, 254)])
@@ -270,20 +270,21 @@ def layers():
 def approvals():
     d = D(656, "When the model calls a tool", "Read-only tools just run. Everything else needs a yes for that exact action.",
           "Tool-call approval. Read-only tools (read_file, list_files, code_search) run without a question, confined "
-          "to the workspace. bash, edit_file and web_fetch ask first: by default you answer, and only y or yes "
-          "approves. With --purr, edits and fetches are approved automatically, and bash too unless the command "
-          "guard objects, in which case you are asked. With --dangerously-purr everything is approved and nothing "
-          "is checked. Anything not approved does not run and the model is told.")
+          "to the workspace. bash, edit_file, web_fetch and remember ask first: by default you answer, and only y or "
+          "yes approves. With --purr, edits and fetches are approved automatically, and bash too unless the command "
+          "guard objects, in which case you are asked. With --dangerously-purr everything except remember is "
+          "approved and nothing is checked. remember always asks you. Anything not approved does not run and the "
+          "model is told.")
     d.node(340, 96, 200, 48, "Tool call", icon="model", role="purple", center=True)
     d.edge([(440, 144), (440, 164), (270, 164), (270, 184)])
     d.edge([(440, 144), (440, 164), (718, 164), (718, 184)])
-    d.node(140, 184, 260, 72, "Asks first", "bash, edit_file, web_fetch", "shield", "amber")
+    d.node(140, 184, 260, 72, "Asks first", "bash, edit_file, web_fetch, remember", "shield", "amber")
     d.node(588, 184, 260, 72, "Read-only", "read_file, list_files, code_search", "eye", "green")
     d.edge([(270, 256), (270, 296)])
     d.panel(32, 296, 720, 164, "WHO ANSWERS", "The exact command, diff or URL is shown and the answer is logged, whoever gives it.")
-    d.node(48, 360, 200, 88, "You", ["the default:", "asked for every action"], "user", "blue")
+    d.node(48, 360, 200, 88, "You", ["asked by default,", "and always for remember"], "user", "blue")
     d.node(376, 360, 172, 88, "--purr", ["edits, fetches: yes", "bash: ask the guard"], "flag", mono=True)
-    d.node(564, 360, 172, 88, "--dangerously-purr", ["always yes,", "nothing is checked"], mono=True, role="red")
+    d.node(564, 360, 172, 88, "--dangerously-purr", ["yes, except remember;", "nothing is checked"], mono=True, role="red")
     d.edge([(376, 404), (248, 404)], "amber", dash=True)
     d.text(312, 394, "guard objects", "si m")
     d.text(312, 422, "or can't parse", "s m")
@@ -347,7 +348,7 @@ def history():
           "copy, so an error or Esc leaves history untouched. During a tool round the reply and its calls are also "
           "only staged. Once every call has a result, the message, the reply with its calls and the results are "
           "committed together. The final text reply is committed when it arrives. After Esc, the turn is kept if "
-          "bash or edit_file ran, otherwise it is removed and the message returns to the input line.")
+          "bash, edit_file or remember ran, otherwise it is removed and the message returns to the input line.")
     X = [236, 318, 400, 498, 580]
     CW = [76, 76, 92, 76, 60]
     NAMES = ["earlier", "message", "reply + calls", "results", "reply"]
@@ -387,7 +388,7 @@ def history():
     d.add('<rect x="32" y="504" width="816" height="56" rx="10" class="panel"/>')
     d.add('<rect x="48" y="522" width="34" height="20" rx="5" class="card"/>')
     d.text(65, 536, "Esc", "si m")
-    d.text(94, 527, "After Esc, the turn is kept if bash or edit_file ran (or may have), so the model knows what it did.", "si")
+    d.text(94, 527, "After Esc, the turn is kept if bash, edit_file or remember ran (or may have), so the model knows.", "si")
     d.text(94, 545, "Otherwise the whole turn is removed and your message goes back to the input line.", "si")
     return d
 
