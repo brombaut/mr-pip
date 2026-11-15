@@ -2,9 +2,28 @@
 
 A system-design tour of Mr. Pip: the parts, what each is responsible for, what state each owns, and how a turn moves through them. It is for understanding the design, not for looking up behavior; exact limits, flags and formats are in [reference.md](reference.md).
 
+## In 60 seconds
+
+![Animated: a Mr. Pip turn, from typed message through the model, approval and a tool, back to the model and a reply](img/cycle.gif)
+
+![Flow of one turn: you, agent, model, then either a reply or a tool round that loops back](img/agent-loop.svg)
+
+1. You type a message. The agent adds it to the conversation and asks the model.
+2. The model either answers (done) or asks for tools.
+3. Read-only tools run at once. `bash`, `edit_file` and `web_fetch` show the exact action and wait for a yes (see [Tools and authorization](#tools-and-authorization)).
+4. The results go back to the model, and it is asked again. This repeats until it answers.
+5. Everything is appended to a session log, and Esc cancels the turn at any point.
+
+The rest of this page goes deeper on each part.
+
 ## The shape of it
 
 Mr. Pip is one process with one conversation. A person types a message; the model answers, possibly after asking for tools to be run on its behalf; everything is appended to a log as it happens. There is no server, no background work, and no state the provider keeps for us: each inference request carries the whole conversation.
+
+![Layered architecture: terminal frontend, chat rules, agent, then model client and tool registry](img/layers.svg)
+
+<details>
+<summary>Detailed wiring (Mermaid)</summary>
 
 ```mermaid
 flowchart TB
@@ -43,7 +62,9 @@ flowchart TB
     chat -. "prompt / answer" .-> term
 ```
 
-The dotted lines are the approval path. Normally the terminal answers a prompt by asking the user; with an auto-approve flag it may answer on the user's behalf (see [Auto-approval](#auto-approval)).
+</details>
+
+In the detailed diagram, the dotted lines are the approval path. Normally the terminal answers a prompt by asking the user; with an auto-approve flag it may answer on the user's behalf (see [Auto-approval](#auto-approval)).
 
 Three layers, each knowing only about the one below it:
 
@@ -65,7 +86,7 @@ Startup is a straight line, ordered so that authority is fixed before anything t
 2. **Tools and their authority.** If tools are on (the default with the Responses protocol), the registry is built and each tool is registered against the workspace. The workspace directory is opened and *pinned* here, once: the file tools hold that open directory for the life of the process rather than re-resolving a path on every call. The approval channel is created at the same time and handed to the tools as their only way to ask the user anything.
 3. **Credentials.** Only now are the endpoint, key and model required and checked.
 4. **Session.** A new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)). The log's first line is the active settings, never the key.
-5. **Agent.** A client for the configured protocol and an agent around it. The system prompt is assembled once: the base prompt, the tool rules if tools are on, the environment (workspace, OS, date), a one-time git snapshot, and any project instruction files found between the workspace and its git root. It is stored beside history, not in it, so clearing, compacting or resuming a conversation never loses it.
+5. **Agent.** A client for the configured protocol and an agent around it. The system prompt is assembled once (diagram in [system-prompts.md](system-prompts.md#what-mr-pip-does)): the base prompt, the tool rules if tools are on, the environment (workspace, OS, date), a one-time git snapshot, and any project instruction files found between the workspace and its git root. It is stored beside history, not in it, so clearing, compacting or resuming a conversation never loses it.
 6. **Terminal.** The interrupt handler is registered, the terminal goes into raw mode if it is one, an input thread starts, and the chat loop begins.
 
 Two protocols are supported, chosen by configuration. They are wire formats, not providers: any server speaking one of them works. History is kept in Responses-shaped items in both cases; the Anthropic client translates on the way out and back and is text-only, so tools require the Responses protocol.
@@ -156,6 +177,8 @@ Approval travels on a channel that crosses the core/frontend boundary:
 - The decision is logged alongside the action it answers and who made it (the user, or a flag), then delivered to the waiting tool.
 
 The path fails closed at every step: no confirmation handler, a closed channel, a cancelled turn, or a frontend that goes away all resolve to "not approved", and the tool reports that to the model without acting. If the tool stops waiting, its prompt is invalidated, so a late answer can never approve something.
+
+![Approval flow: read-only tools run; others show the action, then you, --purr or --dangerously-purr answer](img/approvals.svg)
 
 ### Auto-approval
 

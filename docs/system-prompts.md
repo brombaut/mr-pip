@@ -34,6 +34,8 @@ formatting rules and their own tools.
 
 ## What Mr. Pip does
 
+![System prompt assembly: base prompt, tool rules, environment and project instructions, stored beside history](img/prompt.svg)
+
 - `prompts/system.md`: identity and communication, including the terminal
   writing style (#71): the answer in the first line, length matched to the
   request, plain formatting, no filler, one question when blocked. Always sent.

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 575" width="900" height="575" role="img" aria-label="Tool-call approval flow: read-only tools run, others show the action and wait for an answer from you, --purr or --dangerously-purr">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 575" width="940" height="575" role="img" aria-label="Tool-call approval flow: read-only tools run, others show the action and wait for an answer from you, --purr or --dangerously-purr">
 <title>Tool-call approval flow: read-only tools run, others show the action and wait for an answer from you, --purr or --dangerously-purr</title>
 <style>
   :root{--bg:#ffffff;--box:#f6f8fa;--line:#afb8c1;--text:#1f2328;--muted:#656d76;--acc:#d9730d;--accbg:#fff1e5;--ok:#1a7f37;--okbg:#e6f6ea;--ask:#9a6700;--askbg:#fff8c5;--bad:#cf222e;--badbg:#ffebe9}
@@ -19,7 +19,7 @@
   <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arr"/></marker>
   <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" class="arra"/></marker>
 </defs>
-<rect width="900" height="575" class="bg" style="fill:var(--bg)"/>
+<rect width="940" height="575" class="bg" style="fill:var(--bg)"/>
 <text x="450" y="28" class="h c">What happens when the model calls a tool</text>
 <rect x="330" y="50" width="240" height="48" rx="10" class="acc"/><text x="450.0" y="79.0" class="t c">Tool call from the model</text>
 <path d="M450 120 L560 160 L450 200 L340 160 z" class="box"/><text x="450" y="158" class="t c">Read-only tool?</text>
@@ -34,25 +34,20 @@
 <path d="M450 284 V306" class="ln" marker-end="url(#a)"/>
 <path d="M450 306 L580 346 L450 386 L320 346 z" class="box"/><text x="450" y="344" class="t c">Who answers?</text>
 <text x="450" y="361" class="s c">flag chosen at startup</text>
-<rect x="30" y="320" width="230" height="52" rx="10" class="box"/><text x="145.0" y="344.0" class="t c">default: ask you</text><text x="145.0" y="362.0" class="s c">only y or yes approves</text>
-<rect x="640" y="300" width="230" height="64" rx="10" class="box"/><text x="755.0" y="330.0" class="t c">--purr</text><text x="755.0" y="348.0" class="s c">edits, fetches: auto. bash: guard first</text>
-<rect x="640" y="380" width="230" height="52" rx="10" class="bad"/><text x="755.0" y="404.0" class="t c">--dangerously-purr</text><text x="755.0" y="422.0" class="s c">everything auto, nothing checked</text>
-<path d="M320 346 H262" class="ln" marker-end="url(#a)"/>
-<path d="M580 346 H638" class="ln" marker-end="url(#a)"/>
-<text x="609" y="338" class="s c">purr</text>
-<path d="M580 346 L610 346 V406 H638" class="ln" marker-end="url(#a)"/>
-<path d="M755 454 L835 484 L755 514 L675 484 z" class="box"/><text x="755" y="482" class="t c">Guard</text>
-<text x="755" y="499" class="s c">objects?</text>
-<path d="M755 364 V452" class="ln" marker-end="url(#a)"/>
-<rect x="330" y="470" width="280" height="52" rx="10" class="ok"/><text x="470.0" y="494.0" class="t c">Approved: logged, then run</text><text x="470.0" y="512.0" class="s c">the log records who answered</text>
-<rect x="30" y="470" width="250" height="52" rx="10" class="bad"/><text x="155.0" y="494.0" class="t c">Not approved</text><text x="155.0" y="512.0" class="s c">model is told, nothing runs</text>
-<path d="M675 484 H612" class="ln" marker-end="url(#a)"/>
-<text x="645" y="476" class="s c">no</text>
-<path d="M835 484 H880 V344 H872" class="ln dash" marker-end="url(#a)"/>
-<text x="884" y="420" class="s">ask</text>
-<path d="M145 372 V468" class="ln" marker-end="url(#a)"/>
-<text x="158" y="430" class="s">n, Esc, no input</text>
-<path d="M240 372 C240 420 330 420 380 468" class="ln" marker-end="url(#a)"/>
-<text x="300" y="414" class="s c">y</text>
+<rect x="650" y="296" width="240" height="64" rx="10" class="box"/><text x="770" y="324" class="t c">--purr</text><text x="770" y="342" class="s c">edits, fetches: auto</text><text x="770" y="357" class="s c" style="font-size:11px">bash: guard ok = auto, else asks you</text>
+<rect x="650" y="384" width="240" height="52" rx="10" class="bad"/><text x="770" y="408" class="t c">--dangerously-purr</text><text x="770" y="426" class="s c">everything auto, nothing checked</text>
+<rect x="30" y="320" width="220" height="52" rx="10" class="box"/><text x="140" y="344" class="t c">default: ask you</text><text x="140" y="362" class="s c">only y or yes approves</text>
+<path d="M320 346 H252" class="ln" marker-end="url(#a)"/>
+<rect x="330" y="470" width="280" height="52" rx="10" class="ok"/><text x="470" y="494" class="t c">Approved: logged, then run</text><text x="470" y="512" class="s c">the log records who answered</text>
+<rect x="30" y="470" width="220" height="52" rx="10" class="bad"/><text x="140" y="494" class="t c">Not approved</text><text x="140" y="512" class="s c">model is told, nothing runs</text>
+<path d="M140 372 V468" class="ln" marker-end="url(#a)"/>
+<text x="152" y="425" class="s">n, Esc, no input</text>
+<path d="M230 372 C240 430 330 430 370 468" class="ln" marker-end="url(#a)"/>
+<text x="300" y="420" class="s c">y</text>
+<path d="M580 346 H614 V326 H648" class="ln" marker-end="url(#a)"/>
+<path d="M614 346 V410 H648" class="ln" marker-end="url(#a)"/>
+<path d="M890 326 H916 V450 H470 V468" class="ln" marker-end="url(#a)"/>
+<path d="M890 410 H916" class="ln"/>
+<text x="700" y="438" class="s c">auto-approved: still shown and logged</text>
 <text x="450" y="556" class="s c">Anything unclear fails closed: no handler, closed channel, cancelled turn or vanished terminal all mean "not approved".</text>
 </svg>

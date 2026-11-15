@@ -13,6 +13,12 @@
 
 The real Pip is a ginger cat with one eye, firm opinions, and no interest in your deadlines. His namesake is a barebones agent harness that lives in your terminal. It reads your code, searches it, runs commands and edits files, and it asks before doing anything with claws.
 
+## How he works
+
+![A Mr. Pip turn: you type, the model replies, tools run after approval, the model answers](docs/img/cycle.gif)
+
+The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md).
+
 ## What he can do
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.

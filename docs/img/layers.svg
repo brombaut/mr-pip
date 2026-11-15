@@ -52,7 +52,6 @@
 <path d="M440 458 H478" class="ln" marker-end="url(#a)"/>
 <path d="M573 486 V518" class="ln" marker-end="url(#a)"/>
 <path d="M772 486 V518" class="ln" marker-end="url(#a)"/>
-<path d="M345 458 H441" class="ln" marker-end="url(#a)"/>
-<path d="M440 458 H478" class="ln" marker-end="url(#a)"/>
+<path d="M460 458 V408 H772 V428" class="ln" marker-end="url(#a)"/>
 <text x="450" y="596" class="s c">Each layer only knows about the one below it. Approval requests travel back up from the tools to the terminal (see approvals diagram).</text>
 </svg>
