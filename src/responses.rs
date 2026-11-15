@@ -269,6 +269,11 @@ fn translate_response(response: Wire, tools_enabled: bool) -> Result<Response, A
     let mut call_ids = HashSet::new();
     for item in &response.output {
         if item["type"] == "function_call" {
+            if status == "incomplete" {
+                return Err(ApiError::InvalidResponse(
+                    "the model hit the output limit (max_tokens) while writing a tool call; send the message again",
+                ));
+            }
             let call = function_call(item)?;
             if !tools_enabled || status != "completed" || !call_ids.insert(call.call_id) {
                 return Err(ApiError::InvalidResponse(
