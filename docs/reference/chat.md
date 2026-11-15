@@ -31,7 +31,10 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   terminal reports it (mrpip asks for xterm modifyOtherKeys; inside tmux that
   needs `extended-keys on`), Alt+Enter, or `\` then Enter, which works anywhere.
   A known slash command is colored as soon as its name is complete (#81);
-  without color the text is unchanged and the `/` marks it.
+  without color the text is unchanged and the `/` marks it. While a command
+  name is being typed (a `/` and letters, nothing after), the status bar lists
+  the commands that match and Tab inserts the first, followed by a space (#80).
+  Tab does nothing in ordinary text or when nothing matches.
   Keys typed while a turn runs fill the next message
   and appear at its prompt; they can never answer an approval prompt, which
   starts empty. Replies get markdown styling (#66): headings, bullets (nested ones

@@ -45,6 +45,8 @@ pub enum Key {
     End,
     /// Ctrl-U: clear the line.
     Clear,
+    /// Completes a slash command (#80); the chat loop handles it.
+    Tab,
     /// Ctrl-D: end of input when the line is empty.
     Eof,
     Esc,
@@ -142,6 +144,7 @@ fn decode(
         0x0e => Key::Down,
         0x15 => Key::Clear,
         0x04 => Key::Eof,
+        b'\t' => Key::Tab,
         0x1b if !pending() => Key::Esc,
         0x1b => {
             let Some(kind) = byte()? else { return Ok(None) };
@@ -609,7 +612,7 @@ mod tests {
     #[test]
     fn decodes_keys_sequences_utf8_and_a_lone_esc() {
         assert_eq!(
-            keys("aé\x1b[A\x1b[3~\x1bOH\x7f\r\x04\x15\x01\x1b".as_bytes()),
+            keys("aé\x1b[A\x1b[3~\x1bOH\x7f\r\x04\x15\x01\t\x1b".as_bytes()),
             [
                 Key::Char('a'),
                 Key::Char('é'),
@@ -621,6 +624,7 @@ mod tests {
                 Key::Eof,
                 Key::Clear,
                 Key::Home,
+                Key::Tab,
                 Key::Esc,
             ]
         );

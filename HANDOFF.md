@@ -81,6 +81,10 @@ htmd for `web_fetch`. It's
   ISIG kept, restored on drop) plus `spawn_keys` deliver `Input::Key`s; the chat
   loop owns an `Editor` and draws it. Pipes and tests send `Input::Line`. Keys
   typed mid-turn edit the next message; approvals use a fresh editor.
+- **Command input** (#80, #81): `chat::COMMANDS` is the one list of names.
+  `chat::command_len` tells the box what to color, `chat::completions` what Tab
+  can finish; the matches show in the status bar hint (`idle_hint`, `edit` in
+  `src/terminal.rs`). There are no skills in Mr. Pip, so only commands complete.
 - **Ctrl-C** (#79): on a terminal `main.rs` hands the SIGINT stream to the chat
   loop (`ChatOptions::interrupts`). At the prompt `Editor::interrupt` clears the
   line and a second in a row exits; mid-turn one Ctrl-C still interrupts and

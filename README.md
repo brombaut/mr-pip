@@ -135,6 +135,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 |---|---|
 | `y` or `yes` at an approval prompt | Run the command, apply the edit or fetch the URL. Anything else denies it. |
 | **Esc** | Cancel the running turn and get your message back to edit. |
+| Tab | Complete the slash command you are typing; the status bar shows the matches. |
 | Up / Down | Step through this session's earlier messages. |
 | Ctrl-C | At the prompt: clear the input; press it again to quit. During a turn: stop and quit. |
 | Ctrl-D on an empty line | Quit. |

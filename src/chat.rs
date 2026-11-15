@@ -945,6 +945,20 @@ pub fn command_len(line: &str) -> usize {
     }
 }
 
+/// The commands that would finish what is typed (#80), in `/help` order:
+/// `line` is a `/` and the start of a name, nothing more. Empty for ordinary
+/// text, `//`, a name already complete, or anything after the name.
+pub fn completions(line: &str) -> Vec<&'static str> {
+    let unfinished = |start: &str| !start.contains(|c: char| c == '/' || c.is_whitespace());
+    match line.strip_prefix('/') {
+        Some(start) if unfinished(start) => COMMANDS
+            .into_iter()
+            .filter(|name| name.starts_with(start) && *name != start)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub fn parse(line: &str) -> Line<'_> {
     let Some(rest) = line.trim_start().strip_prefix('/') else {
         return Line::Message(line);
@@ -1264,6 +1278,15 @@ mod tests {
             ("", 0),
         ] {
             assert_eq!(command_len(line), len, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn completions_are_only_for_an_unfinished_command_name() {
+        assert_eq!(completions("/co"), ["config", "compact"]);
+        assert_eq!(completions("/").len(), COMMANDS.len());
+        for line in ["/model", "/model m", "//co", " /co", "co", "/zz", ""] {
+            assert!(completions(line).is_empty(), "{line:?}");
         }
     }
 

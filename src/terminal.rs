@@ -68,6 +68,41 @@ fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [Str
     ]
 }
 
+/// What the status bar suggests at the prompt: the commands Tab would
+/// complete (#80), the first being the one it inserts, or the usual hint.
+fn idle_hint(editor: &Editor) -> String {
+    let names = chat::completions(&editor.text());
+    if editor.leaving() {
+        return LEAVING_HINT.into();
+    }
+    if names.is_empty() {
+        return IDLE_HINT.into();
+    }
+    // ponytail: the bar drops a hint that doesn't fit, so only the first few.
+    let shown: Vec<_> = names
+        .iter()
+        .take(4)
+        .map(|name| format!("/{name}"))
+        .collect();
+    let more = if names.len() > shown.len() {
+        " …"
+    } else {
+        ""
+    };
+    format!("tab: {}{more}", shown.join(" "))
+}
+
+/// A key at the chat input. Tab takes the first suggested command (#80), with
+/// a space after it ready for arguments; with no suggestion it does nothing.
+fn edit(editor: &mut Editor, key: Key) -> Edit {
+    if key == Key::Tab
+        && let Some(name) = chat::completions(&editor.text()).first()
+    {
+        editor.set(&format!("/{name} "));
+    }
+    editor.key(key)
+}
+
 /// The chat input box (#53): a rule, the wrapped prompt line, a rule, the bar.
 fn draw_box(
     editor: &mut Editor,
@@ -77,12 +112,7 @@ fn draw_box(
     items: &[String; 2],
 ) -> io::Result<()> {
     let (width, rule) = (width(), rule(style, width()));
-    let hint = if editor.leaving() {
-        LEAVING_HINT
-    } else {
-        IDLE_HINT
-    };
-    let bar = status_bar(style, items, hint, width);
+    let bar = status_bar(style, items, &idle_hint(editor), width);
     // A known `/command` is colored as it is typed (#81); without color the
     // slash alone marks it.
     editor.mark = (
@@ -206,7 +236,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 Some(Input::Key(key)) => key,
                 None => break None,
             };
-            match editor.key(key) {
+            match edit(&mut editor, key) {
                 Edit::Submit(line) => {
                     // The box goes; the message stays in scrollback as a plain `> ` line.
                     // Flushed now: stdout buffers past the newline, and stderr may print next.
@@ -384,7 +414,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         }
                         Some(Ok(Input::Key(Key::Enter | Key::Eof))) => {}
                         Some(Ok(Input::Key(key))) => {
-                            editor.key(key);
+                            edit(&mut editor, key);
                         }
                         Some(Ok(Input::Line(_))) => {}
                         Some(Err(_)) | None => input_open = false,
@@ -691,6 +721,29 @@ mod tests {
             sender.try_send(Ok(Input::from(*line))).unwrap();
         }
         receiver
+    }
+
+    #[test]
+    fn tab_completes_a_command_and_leaves_other_text_alone() {
+        let mut editor = Editor::default();
+        for (typed, text, hint) in [
+            ("/c", "/clear ", "tab: /clear /config /compact"),
+            ("o", "/clear o", IDLE_HINT),
+            ("\x15/", "/help ", "tab: /help /new /clear /resume …"),
+            ("\x15/zz", "/zz", IDLE_HINT),
+        ] {
+            for c in typed.chars() {
+                let key = if c == '\x15' {
+                    Key::Clear
+                } else {
+                    Key::Char(c)
+                };
+                edit(&mut editor, key);
+            }
+            assert_eq!(idle_hint(&editor), hint, "{typed:?}");
+            assert!(matches!(edit(&mut editor, Key::Tab), Edit::Continue));
+            assert_eq!(editor.text(), text);
+        }
     }
 
     #[tokio::test]
