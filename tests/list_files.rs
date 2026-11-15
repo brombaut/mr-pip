@@ -320,6 +320,30 @@ async fn artifact_directories_remain_discoverable_without_exhausting_root_listin
 }
 
 #[tokio::test]
+async fn selecting_artifact_directory_only_exempts_the_selected_directory() {
+    for name in [".git", "target", "node_modules", ".venv"] {
+        let f = Fixture::new();
+        let nested = format!("{name}/{name}");
+        let file = format!("{nested}/file");
+        fs::create_dir_all(f.0.join(&nested)).unwrap();
+        fs::write(f.0.join(&file), "synthetic").unwrap();
+        let registry = f.registry();
+        assert_eq!(
+            dispatch(&registry, json!({})).await,
+            success(&[&format!("{name}/")])
+        );
+        assert_eq!(
+            dispatch(&registry, json!({"path":name})).await,
+            success(&[&format!("{nested}/")])
+        );
+        assert_eq!(
+            dispatch(&registry, json!({"path":nested})).await,
+            success(&[&file])
+        );
+    }
+}
+
+#[tokio::test]
 async fn exact_entry_limit_and_json_escaped_output_byte_limit() {
     let f = Fixture::new();
     for i in 0..MAX_LIST_ENTRIES {
