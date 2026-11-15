@@ -251,7 +251,7 @@ How a turn ends, and what is left behind (the [history diagram](#the-history-inv
 | Failed | API or validation error | Complete tool rounds so far are kept; a failure on the first request leaves no trace | Error shown; continues |
 | Cancelled, nothing changed | Esc, before `bash`, `edit_file` or `remember` ran | Turn removed entirely; the message is put back in the input line | Continues |
 | Cancelled, something changed | Esc, after `bash`, `edit_file` or `remember` ran (or may have) | Kept, so the model knows what it did | Continues |
-| Interrupted | Ctrl-C | Whatever was committed is logged | Exits after cleanup |
+| Interrupted | Ctrl-C during a turn | Whatever was committed is logged | Exits after cleanup |
 | Write failure | The log or the display can't be written | Turn is cancelled and settled | Stops with the error |
 
 The last row is a design choice worth noticing: a session log write is treated like a display write. If Mr. Pip cannot record what it is doing, it stops doing it.

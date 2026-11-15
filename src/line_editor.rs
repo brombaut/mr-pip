@@ -1,7 +1,8 @@
 //! Line editing for an interactive terminal (#39). The terminal goes into raw
 //! mode (no line buffering or echo), a thread decodes keystrokes, and the chat
 //! loop edits and draws the line itself, so it always knows what is typed and
-//! can react to Esc mid-turn (#40). Signals stay on: Ctrl-C is still SIGINT.
+//! can react to Esc mid-turn (#40). Signals stay on: Ctrl-C is still SIGINT,
+//! which the chat loop takes as "clear the line, twice to exit" (#79).
 //! A newline inside a message: Shift+Enter where the terminal reports it,
 //! Alt+Enter, or `\` then Enter anywhere.
 use rustix::termios::{self, LocalModes, OptionalActions, SpecialCodeIndex, Termios};
@@ -234,10 +235,26 @@ pub struct Editor {
     history: Vec<String>,
     recall: Option<usize>,
     draft: Vec<char>,
+    /// The last thing that happened was a Ctrl-C: the next one exits (#79).
+    leaving: bool,
 }
 
 impl Editor {
+    /// Ctrl-C (#79): the first clears the line; another, with no key typed in
+    /// between, returns true and the chat exits.
+    pub fn interrupt(&mut self) -> bool {
+        self.set("");
+        self.recall = None;
+        std::mem::replace(&mut self.leaving, true)
+    }
+
+    /// The next Ctrl-C exits.
+    pub fn leaving(&self) -> bool {
+        self.leaving
+    }
+
     pub fn key(&mut self, key: Key) -> Edit {
+        self.leaving = false;
         match key {
             Key::Char(c) => {
                 self.line.insert(self.cursor, c);
@@ -636,6 +653,19 @@ mod tests {
         editor.key(Key::Clear);
         assert!(matches!(editor.key(Key::Eof), Edit::Eof));
         assert!(matches!(editor.key(Key::Esc), Edit::Esc));
+    }
+
+    #[test]
+    fn ctrl_c_clears_the_line_and_only_a_second_one_in_a_row_exits() {
+        let mut editor = Editor::default();
+        typed(&mut editor, "draft");
+        assert!(!editor.interrupt());
+        assert!(editor.is_empty() && editor.leaving());
+        // A key in between starts over, even on an empty line.
+        editor.key(Key::Backspace);
+        assert!(!editor.leaving());
+        assert!(!editor.interrupt());
+        assert!(editor.interrupt());
     }
 
     #[test]

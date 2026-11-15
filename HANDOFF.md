@@ -81,6 +81,10 @@ htmd for `web_fetch`. It's
   ISIG kept, restored on drop) plus `spawn_keys` deliver `Input::Key`s; the chat
   loop owns an `Editor` and draws it. Pipes and tests send `Input::Line`. Keys
   typed mid-turn edit the next message; approvals use a fresh editor.
+- **Ctrl-C** (#79): on a terminal `main.rs` hands the SIGINT stream to the chat
+  loop (`ChatOptions::interrupts`). At the prompt `Editor::interrupt` clears the
+  line and a second in a row exits; mid-turn one Ctrl-C still interrupts and
+  exits. On pipes SIGINT is the `shutdown` future, as before.
 - **Esc** (#40): mid-turn `Key::Esc` cancels via the turn's `Cancellation`. If no
   bash/edit_file side effect happened (`changed` in `chat::turn`),
   `Agent::truncate_history` drops the turn and the message goes back in the

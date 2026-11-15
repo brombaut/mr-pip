@@ -69,8 +69,10 @@ What the terminal shows, the keys and slash commands, streaming, and the session
 
   To send a message that starts with `/`, type `//`: one slash is removed. An
   unknown command or wrong arguments shows an error and sends nothing.
-- Ctrl-C exits, including during a pending request. EOF (Ctrl-D at an empty
-  Unix terminal prompt) also exits. Cancelling locally does not guarantee the
+- Ctrl-C at a terminal prompt clears the input line; a second Ctrl-C with no key
+  typed in between exits, and the status bar says so (#79). During a turn, an
+  approval prompt included, and always on piped input, one Ctrl-C exits. EOF
+  (Ctrl-D at an empty Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
 - The model is the `model` setting. Both protocols default to 4,096 output tokens; set
   `max_tokens = 8192` (or `MRPIP_MAX_TOKENS=8192`) for an optional per-request override. Values must be

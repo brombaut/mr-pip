@@ -389,9 +389,21 @@ async fn run_chat<C: ModelClient>(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    // On a terminal the chat loop takes each Ctrl-C itself (#79); a pipe has no
+    // input line to clear, so the first one ends the chat.
+    let (mut ends, interrupts) = if style.tty {
+        (None, Some(interrupt))
+    } else {
+        (Some(interrupt), None)
+    };
     let shutdown = async move {
-        interrupt.recv().await;
+        match &mut ends {
+            Some(interrupt) => {
+                interrupt.recv().await;
+            }
+            None => std::future::pending().await,
+        }
     };
     // On a terminal, keystrokes are read raw and edited by the chat loop; the
     // guard restores the terminal on every return path, including errors.
@@ -405,6 +417,7 @@ async fn run_chat<C: ModelClient>(
         session,
         settings,
         stats,
+        interrupts,
     };
     run_chat_with_prompts(
         &mut agent,

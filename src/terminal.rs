@@ -19,6 +19,7 @@ use std::future::Future;
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
+use tokio::signal::unix::Signal;
 use tokio::sync::mpsc::{self, Receiver};
 
 /// How the chat looks, where it is saved (#41) if anywhere, and the settings
@@ -31,10 +32,15 @@ pub struct ChatOptions {
     pub settings: Value,
     /// What `/usage` and `/tools` report (#47).
     pub stats: Stats,
+    /// Ctrl-C on a terminal (#79): at the prompt the first clears the input and
+    /// a second in a row exits; during a turn one still interrupts and exits.
+    /// Without it (pipes, tests) `shutdown` alone ends the chat.
+    pub interrupts: Option<Signal>,
 }
 
 /// Status bar hints (#53), by what keys do right now.
 const IDLE_HINT: &str = "/help for commands";
+const LEAVING_HINT: &str = "ctrl+c again to exit";
 const BUSY_HINT: &str = "esc to cancel";
 const APPROVAL_HINT: &str = "y/n · esc denies";
 
@@ -71,7 +77,12 @@ fn draw_box(
     items: &[String; 2],
 ) -> io::Result<()> {
     let (width, rule) = (width(), rule(style, width()));
-    let bar = status_bar(style, items, IDLE_HINT, width);
+    let hint = if editor.leaving() {
+        LEAVING_HINT
+    } else {
+        IDLE_HINT
+    };
+    let bar = status_bar(style, items, hint, width);
     // "> " is two columns; its color codes take none.
     editor.draw_box(output, &rule, prompt, 2, width, &format!("{rule}\n{bar}"))
 }
@@ -85,11 +96,11 @@ fn up(rows: usize) -> String {
     }
 }
 
-/// Resolves on each terminal resize; never without a terminal.
-async fn resized(winch: &mut Option<tokio::signal::unix::Signal>) {
-    match winch {
-        Some(winch) => {
-            winch.recv().await;
+/// Resolves each time the signal arrives; never without one.
+async fn signalled(signal: &mut Option<Signal>) {
+    match signal {
+        Some(signal) => {
+            signal.recv().await;
         }
         None => std::future::pending().await,
     }
@@ -133,6 +144,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
     let style = options.style;
     tokio::pin!(shutdown);
     // The live region (#53): only on a terminal does anything sit below the cursor.
+    let mut interrupts = options.interrupts.take();
     let mut winch = if style.tty {
         use tokio::signal::unix::{SignalKind, signal};
         Some(signal(SignalKind::window_change())?)
@@ -168,7 +180,14 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             let item = tokio::select! {
                 biased;
                 _ = &mut shutdown => None,
-                _ = resized(&mut winch) => {
+                _ = signalled(&mut interrupts) => {
+                    if editor.interrupt() {
+                        break None;
+                    }
+                    draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
+                    continue;
+                }
+                _ = signalled(&mut winch) => {
                     // Rewrap the box for the new width.
                     draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
                     continue;
@@ -335,7 +354,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 let interrupted = ending == Ending::Interrupted;
                 tokio::select! {
                     biased;
-                    _ = &mut shutdown, if !interrupted => {
+                    _ = async {
+                        tokio::select! {
+                            _ = &mut shutdown => {}
+                            _ = signalled(&mut interrupts) => {}
+                        }
+                    }, if !interrupted => {
                         // Keep awaiting cleanup AND the atomic history commit.
                         cancellation.cancel();
                         ending = Ending::Interrupted;
@@ -465,7 +489,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         };
                         let approval = tokio::select! {
                             biased;
-                            _ = &mut shutdown => {
+                            _ = async {
+                                tokio::select! {
+                                    _ = &mut shutdown => {}
+                                    _ = signalled(&mut interrupts) => {}
+                                }
+                            } => {
                                 cancellation.cancel();
                                 ending = Ending::Interrupted;
                                 Approval::Cancelled
