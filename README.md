@@ -23,6 +23,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.
 - 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
+- 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.mrpip/AGENTS.md`, always asking first. `/memory` shows what is loaded.
 - 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL. Set `web_search = local` and he can search too, with no API key.
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.

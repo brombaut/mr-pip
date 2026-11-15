@@ -1,216 +1,400 @@
 #!/usr/bin/env python3
-"""Generate the SVG diagrams in docs/img/ (theme-aware: follows light/dark).
+"""Generate the SVG diagrams in docs/img/ (theme-aware: they follow light/dark).
 
     python3 scripts/make_diagrams.py
+
+One visual system for every diagram (and for cycle.gif, which renders
+`turn_cycle` from here):
+  - 880px canvas, 32px margins, 8px grid, node radius 10, panel radius 14.
+  - Type: 18 title, 13 subtitle, 14 node title, 12 secondary, 11 caps.
+  - Colour is a role, never decoration, and always comes with a label or icon:
+    blue = you, purple = the model, green = runs / committed,
+    amber = waits for an answer, red = does not run. Mr. Pip's own parts are neutral.
+  - Solid arrows are calls; dashed arrows are the approval path.
 """
 import os
 
 OUT = os.path.join(os.path.dirname(__file__), "..", "docs", "img")
+W = 880
 
-CSS = """
-:root{--bg:#fff;--panel:#f6f8fa;--bd:#d0d7de;--line:#7d8590;--text:#1f2328;--muted:#59636e;--on:#fff;
---blue:#0969da;--blue-t:#ddf4ff;--orange:#d9730d;--orange-t:#fff1e5;--amber:#9a6700;--amber-t:#fff8c5;
---green:#1a7f37;--green-t:#dafbe1;--red:#cf222e;--red-t:#ffebe9;--shadow:#1f2328}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#151b23;--bd:#30363d;--line:#7d8590;--text:#e6edf3;--muted:#9198a1;--on:#0d1117;
---blue:#4493f8;--blue-t:#10243f;--orange:#f0883e;--orange-t:#3a2410;--amber:#d29922;--amber-t:#352b0b;
---green:#3fb950;--green-t:#0f2e1a;--red:#f85149;--red-t:#3d1316;--shadow:#000}}
-text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
-.ti{font-size:19px;font-weight:700}.su{font-size:13px;fill:var(--muted)}
-.t{font-weight:650}.s{font-size:12px;fill:var(--muted)}.cap{font-size:11px;font-weight:700;letter-spacing:.09em;fill:var(--muted)}
-.m{text-anchor:middle}.bn{font-size:12px;font-weight:700;fill:var(--on);text-anchor:middle}
-.card{fill:var(--bg);stroke:var(--bd)}
-.panel{fill:var(--panel);stroke:var(--bd)}
-.n{fill:var(--bg);stroke:var(--bd);stroke-width:1.5;filter:url(#sh)}
-.blue{fill:var(--blue-t);stroke:var(--blue);stroke-width:1.5;filter:url(#sh)}
-.orange{fill:var(--orange-t);stroke:var(--orange);stroke-width:1.75;filter:url(#sh)}
-.amber{fill:var(--amber-t);stroke:var(--amber);stroke-width:1.5;filter:url(#sh)}
-.green{fill:var(--green-t);stroke:var(--green);stroke-width:1.5;filter:url(#sh)}
-.red{fill:var(--red-t);stroke:var(--red);stroke-width:1.5;filter:url(#sh)}
-.f-blue{fill:var(--blue)}.f-orange{fill:var(--orange)}.f-amber{fill:var(--amber)}.f-green{fill:var(--green)}.f-red{fill:var(--red)}.f-n{fill:var(--line)}
-.e{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.eo{fill:none;stroke:var(--orange);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.dash{stroke-dasharray:6 5}
-.pill{fill:var(--bg);stroke:var(--bd)}
-.ah{fill:var(--line)}.aho{fill:var(--orange)}
+LIGHT = ("--bg:#ffffff;--panel:#f6f8fa;--bd:#d1d9e0;--line:#818b98;--ink:#1f2328;--muted:#59636e;"
+         "--blue:#0969da;--blue-t:#ddf4ff;--purple:#8250df;--purple-t:#fbefff;--green:#1a7f37;--green-t:#dafbe1;"
+         "--amber:#9a6700;--amber-t:#fff8c5;--red:#cf222e;--red-t:#ffebe9")
+DARK = ("--bg:#0d1117;--panel:#151b23;--bd:#3d444d;--line:#7d8590;--ink:#f0f6fc;--muted:#9198a1;"
+        "--blue:#4493f8;--blue-t:#0f2a4d;--purple:#ab7df8;--purple-t:#2a1d4a;--green:#3fb950;--green-t:#0f2e1a;"
+        "--amber:#d29922;--amber-t:#3a2d0a;--red:#f85149;--red-t:#3d1316")
+ROLES = ("n", "blue", "purple", "green", "amber", "red")
+SANS = '-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif'
+MONO = 'ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace'
+
+
+def css(theme=None):
+    """theme None follows the viewer; "light"/"dark" pin it (used for the GIF)."""
+    if theme == "dark":
+        root = f":root{{{DARK}}}"
+    elif theme == "light":
+        root = f":root{{{LIGHT}}}"
+    else:
+        root = f":root{{{LIGHT}}}@media (prefers-color-scheme:dark){{:root{{{DARK}}}}}"
+    out = root + f"""
+text{{font-family:{SANS};font-size:14px;fill:var(--ink)}}
+.ti{{font-size:18px;font-weight:700}}.su{{font-size:13px;fill:var(--muted)}}
+.t{{font-weight:600}}.s{{font-size:12px;fill:var(--muted)}}.si{{font-size:12px}}
+.cap{{font-size:11px;font-weight:700;letter-spacing:.08em;fill:var(--muted)}}
+.mono{{font-family:{MONO};font-size:13px}}.m{{text-anchor:middle}}.e{{text-anchor:end}}
+.bn{{font-size:11px;font-weight:700;fill:var(--bg);text-anchor:middle}}
+.card{{fill:var(--bg);stroke:var(--bd)}}.panel{{fill:var(--panel);stroke:var(--bd)}}
+.hair{{stroke:var(--bd);fill:none}}.lbl{{fill:var(--bg)}}.lblp{{fill:var(--panel)}}
+.ic{{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}}
+.ed{{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}}
+.strong{{stroke-width:2.25}}.dash{{stroke-dasharray:5 5}}
+.staged{{fill:var(--bg);stroke:var(--line);stroke-dasharray:4 3}}
+.ring{{fill:none;stroke:var(--ink);stroke-width:2.5}}
+.tok{{fill:var(--ink);stroke:var(--bg);stroke-width:3}}
 """
+    for r in ROLES:
+        c = "var(--line)" if r == "n" else f"var(--{r})"
+        tint = "var(--bg)" if r == "n" else f"var(--{r}-t)"
+        out += (f".s-{r}{{stroke:{c}}}.f-{r}{{fill:{c}}}.c-{r}{{fill:{'var(--muted)' if r == 'n' else c}}}"
+                f".n-{r}{{fill:{tint};stroke:{'var(--bd)' if r == 'n' else c};stroke-width:1.25}}\n")
+    return out + ".s-ink{stroke:var(--ink)}.f-ink{fill:var(--ink)}\n"
 
-DEFS = """<defs>
-<filter id="sh" x="-10%" y="-12%" width="120%" height="135%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="var(--shadow)" flood-opacity=".13"/></filter>
-<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--line)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
-<marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--orange)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker>
-</defs>"""
+
+# 16x16 line icons, drawn in the node's role colour.
+ICONS = {
+    "user": '<circle cx="8" cy="5.25" r="2.75"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/>',
+    "loop": '<path d="M13.5 8a5.5 5.5 0 0 1-9.9 3.3M2.5 8a5.5 5.5 0 0 1 9.9-3.3"/><path d="M12.6 1.6v3.1H9.5M3.4 14.4v-3.1h3.1"/>',
+    "model": '<path d="M8 1.5l1.7 4.8 4.8 1.7-4.8 1.7L8 14.5l-1.7-4.8L1.5 8l4.8-1.7z"/>',
+    "bolt": '<path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/>',
+    "check": '<path d="M3 8.5l3.2 3.2L13 4.8"/>',
+    "x": '<path d="M4 4l8 8M12 4l-8 8"/>',
+    "file": '<path d="M4 1.5h5l3.5 3.5v9.5H4zM9 1.5V5h3.5M6.25 8.5h4M6.25 11h4"/>',
+    "folder": '<path d="M1.5 4v9h13V5.5H8L6.5 3.5h-5z"/>',
+    "cloud": '<path d="M4.6 12.5a3 3 0 0 1-.5-5.95 4 4 0 0 1 7.7-.55 3.25 3.25 0 0 1-.3 6.5z"/>',
+    "shield": '<path d="M8 1.5l5.5 2v4.2c0 3.2-2.2 5.6-5.5 6.8-3.3-1.2-5.5-3.6-5.5-6.8V3.5z"/>',
+    "eye": '<path d="M1.5 8S3.9 3.5 8 3.5 14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+    "chat": '<path d="M2.5 3h11v8H8l-3 2.5V11H2.5z"/>',
+    "term": '<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6l2.5 2-2.5 2M8.5 10.5h3"/>',
+    "flag": '<path d="M4 14.5v-12M4 3h8.5l-2 3 2 3H4"/>',
+    "list": '<path d="M2.5 4h11M2.5 8h11M2.5 12h7"/>',
+    "wire": '<path d="M2 8h3.5M10.5 8H14M5.5 5v6M10.5 5v6M5.5 6.5h5M5.5 9.5h5"/>',
+}
+
+
+def width(text, size=12, bold=False, mono=False):
+    return len(text) * size * (0.61 if mono else 0.56 if bold else 0.535)
 
 
 class D:
-    def __init__(s, w, h, title, sub, label):
-        s.w, s.h, s.label, s.parts = w, h, label, []
-        s.parts.append(f'<rect x=".75" y=".75" width="{w-1.5}" height="{h-1.5}" rx="16" class="card"/>')
-        s.parts.append(f'<text x="32" y="44" class="ti">{title}</text><text x="32" y="64" class="su">{sub}</text>')
+    def __init__(s, h, title, sub, label):
+        s.h, s.aria, s.parts = h, label, []
+        s.add(f'<rect x=".5" y=".5" width="{W-1}" height="{h-1}" rx="16" class="card"/>')
+        s.add(f'<text x="32" y="46" class="ti">{title}</text><text x="32" y="68" class="su">{sub}</text>')
 
-    def fits(s, text, w, size, bold, pad):
-        est = len(text) * size * (0.60 if bold else 0.55)
-        assert est <= w - pad + 2, f"text too wide for box ({est:.0f} > {w-pad}): {text!r}"
+    def add(s, x):
+        s.parts.append(x)
 
-    def node(s, x, y, w, h, kind, title, sub=None, badge=None):
-        r = 12
-        s.parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" class="{kind}"/>')
-        cy = y + h / 2
+    def icon(s, name, x, y, role="n"):
+        s.add(f'<g transform="translate({x} {y})" class="ic s-{role}">{ICONS[name]}</g>')
+
+    def text(s, x, y, t, cls="s"):
+        s.add(f'<text x="{x}" y="{y}" class="{cls}">{t}</text>')
+
+    def badge(s, cx, cy, n, role="n"):
+        s.add(f'<circle cx="{cx}" cy="{cy}" r="10" class="f-{"ink" if role == "ink" else role}" stroke="var(--bg)" stroke-width="2"/>'
+              f'<text x="{cx}" y="{cy+4}" class="bn">{n}</text>')
+
+    def node(s, x, y, w, h, title, sub=(), icon=None, role="n", mono=False, badge=None, center=False, panel=False):
+        """Icon and title on the first line, secondary lines beneath."""
+        subs = [sub] if isinstance(sub, str) else list(sub)
+        cls = "panel" if panel else f"n-{role}"
+        s.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" class="{cls}"/>')
+        tw = width(title, 13 if mono else 14, not mono, mono) + (24 if icon else 0)
+        for t in subs:
+            assert width(t) <= w - 20, f"sub too wide for {w}: {t!r}"
+        assert tw <= w - 20, f"title too wide for {w}: {title!r}"
+        block = 14 + 18 * len(subs)
+        base = y + (h - block) / 2 + 12  # title baseline
+        x0 = x + (w - tw) / 2 if center else x + 14
+        if icon:
+            s.icon(icon, x0, base - 12.5, role)
+            x0 += 24
+        s.text(x0, base, title, "mono t" if mono else "t")
+        for i, t in enumerate(subs):
+            if center:
+                s.text(x + w / 2, base + 20 + 18 * i, t, "s m")
+            else:
+                s.text(x + 14, base + 20 + 18 * i, t, "s")
         if badge is not None:
-            s.parts.append(f'<circle cx="{x+24}" cy="{cy}" r="12" class="f-{kind}"/><text x="{x+24}" y="{cy+4.2}" class="bn">{badge}</text>')
-            tx, anchor, pad = x + 46, "", 58
-        else:
-            tx, anchor, pad = x + w / 2, " m", 20
-        s.fits(title, w, 14, True, pad)
-        if sub:
-            s.fits(sub, w, 12, False, pad)
-            s.parts.append(f'<text x="{tx}" y="{cy-3}" class="t{anchor}">{title}</text><text x="{tx}" y="{cy+15}" class="s{anchor}">{sub}</text>')
-        else:
-            s.parts.append(f'<text x="{tx}" y="{cy+5}" class="t{anchor}">{title}</text>')
+            s.badge(x, y, badge, "ink")
 
-    def diamond(s, cx, cy, hw, hh, kind, l1, l2=None):
-        s.parts.append(f'<path d="M{cx} {cy-hh} L{cx+hw} {cy} L{cx} {cy+hh} L{cx-hw} {cy} Z" class="{kind}" stroke-linejoin="round"/>')
-        if l2:
-            s.parts.append(f'<text x="{cx}" y="{cy-2}" class="t m">{l1}</text><text x="{cx}" y="{cy+15}" class="s m">{l2}</text>')
-        else:
-            s.parts.append(f'<text x="{cx}" y="{cy+5}" class="t m">{l1}</text>')
+    def panel(s, x, y, w, h, cap, desc=None, icon=None):
+        s.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" class="panel"/>')
+        tx = x + 16
+        if icon:
+            s.icon(icon, tx, y + 14)
+            tx += 24
+        s.text(tx, y + 26, cap, "cap")
+        if desc:
+            s.text(x + 16, y + 48, desc, "s")
 
-    def panel(s, x, y, w, h, cap, desc):
-        s.parts.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="14" class="panel"/>')
-        s.parts.append(f'<text x="{x+20}" y="{y+26}" class="cap">{cap}</text><text x="{x+20}" y="{y+45}" class="s">{desc}</text>')
-
-    def edge(s, pts, orange=False, dash=False, start=False, r=10, arrow=True):
+    def edge(s, pts, role="n", strong=False, dash=False, arrow=True, r=10):
+        """Orthogonal polyline with rounded corners and a filled arrowhead."""
         d = f"M{pts[0][0]} {pts[0][1]}"
         for i in range(1, len(pts) - 1):
             (x0, y0), (x1, y1), (x2, y2) = pts[i - 1], pts[i], pts[i + 1]
-            def toward(ax, ay, bx, by):
-                dx, dy = bx - ax, by - ay
+
+            def toward(bx, by):
+                dx, dy = bx - x1, by - y1
                 n = max((dx * dx + dy * dy) ** 0.5, 1e-9)
                 k = min(r, n / 2) / n
-                return ax + dx * k, ay + dy * k
-            p1 = toward(x1, y1, x0, y0)
-            p2 = toward(x1, y1, x2, y2)
-            d += f" L{p1[0]:.1f} {p1[1]:.1f} Q{x1} {y1} {p2[0]:.1f} {p2[1]:.1f}"
-        d += f" L{pts[-1][0]} {pts[-1][1]}"
-        cls = ("eo" if orange else "e") + (" dash" if dash else "")
-        ms = f' marker-start="url(#{"o" if orange else "a"})"' if start else ""
-        me = f' marker-end="url(#{"o" if orange else "a"})"' if arrow else ""
-        s.parts.append(f'<path d="{d}" class="{cls}"{me}{ms}/>')
+                return x1 + dx * k, y1 + dy * k
+            (ax, ay), (bx, by) = toward(x0, y0), toward(x2, y2)
+            d += f" L{ax:.1f} {ay:.1f} Q{x1} {y1} {bx:.1f} {by:.1f}"
+        (px, py), (ex, ey) = pts[-2], pts[-1]
+        n = ((ex - px) ** 2 + (ey - py) ** 2) ** 0.5
+        ux, uy = (ex - px) / n, (ey - py) / n
+        L = 9 if strong else 8
+        tip = (ex - ux * L, ey - uy * L) if arrow else (ex, ey)  # the line stops at the head's base
+        d += f" L{tip[0]:.1f} {tip[1]:.1f}"
+        cls = f"ed s-{role}" + (" strong" if strong else "") + (" dash" if dash else "")
+        s.add(f'<path d="{d}" class="{cls}"/>')
+        if arrow:
+            hw = L * 0.5
+            s.add(f'<path d="M{ex} {ey} L{tip[0]-uy*hw:.1f} {tip[1]+ux*hw:.1f} L{tip[0]+uy*hw:.1f} {tip[1]-ux*hw:.1f} Z" class="f-{role}"/>')
 
-    def pill(s, cx, cy, text):
-        w = len(text) * 6.3 + 18
-        s.parts.append(f'<rect x="{cx-w/2:.1f}" y="{cy-10}" width="{w:.1f}" height="20" rx="10" class="pill"/><text x="{cx}" y="{cy+4}" class="s m">{text}</text>')
+    def label(s, cx, cy, t, cls="s", on="lbl", pad=6):
+        """Text that sits on an edge: a background-coloured gap, no outline."""
+        w = width(t) + pad * 2
+        s.add(f'<rect x="{cx-w/2:.1f}" y="{cy-10}" width="{w:.1f}" height="20" rx="4" class="{on}"/>'
+              f'<text x="{cx}" y="{cy+4}" class="{cls} m">{t}</text>')
 
-    def text(s, x, y, t, cls="s", center=False):
-        s.parts.append(f'<text x="{x}" y="{y}" class="{cls}{" m" if center else ""}">{t}</text>')
+    def svg(s, theme=None):
+        return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {s.h}" width="{W}" height="{s.h}" role="img" aria-label="{s.aria}">\n'
+                f'<title>{s.aria}</title>\n<style>{css(theme)}</style>\n' + "\n".join(s.parts) + "\n</svg>\n")
 
     def save(s, name):
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {s.w} {s.h}" width="{s.w}" height="{s.h}" role="img" aria-label="{s.label}">\n'
-               f'<title>{s.label}</title>\n<style>{CSS}</style>\n{DEFS}\n' + "\n".join(s.parts) + "\n</svg>\n")
-        open(os.path.join(OUT, name), "w").write(svg)
+        open(os.path.join(OUT, name), "w").write(s.svg())
 
 
 # ---------------------------------------------------------------- 1. turn cycle
-d = D(990, 440, "One turn of Mr. Pip", "From your message to the reply. The numbers match the steps in architecture.md.",
-      "The Mr. Pip turn cycle: you type, the agent asks the model, tool calls loop through approval and tools until the model replies")
-Y = 112
-d.node(28, Y, 150, 76, "n", "You", "type a message", 1)
-d.node(216, Y, 180, 76, "blue", "Agent", "adds it to history", 2)
-d.node(434, Y, 180, 76, "orange", "Model", "request and reply", 3)
-d.diamond(706, Y + 38, 66, 52, "amber", "Tool calls", "in the reply?")
-d.node(818, Y, 144, 76, "green", "Reply", "shown to you", "\u2713")
-d.edge([(178, Y + 38), (216, Y + 38)])
-d.edge([(396, Y + 38), (434, Y + 38)], orange=True)
-d.edge([(614, Y + 38), (640, Y + 38)], orange=True)
-d.edge([(772, Y + 38), (818, Y + 38)])
-d.pill(795, Y + 38, "no")
-d.node(606, 282, 200, 76, "n", "Tool round", "validate, ask, run", 4)
-d.edge([(706, Y + 90), (706, 282)])
-d.pill(706, 240, "yes")
-d.edge([(606, 320), (306, 320), (306, Y + 76)], orange=True)
-d.pill(456, 320, "5 \u00b7 results committed, ask again")
-d.parts.append('<rect x="28" y="384" width="934" height="36" rx="18" class="panel"/>')
-for x, c, t in [(60, "f-blue", "Every step is appended to the session log"), (402, "f-amber", "Esc cancels at any point"), (640, "f-green", "No server, no hidden state")]:
-    d.parts.append(f'<circle cx="{x}" cy="402" r="4.5" class="{c}"/>')
-    d.text(x + 14, 406, t)
-d.save("agent-loop.svg")
+# Geometry is shared with scripts/make_cycle_gif.py.
+TOP, NH = 104, 72
+CY = TOP + NH / 2
+NODES = {  # key: (x, y, w, title, sub, icon, role, badge)
+    "you": (32, TOP, 148, "You", "type a message", "user", "blue", 1),
+    "agent": (228, TOP, 176, "Agent", "stages it with history", "loop", "n", 2),
+    "model": (452, TOP, 176, "Model", "answers or calls tools", "model", "purple", 3),
+    "reply": (700, TOP, 148, "Reply", "shown to you", "check", "green", None),
+    "tools": (452, 248, 176, "Tool round", "check, approve, run", "bolt", "n", 4),
+}
+RETURN = [(452, 284), (316, 284), (316, TOP + NH)]  # tool round -> agent
+
+
+def turn_cycle(active=None, token=None, caption=None, sub="From your message to the reply. The numbers match the steps below."):
+    d = D(408, "One turn of Mr. Pip", sub,
+          "One turn of Mr. Pip: you type a message, the agent stages it and asks the model. "
+          "If the model calls tools, they are checked, approved and run, the results are committed "
+          "and the model is asked again. When it answers with text only, the reply is shown.")
+    d.edge([(180, CY), (228, CY)])
+    d.edge([(404, CY), (452, CY)], "ink", strong=True)
+    d.edge([(628, CY), (700, CY)])
+    d.text(664, CY - 10, "text only", "s m")
+    d.edge([(540, TOP + NH), (540, 248)], "ink", strong=True)
+    d.label(540, 208, "tool calls", "si")
+    d.edge(RETURN, "ink", strong=True)
+    d.label(394, 284, "results", "si")
+    d.badge(350, 284, 5, "ink")
+    for k, (x, y, w, title, s_, icon, role, badge) in NODES.items():
+        d.node(x, y, w, NH, title, s_, icon, role, badge=badge)
+        if k == active:
+            d.add(f'<rect x="{x-4}" y="{y-4}" width="{w+8}" height="{NH+8}" rx="13" class="ring"/>')
+    if caption is None:
+        d.add('<path d="M32 348H848" class="hair"/>')
+        d.icon("file", 32, 366)
+        d.text(56, 379, "Every step is appended to the session log.")
+        d.add('<rect x="352" y="364" width="34" height="20" rx="5" class="panel"/>')
+        d.text(369, 378, "Esc", "si m")
+        d.text(394, 379, "cancels the turn at any point.")
+    else:
+        d.add('<rect x="32" y="344" width="816" height="40" rx="10" class="panel"/>')
+        d.text(W / 2, 369, caption, "m")
+    if token:
+        d.add(f'<circle cx="{token[0]:.1f}" cy="{token[1]:.1f}" r="8" class="tok"/>')
+    return d
+
 
 # ---------------------------------------------------------------- 2. layers
-d = D(900, 700, "The parts of Mr. Pip", "Three layers, each knowing only about the one below it.",
-      "Layered architecture: terminal frontend, chat rules, agent, then the model client and tool registry")
-d.panel(32, 88, 836, 124, "TERMINAL FRONTEND", "owns the screen, the typed line, the answer to each approval, the cancel decision")
-for i, (t, sub) in enumerate([("Input thread", "keys or lines"), ("Chat loop", "draws, prompts, cancels"), ("Display rules", "sanitize, redact"), ("Command guard", "denylist for --purr")]):
-    d.node(52 + i * 202, 146, 186, 48, "n", t, sub)
-d.panel(32, 244, 836, 66, "CHAT RULES", "turn start and finish, slash commands, approval channel, usage counters, what gets logged")
-d.node(32, 360, 420, 70, "orange", "Agent", "history, system prompt, inference and tool loop")
-d.node(480, 360, 388, 70, "n", "Session log", "append-only JSON lines in ~/.mrpip/sessions")
-d.node(32, 476, 200, 64, "n", "Model client", "Responses or Anthropic")
-d.node(272, 476, 200, 64, "n", "Tool registry", "validate and dispatch")
-d.node(512, 476, 170, 64, "green", "Read-only tools", "read, list, search")
-d.node(698, 476, 170, 64, "amber", "Tools that ask", "bash, edit, fetch")
-d.node(32, 580, 200, 52, "n", "Inference service")
-d.node(512, 580, 356, 52, "n", "Workspace (pinned directory)")
-d.edge([(450, 212), (450, 244)])
-d.edge([(242, 310), (242, 360)])
-d.edge([(674, 310), (674, 360)])
-d.edge([(132, 430), (132, 476)])
-d.edge([(372, 430), (372, 476)])
-d.edge([(472, 508), (512, 508)])
-d.edge([(492, 508), (492, 456), (783, 456), (783, 476)])
-d.edge([(132, 540), (132, 580)])
-d.edge([(597, 540), (597, 580)])
-d.edge([(783, 540), (783, 580)])
-d.text(450, 668, "Approval requests travel back up from the tools that ask, through the chat rules, to the terminal.", "s", True)
-d.save("layers.svg")
+def layers():
+    d = D(680, "The parts of Mr. Pip", "Three layers. Calls go down; only an approval request comes back up.",
+          "The parts of Mr. Pip. The terminal frontend calls the chat rules, which run the agent and append to the "
+          "session log. The agent calls the model client and the tool registry. Read-only tools and tools that ask "
+          "first act on the workspace. Approval requests travel from the tools that ask, through the chat rules, "
+          "up to the terminal.")
+    d.panel(32, 96, 760, 126, "TERMINAL FRONTEND", "Owns the screen, the line being typed, the cancel decision and the answer to each approval.", "term")
+    for i, (t, sub) in enumerate([("Input thread", "keys or lines"), ("Chat loop", "draws, prompts, cancels"),
+                                  ("Display rules", "sanitize, redact"), ("Command guard", "denylist for --purr")]):
+        d.node(48 + i * 186, 158, 170, 50, t, sub)
+    d.panel(32, 254, 760, 64, "CHAT RULES", "Starts and settles each turn, logs it, carries approvals, runs slash commands, counts usage.", "chat")
+    d.node(32, 350, 392, 72, "Agent", "history, system prompt, the inference and tool loop", "loop")
+    d.node(472, 350, 320, 72, "Session log", "append-only JSON lines, ~/.mrpip/sessions", "file", panel=True)
+    d.node(32, 462, 180, 72, "Model client", "one HTTP call", "wire")
+    d.node(244, 462, 180, 72, "Tool registry", "validate, dispatch", "bolt")
+    d.add('<rect x="460" y="450" width="344" height="96" rx="14" class="panel"/>')
+    d.node(472, 462, 154, 72, "Read-only", "read, list, search", "eye", "green")
+    d.node(638, 462, 154, 72, "Ask first", "bash, edit, fetch", "shield", "amber")
+    d.node(32, 574, 180, 48, "Inference service", icon="cloud", panel=True)
+    d.node(472, 574, 320, 48, "Workspace (pinned directory)", icon="folder", panel=True)
+    d.edge([(140, 222), (140, 254)])
+    d.edge([(228, 318), (228, 350)])
+    d.edge([(632, 318), (632, 350)])
+    d.text(644, 338, "appends")
+    d.edge([(122, 422), (122, 462)])
+    d.edge([(334, 422), (334, 462)])
+    d.edge([(424, 498), (460, 498)])
+    d.edge([(122, 534), (122, 574)])
+    d.edge([(549, 534), (549, 574)])
+    d.edge([(715, 534), (715, 574)])
+    # the approval path, upward
+    d.edge([(792, 498), (828, 498), (828, 286), (792, 286)], "amber", dash=True)
+    d.edge([(744, 254), (744, 222)], "amber", dash=True)
+    d.text(732, 242, "approval prompt", "s e")
+    d.add('<path d="M32 644H56" class="ed s-n"/><path d="M56 644l-7-4v8z" class="f-n"/>')
+    d.text(66, 648, "call")
+    d.add('<path d="M112 644H136" class="ed s-amber dash"/><path d="M136 644l-7-4v8z" class="f-amber"/>')
+    d.text(146, 648, "approval request: a tool waits here for a yes, from you or from a flag you started the run with")
+    return d
+
 
 # ---------------------------------------------------------------- 3. approvals
-d = D(960, 632, "What happens when the model calls a tool", "Read-only tools run; everything else shows the exact action and waits for an answer.",
-      "Tool-call approval flow: read-only tools run, others show the action and wait for you, --purr or --dangerously-purr")
-d.node(330, 90, 280, 52, "orange", "Tool call from the model")
-d.edge([(470, 142), (470, 166)])
-d.diamond(470, 210, 120, 44, "amber", "Read-only tool?", "read, list, search")
-d.node(40, 182, 250, 56, "green", "Runs without asking", "confined to the workspace")
-d.edge([(350, 210), (290, 210)])
-d.pill(320, 210, "yes")
-d.edge([(470, 254), (470, 300)])
-d.pill(470, 277, "no: bash, edit_file, web_fetch")
-d.node(330, 300, 280, 56, "amber", "Show the exact action", "the command, the diff or the URL")
-d.edge([(470, 356), (470, 386)])
-d.diamond(470, 430, 130, 44, "blue", "Who answers?", "set by flags at startup")
-d.node(40, 402, 230, 56, "blue", "Default: you", "only y or yes approves")
-d.edge([(340, 430), (270, 430)])
-d.node(650, 376, 270, 80, "n", "--purr", "edits and fetches: auto")
-d.text(785, 446, "bash: guard agrees = auto, else asks", "s", True)
-d.node(650, 466, 270, 52, "red", "--dangerously-purr", "everything auto, nothing checked")
-d.edge([(600, 430), (650, 430)])
-d.edge([(626, 430), (626, 492), (650, 492)])
-d.node(330, 516, 280, 56, "green", "Approved", "logged with who answered, then runs")
-d.node(40, 516, 230, 56, "red", "Not approved", "model is told, nothing runs")
-d.edge([(155, 458), (155, 516)])
-d.pill(155, 487, "n, Esc, no input")
-d.edge([(230, 458), (230, 486), (370, 486), (370, 516)])
-d.pill(300, 486, "y")
-d.edge([(920, 416), (940, 416), (940, 544), (610, 544)])
-d.edge([(920, 492), (940, 492)], arrow=False)
-d.pill(775, 544, "auto-approved, still shown and logged")
-d.text(480, 606, "Anything unclear fails closed: no handler, closed channel, cancelled turn or vanished terminal all mean \u201cnot approved\u201d.", "s", True)
-d.save("approvals.svg")
+def approvals():
+    d = D(656, "When the model calls a tool", "Read-only tools just run. Everything else needs a yes for that exact action.",
+          "Tool-call approval. Read-only tools (read_file, list_files, code_search) run without a question, confined "
+          "to the workspace. bash, edit_file and web_fetch ask first: by default you answer, and only y or yes "
+          "approves. With --purr, edits and fetches are approved automatically, and bash too unless the command "
+          "guard objects, in which case you are asked. With --dangerously-purr everything is approved and nothing "
+          "is checked. Anything not approved does not run and the model is told.")
+    d.node(340, 96, 200, 48, "Tool call", icon="model", role="purple", center=True)
+    d.edge([(440, 144), (440, 164), (270, 164), (270, 184)])
+    d.edge([(440, 144), (440, 164), (718, 164), (718, 184)])
+    d.node(140, 184, 260, 72, "Asks first", "bash, edit_file, web_fetch", "shield", "amber")
+    d.node(588, 184, 260, 72, "Read-only", "read_file, list_files, code_search", "eye", "green")
+    d.edge([(270, 256), (270, 296)])
+    d.panel(32, 296, 720, 164, "WHO ANSWERS", "The exact command, diff or URL is shown and the answer is logged, whoever gives it.")
+    d.node(48, 360, 200, 88, "You", ["the default:", "asked for every action"], "user", "blue")
+    d.node(376, 360, 172, 88, "--purr", ["edits, fetches: yes", "bash: ask the guard"], "flag", mono=True)
+    d.node(564, 360, 172, 88, "--dangerously-purr", ["always yes,", "nothing is checked"], mono=True, role="red")
+    d.edge([(376, 404), (248, 404)], "amber", dash=True)
+    d.text(312, 394, "guard objects", "si m")
+    d.text(312, 422, "or can't parse", "s m")
+    d.edge([(100, 448), (100, 524)], "red")
+    d.label(100, 492, "anything else", "si")
+    d.edge([(208, 448), (208, 524)], "green")
+    d.label(208, 492, "y or yes", "si")
+    d.edge([(462, 448), (462, 524)], "green")
+    d.label(462, 492, "yes, unasked", "si")
+    d.edge([(650, 448), (650, 524)], "green")
+    d.label(650, 492, "yes, unasked", "si")
+    d.edge([(800, 256), (800, 524)], "green")
+    d.label(800, 376, "no question", "si")
+    d.node(32, 524, 136, 72, "Doesn't run", "the model is told", "x", "red")
+    d.node(184, 524, 664, 72, "Runs", "and the result goes back to the model", "check", "green", center=True)
+    d.text(W / 2, 630, "Fails closed: no handler, a closed channel, a cancelled turn or a vanished terminal all count as not approved.", "s m")
+    return d
+
 
 # ---------------------------------------------------------------- 4. system prompt
-d = D(900, 670, "How the system prompt is assembled", "Once, at startup. It is stored beside history, not in it.",
-      "System prompt assembly: base prompt, tool rules, environment and project instructions, stored beside history")
-cards = [("n", "prompts/system.md", "identity, communication, terminal writing style", "always"),
-         ("amber", "prompts/system-tools.md", "tool rules, approvals, testing, destructive commands", "only with tools on"),
-         ("green", "# Environment", "workspace, OS, date, approval level, CLI tools, git snapshot", "tools on adds approvals, CLI tools, git"),
-         ("blue", "# Project instructions", "AGENTS.md / CLAUDE.md up to the git root, plus ~/.mrpip", "tools on, 32 KiB cap")]
-for i, (k, t, sub, tag) in enumerate(cards):
-    y = 96 + i * 76
-    d.node(32, y, 520, 62, k, t, sub, i + 1)
-    d.text(572, y + 35, tag)
-d.node(32, 430, 300, 64, "orange", "System prompt", "sent as instructions / system")
-d.node(368, 430, 300, 64, "n", "History", "messages, replies, tool results")
-d.edge([(182, 386), (182, 430)])
-d.node(200, 550, 300, 64, "orange", "Every request", "carries both, plus the tool list")
-d.edge([(182, 494), (182, 522), (280, 522), (280, 550)])
-d.edge([(518, 494), (518, 522), (420, 522), (420, 550)])
-d.text(450, 646, "So /compact, /new and /resume keep it, and session logs never store it.", "s", True)
-d.save("prompt.svg")
+def prompt():
+    d = D(448, "How the system prompt is assembled", "Built once at startup, then sent with every request. It sits beside history, not in it.",
+          "System prompt assembly. Four parts are joined once at startup: prompts/system.md (always), "
+          "prompts/system-tools.md (tools on), an Environment section (always; with tools on it adds the approval "
+          "level, CLI tools on PATH and a git snapshot) and Project instructions from AGENTS.md or CLAUDE.md "
+          "(tools on, 32 KiB cap). Every request carries the system prompt, the history and the tool list as "
+          "separate fields.")
+    rows = [("prompts/system.md", ["identity, communication, terminal writing style"], "always"),
+            ("prompts/system-tools.md", ["tool rules, approvals, testing, destructive commands"], "tools on"),
+            ("# Environment", ["workspace, OS, date", "tools on: approval level, CLI tools on PATH, git snapshot"], "always"),
+            ("# Project instructions", ["AGENTS.md or CLAUDE.md, workspace up to the git root,", "then ~/.mrpip/AGENTS.md; 32 KiB cap"], "tools on")]
+    d.add('<rect x="32" y="96" width="496" height="288" rx="14" class="n-n"/>')
+    for i, (t, subs, tag) in enumerate(rows):
+        y = 96 + i * 72
+        if i:
+            d.add(f'<path d="M32 {y}H528" class="hair"/>')
+        d.badge(60, y + 36, i + 1, "n")
+        base = y + (72 - (14 + 18 * len(subs))) / 2 + 12
+        d.text(84, base, t, "mono t")
+        for j, sub in enumerate(subs):
+            assert width(sub) <= 428, sub
+            d.text(84, base + 20 + 18 * j, sub)
+        on = tag == "tools on"
+        tw = width(tag, 11, True) + 16
+        d.add(f'<rect x="{512-tw:.1f}" y="{base-14}" width="{tw:.1f}" height="20" rx="10" class="{"n-amber" if on else "panel"}"/>')
+        d.text(512 - tw / 2, base, tag, "s m")
+    d.panel(600, 96, 248, 288, "EVERY REQUEST CARRIES")
+    d.node(616, 140, 216, 68, "System prompt", "instructions / system", "file", "purple")
+    d.node(616, 220, 216, 68, "History", "messages, replies, tool calls", "list")
+    d.node(616, 300, 216, 68, "Tool list", "one declaration per tool", "bolt")
+    d.edge([(528, 174), (616, 174)], "ink", strong=True)
+    d.text(566, 162, "joined", "si m")
+    d.text(32, 420, "/new, /compact and /resume replace history; the prompt carries over. Session logs never store it.")
+    return d
+
+
+# ---------------------------------------------------------------- 5. history commits
+def history():
+    d = D(520, "What history holds during a turn", "History only ever changes to a complete state, so it can always be sent to the model again.",
+          "History during a turn. While the first request is in flight the user's message exists only in a staged "
+          "copy, so an error or Esc leaves history untouched. During a tool round the reply and its calls are also "
+          "only staged. Once every call has a result, the message, the reply with its calls and the results are "
+          "committed together. The final text reply is committed when it arrives. After Esc, the turn is kept if "
+          "bash or edit_file ran, otherwise it is removed and the message returns to the input line.")
+    X = [236, 318, 400, 498, 580]
+    CW = [76, 76, 92, 76, 60]
+    NAMES = ["earlier", "message", "reply + calls", "results", "reply"]
+    d.text(60, 110, "MOMENT", "cap")
+    d.text(236, 110, "HISTORY", "cap")
+    d.add('<rect x="330" y="99" width="22" height="14" rx="4" class="n-green"/>')
+    d.text(358, 110, "committed")
+    d.add('<rect x="436" y="99" width="22" height="14" rx="4" class="staged"/>')
+    d.text(464, 110, "staged copy only")
+    d.text(664, 110, "IF IT STOPS HERE", "cap")
+    rows = [  # title, sub, cells (c committed / s staged), commit mark, notes
+        ("Before the turn", "you press Enter", "c", None, []),
+        ("First request", "waiting on the model", "cs", None, ["Error or Esc: the staged copy", "is dropped. History is as it", "was; nothing to undo."]),
+        ("Tool round", "calls run in order", "csss", None, ["Esc: a running tool cleans up", "and every call still gets a", "result, so the round commits."]),
+        ("Next request", "round committed first", "cccc", 1, ["Error or Esc: the round is", "already in history, whole."]),
+        ("Reply", "text only: turn done", "ccccc", 2, ["Nothing to stop: the turn is", "committed and logged."]),
+    ]
+    d.add(f'<path d="M44 {128+36}V{128+72*4+36}" class="hair"/>')
+    for i, (t, sub, cells, mark, notes) in enumerate(rows):
+        y = 128 + i * 72
+        if i:
+            d.add(f'<path d="M60 {y}H848" class="hair"/>')
+        d.add(f'<circle cx="44" cy="{y+36}" r="5" class="f-n" stroke="var(--bg)" stroke-width="2"/>')
+        d.text(60, y + 32, t, "t")
+        d.text(60, y + 50, sub)
+        for j, c in enumerate(cells):
+            new = mark and ((mark == 1 and j in (1, 2, 3)) or (mark == 2 and j == 4))
+            cls = "staged" if c == "s" else "n-green" if new else "panel"
+            d.add(f'<rect x="{X[j]}" y="{y+20}" width="{CW[j]}" height="32" rx="6" class="{cls}"/>')
+            d.text(X[j] + CW[j] / 2, y + 40, NAMES[j], "si m" if c == "c" else "s m")
+        if mark:
+            x0, x1 = (X[1], X[3] + CW[3]) if mark == 1 else (X[4], X[4] + CW[4])
+            d.add(f'<path d="M{x0} {y+60}V{y+64}H{x1}V{y+60}" class="ed s-green"/>')
+        for j, n in enumerate(notes):
+            d.text(664, y + 41 - 9 * (len(notes) - 1) + 18 * j, n)
+    d.text(X[1] + (X[3] + CW[3] - X[1]) / 2, 128 + 3 * 72 + 14, "committed together", "s m")
+    d.add('<rect x="32" y="440" width="816" height="56" rx="10" class="panel"/>')
+    d.add('<rect x="48" y="458" width="34" height="20" rx="5" class="card"/>')
+    d.text(65, 472, "Esc", "si m")
+    d.text(94, 463, "After Esc, the turn is kept if bash or edit_file ran (or may have), so the model knows what it did.", "si")
+    d.text(94, 481, "Otherwise the whole turn is removed and your message goes back to the input line.", "si")
+    return d
+
+
+if __name__ == "__main__":
+    turn_cycle().save("agent-loop.svg")
+    layers().save("layers.svg")
+    approvals().save("approvals.svg")
+    prompt().save("prompt.svg")
+    history().save("history.svg")

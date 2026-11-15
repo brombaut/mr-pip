@@ -378,7 +378,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         };
                         // Show the action, then approve it unasked. Type-ahead
                         // is kept: there is no question for it to answer.
-                        if let Some(flag) = auto.filter(|_| flagged.is_none()) {
+                        // A note to memory is always asked about (#60).
+                        let asks = flagged.is_some() || prompt.action.starts_with("remember (");
+                        if let Some(flag) = auto.filter(|_| !asks) {
                             let (_, errors) = &mut *terminal.borrow_mut();
                             if spinner.get().0 {
                                 spinner.set((false, spinner.get().1));

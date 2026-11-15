@@ -11,6 +11,7 @@ use mr_pip::{
     line_editor::{RawMode, spawn_input, spawn_keys},
     list_files::register_list_files,
     read_file::register_read_file,
+    remember::register_remember,
     render::{Style, banner, short_path},
     responses::ResponsesClient,
     session::{self, Session},
@@ -39,7 +40,7 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
-Tools are on by default: read_file, list_files, code_search, bash, edit_file and web_fetch (responses API; Linux kernel 5.6+).
+Tools are on by default: read_file, list_files, code_search, bash, edit_file, web_fetch and remember (responses API; Linux kernel 5.6+).
   With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
   bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
 --no-tools: text-only chat.
@@ -62,7 +63,7 @@ By default every bash command, file edit and web fetch is shown and happens only
 --help, -h: print this help and exit.
 --version, -V: print the version and exit.
 A flag's value may also be written --flag=value.
-In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /compact, /exit).";
+In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /memory, /compact, /exit).";
 
 #[derive(Debug, Default, PartialEq)]
 struct Options {
@@ -203,6 +204,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         register_bash(&mut registry, &workspace)?;
         register_edit_file(&mut registry, &workspace)?;
         register_web_fetch(&mut registry)?;
+        register_remember(&mut registry, std::env::var_os("HOME").map(Into::into))?;
         if web_search == "local" {
             register_web_search(&mut registry)?;
         }

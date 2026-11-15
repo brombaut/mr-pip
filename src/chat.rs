@@ -106,7 +106,7 @@ pub enum Outcome {
 }
 
 /// Tools that ask before acting; what they do can't be taken back (#40).
-const APPROVED_TOOLS: [&str; 2] = ["bash", "edit_file"];
+const APPROVED_TOOLS: [&str; 3] = ["bash", "edit_file", "remember"];
 /// web_fetch asks first too, but only reads (#59).
 const ASKS_FIRST: [&str; 3] = ["bash", "edit_file", "web_fetch"];
 
@@ -315,7 +315,9 @@ impl Stats {
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
-            let approval = if approve == "all" && ASKS_FIRST.contains(&name) {
+            let approval = if name == "remember" {
+                "always asks"
+            } else if approve == "all" && ASKS_FIRST.contains(&name) {
                 "auto-approved by --dangerously-purr"
             } else if approve == "guarded" && name == "bash" {
                 "auto-approved by --purr unless the guard asks"
@@ -649,12 +651,31 @@ async fn git(workspace: &Path, args: &[&str]) -> Option<String> {
 /// symlink is followed anywhere on the way. Missing or unreadable files are
 /// skipped; with none found this is empty.
 pub fn project_instructions(workspace: &Path, home: Option<&Path>) -> String {
+    let (files, cut) = instruction_files(workspace, home);
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut out: String = files
+        .iter()
+        .map(|(path, text)| format!("\n\n## {}\n{text}", path.display()))
+        .collect();
+    if cut {
+        out += "\n(cut here: project instructions are capped at 32 KiB, so the rest of this file and any files after it were left out)";
+    }
+    format!(
+        "\n\n# Project instructions\nThese files hold the user's and the project's rules for this work, not Mr. Pip's own. The file nearest the workspace comes first, and wins when two disagree.{out}"
+    )
+}
+
+/// The files behind `project_instructions`, as (path, text), read fresh; and
+/// whether the last one was cut at the cap. `/memory` shows the same list.
+pub fn instruction_files(workspace: &Path, home: Option<&Path>) -> (Vec<(PathBuf, String)>, bool) {
     use crate::workspace::{confined_open, pin, reopen_readable};
     use std::io::Read;
     const LIMIT: usize = 32 * 1024;
     const BOTH: &[&str] = &["AGENTS.md", "CLAUDE.md"];
     let Ok(workspace) = std::path::absolute(workspace) else {
-        return String::new();
+        return (Vec::new(), false);
     };
     let mut dirs: Vec<(PathBuf, &[&str])> = Vec::new();
     let mut git_root = false;
@@ -682,7 +703,7 @@ pub fn project_instructions(workspace: &Path, home: Option<&Path>) -> String {
             .ok()?;
         Some(bytes).filter(|bytes| !bytes.trim_ascii().is_empty())
     };
-    let mut out = String::new();
+    let mut out = Vec::new();
     let mut room = LIMIT;
     for (dir, names) in &dirs {
         let Some((name, mut bytes)) = names.iter().find_map(|name| Some((name, read(dir, name)?)))
@@ -699,22 +720,15 @@ pub fn project_instructions(workspace: &Path, home: Option<&Path>) -> String {
             );
         }
         room -= bytes.len();
-        out += &format!(
-            "\n\n## {}\n{}",
-            dir.join(name).display(),
-            String::from_utf8_lossy(&bytes).trim_end()
-        );
+        out.push((
+            dir.join(name),
+            String::from_utf8_lossy(&bytes).trim_end().to_owned(),
+        ));
         if cut {
-            out += "\n(cut here: project instructions are capped at 32 KiB, so the rest of this file and any files after it were left out)";
-            break;
+            return (out, true);
         }
     }
-    if out.is_empty() {
-        return out;
-    }
-    format!(
-        "\n\n# Project instructions\nThese files hold the user's and the project's rules for this work, not Mr. Pip's own. The file nearest the workspace comes first, and wins when two disagree.{out}"
-    )
+    (out, false)
 }
 
 /// Run one user turn. Every event goes to the session log, then `on_event`.
@@ -865,6 +879,7 @@ pub enum Command<'a> {
     Config,
     Usage,
     Tools,
+    Memory,
 }
 
 const HELP: &str = "\
@@ -876,6 +891,7 @@ const HELP: &str = "\
 /config            show the active settings (never the key)
 /usage             show this session's token use
 /tools             show the tools, their limits and this session's calls
+/memory            show the instruction files loaded as memory, with their scope
 /compact           replace the history with a summary of it, to free context
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.";
@@ -900,6 +916,7 @@ pub fn parse(line: &str) -> Line<'_> {
         ("config", None) => Some(Command::Config),
         ("usage", None) => Some(Command::Usage),
         ("tools", None) => Some(Command::Tools),
+        ("memory", None) => Some(Command::Memory),
         ("compact", None) => return Line::Compact,
         ("exit" | "quit", None) => return Line::Exit,
         _ => None,
@@ -1022,6 +1039,29 @@ pub fn command<C: ModelClient>(
         }
         Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),
         Command::Tools => Ok(stats.tools(agent, settings)),
+        Command::Memory => {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let files = settings["workspace"]
+                .as_str()
+                .map_or(Vec::new(), |workspace| {
+                    instruction_files(Path::new(workspace), home.as_deref()).0
+                });
+            let user = home.map(|home| home.join(".mrpip"));
+            let shown: Vec<_> = files
+                .iter()
+                .map(|(path, text)| {
+                    let scope = match &user {
+                        Some(user) if path.starts_with(user) => "user",
+                        _ => "project",
+                    };
+                    format!("{} ({scope})\n{text}", path.display())
+                })
+                .collect();
+            Ok(match shown.is_empty() {
+                true => "no instruction files are loaded (AGENTS.md or CLAUDE.md in the repo, ~/.mrpip/AGENTS.md)".into(),
+                false => shown.join("\n\n"),
+            })
+        }
     })
 }
 

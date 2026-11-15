@@ -260,5 +260,5 @@ Input arrives from a dedicated thread, as keystrokes on a terminal or whole line
 | Model clients | `src/responses.rs`, `src/api.rs` |
 | Tool plumbing | `src/tools.rs` |
 | Workspace confinement | `src/workspace.rs` |
-| Individual tools | `src/bash.rs`, `src/edit_file.rs`, `src/web_fetch.rs`, `src/read_file.rs`, `src/list_files.rs`, `src/code_search.rs` |
+| Individual tools | `src/bash.rs`, `src/edit_file.rs`, `src/web_fetch.rs`, `src/web_search.rs`, `src/remember.rs`, `src/read_file.rs`, `src/list_files.rs`, `src/code_search.rs` |
 | Session log | `src/session.rs` |

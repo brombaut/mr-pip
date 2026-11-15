@@ -525,7 +525,8 @@ fn table(header: &str, delimiter: &str, rows: &[&str], width: usize) -> String {
 
 /// The only tool names ever echoed, with their spinner labels. A name the
 /// model invents is never shown. Adding a tool means adding it here.
-const TOOLS: [(&str, &str); 7] = [
+const TOOLS: [(&str, &str); 8] = [
+    ("remember", "saving a note"),
     ("read_file", "running read_file"),
     ("list_files", "running list_files"),
     ("code_search", "running code_search"),
@@ -608,6 +609,7 @@ pub(crate) fn display_event(
                 "code_search" => &["pattern", "path", "file_type", "case_sensitive"],
                 "bash" => &["command"],
                 "web_search" => &["query"],
+                "remember" => &["scope"],
                 _ => &[],
             };
             let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();

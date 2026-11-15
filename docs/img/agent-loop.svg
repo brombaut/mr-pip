@@ -1,69 +1,72 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 990 440" width="990" height="440" role="img" aria-label="The Mr. Pip turn cycle: you type, the agent asks the model, tool calls loop through approval and tools until the model replies">
-<title>The Mr. Pip turn cycle: you type, the agent asks the model, tool calls loop through approval and tools until the model replies</title>
-<style>
-:root{--bg:#fff;--panel:#f6f8fa;--bd:#d0d7de;--line:#7d8590;--text:#1f2328;--muted:#59636e;--on:#fff;
---blue:#0969da;--blue-t:#ddf4ff;--orange:#d9730d;--orange-t:#fff1e5;--amber:#9a6700;--amber-t:#fff8c5;
---green:#1a7f37;--green-t:#dafbe1;--red:#cf222e;--red-t:#ffebe9;--shadow:#1f2328}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#151b23;--bd:#30363d;--line:#7d8590;--text:#e6edf3;--muted:#9198a1;--on:#0d1117;
---blue:#4493f8;--blue-t:#10243f;--orange:#f0883e;--orange-t:#3a2410;--amber:#d29922;--amber-t:#352b0b;
---green:#3fb950;--green-t:#0f2e1a;--red:#f85149;--red-t:#3d1316;--shadow:#000}}
-text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--text);font-size:14px}
-.ti{font-size:19px;font-weight:700}.su{font-size:13px;fill:var(--muted)}
-.t{font-weight:650}.s{font-size:12px;fill:var(--muted)}.cap{font-size:11px;font-weight:700;letter-spacing:.09em;fill:var(--muted)}
-.m{text-anchor:middle}.bn{font-size:12px;font-weight:700;fill:var(--on);text-anchor:middle}
-.card{fill:var(--bg);stroke:var(--bd)}
-.panel{fill:var(--panel);stroke:var(--bd)}
-.n{fill:var(--bg);stroke:var(--bd);stroke-width:1.5;filter:url(#sh)}
-.blue{fill:var(--blue-t);stroke:var(--blue);stroke-width:1.5;filter:url(#sh)}
-.orange{fill:var(--orange-t);stroke:var(--orange);stroke-width:1.75;filter:url(#sh)}
-.amber{fill:var(--amber-t);stroke:var(--amber);stroke-width:1.5;filter:url(#sh)}
-.green{fill:var(--green-t);stroke:var(--green);stroke-width:1.5;filter:url(#sh)}
-.red{fill:var(--red-t);stroke:var(--red);stroke-width:1.5;filter:url(#sh)}
-.f-blue{fill:var(--blue)}.f-orange{fill:var(--orange)}.f-amber{fill:var(--amber)}.f-green{fill:var(--green)}.f-red{fill:var(--red)}.f-n{fill:var(--line)}
-.e{fill:none;stroke:var(--line);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
-.eo{fill:none;stroke:var(--orange);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.dash{stroke-dasharray:6 5}
-.pill{fill:var(--bg);stroke:var(--bd)}
-.ah{fill:var(--line)}.aho{fill:var(--orange)}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 408" width="880" height="408" role="img" aria-label="One turn of Mr. Pip: you type a message, the agent stages it and asks the model. If the model calls tools, they are checked, approved and run, the results are committed and the model is asked again. When it answers with text only, the reply is shown.">
+<title>One turn of Mr. Pip: you type a message, the agent stages it and asks the model. If the model calls tools, they are checked, approved and run, the results are committed and the model is asked again. When it answers with text only, the reply is shown.</title>
+<style>:root{--bg:#ffffff;--panel:#f6f8fa;--bd:#d1d9e0;--line:#818b98;--ink:#1f2328;--muted:#59636e;--blue:#0969da;--blue-t:#ddf4ff;--purple:#8250df;--purple-t:#fbefff;--green:#1a7f37;--green-t:#dafbe1;--amber:#9a6700;--amber-t:#fff8c5;--red:#cf222e;--red-t:#ffebe9}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#151b23;--bd:#3d444d;--line:#7d8590;--ink:#f0f6fc;--muted:#9198a1;--blue:#4493f8;--blue-t:#0f2a4d;--purple:#ab7df8;--purple-t:#2a1d4a;--green:#3fb950;--green-t:#0f2e1a;--amber:#d29922;--amber-t:#3a2d0a;--red:#f85149;--red-t:#3d1316}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;font-size:14px;fill:var(--ink)}
+.ti{font-size:18px;font-weight:700}.su{font-size:13px;fill:var(--muted)}
+.t{font-weight:600}.s{font-size:12px;fill:var(--muted)}.si{font-size:12px}
+.cap{font-size:11px;font-weight:700;letter-spacing:.08em;fill:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;font-size:13px}.m{text-anchor:middle}.e{text-anchor:end}
+.bn{font-size:11px;font-weight:700;fill:var(--bg);text-anchor:middle}
+.card{fill:var(--bg);stroke:var(--bd)}.panel{fill:var(--panel);stroke:var(--bd)}
+.hair{stroke:var(--bd);fill:none}.lbl{fill:var(--bg)}.lblp{fill:var(--panel)}
+.ic{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ed{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.strong{stroke-width:2.25}.dash{stroke-dasharray:5 5}
+.staged{fill:var(--bg);stroke:var(--line);stroke-dasharray:4 3}
+.ring{fill:none;stroke:var(--ink);stroke-width:2.5}
+.tok{fill:var(--ink);stroke:var(--bg);stroke-width:3}
+.s-n{stroke:var(--line)}.f-n{fill:var(--line)}.c-n{fill:var(--muted)}.n-n{fill:var(--bg);stroke:var(--bd);stroke-width:1.25}
+.s-blue{stroke:var(--blue)}.f-blue{fill:var(--blue)}.c-blue{fill:var(--blue)}.n-blue{fill:var(--blue-t);stroke:var(--blue);stroke-width:1.25}
+.s-purple{stroke:var(--purple)}.f-purple{fill:var(--purple)}.c-purple{fill:var(--purple)}.n-purple{fill:var(--purple-t);stroke:var(--purple);stroke-width:1.25}
+.s-green{stroke:var(--green)}.f-green{fill:var(--green)}.c-green{fill:var(--green)}.n-green{fill:var(--green-t);stroke:var(--green);stroke-width:1.25}
+.s-amber{stroke:var(--amber)}.f-amber{fill:var(--amber)}.c-amber{fill:var(--amber)}.n-amber{fill:var(--amber-t);stroke:var(--amber);stroke-width:1.25}
+.s-red{stroke:var(--red)}.f-red{fill:var(--red)}.c-red{fill:var(--red)}.n-red{fill:var(--red-t);stroke:var(--red);stroke-width:1.25}
+.s-ink{stroke:var(--ink)}.f-ink{fill:var(--ink)}
 </style>
-<defs>
-<filter id="sh" x="-10%" y="-12%" width="120%" height="135%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="var(--shadow)" flood-opacity=".13"/></filter>
-<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--line)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
-<marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--orange)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker>
-</defs>
-<rect x=".75" y=".75" width="988.5" height="438.5" rx="16" class="card"/>
-<text x="32" y="44" class="ti">One turn of Mr. Pip</text><text x="32" y="64" class="su">From your message to the reply. The numbers match the steps in architecture.md.</text>
-<rect x="28" y="112" width="150" height="76" rx="12" class="n"/>
-<circle cx="52" cy="150.0" r="12" class="f-n"/><text x="52" y="154.2" class="bn">1</text>
-<text x="74" y="147.0" class="t">You</text><text x="74" y="165.0" class="s">type a message</text>
-<rect x="216" y="112" width="180" height="76" rx="12" class="blue"/>
-<circle cx="240" cy="150.0" r="12" class="f-blue"/><text x="240" y="154.2" class="bn">2</text>
-<text x="262" y="147.0" class="t">Agent</text><text x="262" y="165.0" class="s">adds it to history</text>
-<rect x="434" y="112" width="180" height="76" rx="12" class="orange"/>
-<circle cx="458" cy="150.0" r="12" class="f-orange"/><text x="458" y="154.2" class="bn">3</text>
-<text x="480" y="147.0" class="t">Model</text><text x="480" y="165.0" class="s">request and reply</text>
-<path d="M706 98 L772 150 L706 202 L640 150 Z" class="amber" stroke-linejoin="round"/>
-<text x="706" y="148" class="t m">Tool calls</text><text x="706" y="165" class="s m">in the reply?</text>
-<rect x="818" y="112" width="144" height="76" rx="12" class="green"/>
-<circle cx="842" cy="150.0" r="12" class="f-green"/><text x="842" y="154.2" class="bn">✓</text>
-<text x="864" y="147.0" class="t">Reply</text><text x="864" y="165.0" class="s">shown to you</text>
-<path d="M178 150 L216 150" class="e" marker-end="url(#a)"/>
-<path d="M396 150 L434 150" class="eo" marker-end="url(#o)"/>
-<path d="M614 150 L640 150" class="eo" marker-end="url(#o)"/>
-<path d="M772 150 L818 150" class="e" marker-end="url(#a)"/>
-<rect x="779.7" y="140" width="30.6" height="20" rx="10" class="pill"/><text x="795" y="154" class="s m">no</text>
-<rect x="606" y="282" width="200" height="76" rx="12" class="n"/>
-<circle cx="630" cy="320.0" r="12" class="f-n"/><text x="630" y="324.2" class="bn">4</text>
-<text x="652" y="317.0" class="t">Tool round</text><text x="652" y="335.0" class="s">validate, ask, run</text>
-<path d="M706 202 L706 282" class="e" marker-end="url(#a)"/>
-<rect x="687.5" y="230" width="36.9" height="20" rx="10" class="pill"/><text x="706" y="244" class="s m">yes</text>
-<path d="M606 320 L316.0 320.0 Q306 320 306.0 310.0 L306 188" class="eo" marker-end="url(#o)"/>
-<rect x="346.2" y="310" width="219.6" height="20" rx="10" class="pill"/><text x="456" y="324" class="s m">5 · results committed, ask again</text>
-<rect x="28" y="384" width="934" height="36" rx="18" class="panel"/>
-<circle cx="60" cy="402" r="4.5" class="f-blue"/>
-<text x="74" y="406" class="s">Every step is appended to the session log</text>
-<circle cx="402" cy="402" r="4.5" class="f-amber"/>
-<text x="416" y="406" class="s">Esc cancels at any point</text>
-<circle cx="640" cy="402" r="4.5" class="f-green"/>
-<text x="654" y="406" class="s">No server, no hidden state</text>
+<rect x=".5" y=".5" width="879" height="407" rx="16" class="card"/>
+<text x="32" y="46" class="ti">One turn of Mr. Pip</text><text x="32" y="68" class="su">From your message to the reply. The numbers match the steps below.</text>
+<path d="M180 140.0 L220.0 140.0" class="ed s-n"/>
+<path d="M228 140.0 L220.0 144.0 L220.0 136.0 Z" class="f-n"/>
+<path d="M404 140.0 L443.0 140.0" class="ed s-ink strong"/>
+<path d="M452 140.0 L443.0 144.5 L443.0 135.5 Z" class="f-ink"/>
+<path d="M628 140.0 L692.0 140.0" class="ed s-n"/>
+<path d="M700 140.0 L692.0 144.0 L692.0 136.0 Z" class="f-n"/>
+<text x="664" y="130.0" class="s m">text only</text>
+<path d="M540 176 L540.0 239.0" class="ed s-ink strong"/>
+<path d="M540 248 L535.5 239.0 L544.5 239.0 Z" class="f-ink"/>
+<rect x="501.9" y="198" width="76.2" height="20" rx="4" class="lbl"/><text x="540" y="212" class="si m">tool calls</text>
+<path d="M452 284 L326.0 284.0 Q316 284 316.0 274.0 L316.0 185.0" class="ed s-ink strong"/>
+<path d="M316 176 L320.5 185.0 L311.5 185.0 Z" class="f-ink"/>
+<rect x="365.5" y="274" width="56.9" height="20" rx="4" class="lbl"/><text x="394" y="288" class="si m">results</text>
+<circle cx="350" cy="284" r="10" class="f-ink" stroke="var(--bg)" stroke-width="2"/><text x="350" y="288" class="bn">5</text>
+<rect x="32" y="104" width="148" height="72" rx="10" class="n-blue"/>
+<g transform="translate(46 123.5)" class="ic s-blue"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/></g>
+<text x="70" y="136.0" class="t">You</text>
+<text x="46" y="156.0" class="s">type a message</text>
+<circle cx="32" cy="104" r="10" class="f-ink" stroke="var(--bg)" stroke-width="2"/><text x="32" y="108" class="bn">1</text>
+<rect x="228" y="104" width="176" height="72" rx="10" class="n-n"/>
+<g transform="translate(242 123.5)" class="ic s-n"><path d="M13.5 8a5.5 5.5 0 0 1-9.9 3.3M2.5 8a5.5 5.5 0 0 1 9.9-3.3"/><path d="M12.6 1.6v3.1H9.5M3.4 14.4v-3.1h3.1"/></g>
+<text x="266" y="136.0" class="t">Agent</text>
+<text x="242" y="156.0" class="s">stages it with history</text>
+<circle cx="228" cy="104" r="10" class="f-ink" stroke="var(--bg)" stroke-width="2"/><text x="228" y="108" class="bn">2</text>
+<rect x="452" y="104" width="176" height="72" rx="10" class="n-purple"/>
+<g transform="translate(466 123.5)" class="ic s-purple"><path d="M8 1.5l1.7 4.8 4.8 1.7-4.8 1.7L8 14.5l-1.7-4.8L1.5 8l4.8-1.7z"/></g>
+<text x="490" y="136.0" class="t">Model</text>
+<text x="466" y="156.0" class="s">answers or calls tools</text>
+<circle cx="452" cy="104" r="10" class="f-ink" stroke="var(--bg)" stroke-width="2"/><text x="452" y="108" class="bn">3</text>
+<rect x="700" y="104" width="148" height="72" rx="10" class="n-green"/>
+<g transform="translate(714 123.5)" class="ic s-green"><path d="M3 8.5l3.2 3.2L13 4.8"/></g>
+<text x="738" y="136.0" class="t">Reply</text>
+<text x="714" y="156.0" class="s">shown to you</text>
+<rect x="452" y="248" width="176" height="72" rx="10" class="n-n"/>
+<g transform="translate(466 267.5)" class="ic s-n"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/></g>
+<text x="490" y="280.0" class="t">Tool round</text>
+<text x="466" y="300.0" class="s">check, approve, run</text>
+<circle cx="452" cy="248" r="10" class="f-ink" stroke="var(--bg)" stroke-width="2"/><text x="452" y="252" class="bn">4</text>
+<path d="M32 348H848" class="hair"/>
+<g transform="translate(32 366)" class="ic s-n"><path d="M4 1.5h5l3.5 3.5v9.5H4zM9 1.5V5h3.5M6.25 8.5h4M6.25 11h4"/></g>
+<text x="56" y="379" class="s">Every step is appended to the session log.</text>
+<rect x="352" y="364" width="34" height="20" rx="5" class="panel"/>
+<text x="369" y="378" class="si m">Esc</text>
+<text x="394" y="379" class="s">cancels the turn at any point.</text>
 </svg>

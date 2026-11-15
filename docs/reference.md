@@ -126,6 +126,24 @@ the git root, plus `~/.mrpip/AGENTS.md` for rules across all projects, and adds
 them to the system prompt, nearest first, 32 KiB in total. Symlinked files and
 directories are skipped. They are read once, so restart after editing them.
 
+### Memory: `remember` and `/memory` (#60)
+
+There is no separate memory store: memory is the instruction files above. The
+`remember(note, scope)` tool appends a dated line under a `## Notes` heading
+(added if missing):
+
+| Scope | File |
+|---|---|
+| `project` | `AGENTS.md` at the git root, or `CLAUDE.md` if that is the one the repo uses. Created as `AGENTS.md` if neither exists. Commit it like any other change. |
+| `user` | `~/.mrpip/AGENTS.md`, loaded in every project. |
+
+- **Always asks**, even with `--purr` or `--dangerously-purr`. The prompt names
+  the scope and the file, so a note headed for the wrong place can be refused.
+- It can only append. To fix or remove a note, edit the file.
+- A saved note is loaded from the file from the next session on.
+- `/memory` lists each loaded instruction file with its path, scope and
+  contents, read fresh from disk.
+
 ### `web_fetch` (#59)
 
 `web_fetch(url)` reads one web page so the model can check current docs, release
@@ -589,7 +607,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file` and `web_fetch` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
+The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch` and `remember` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both

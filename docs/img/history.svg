@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" role="img" aria-label="History during a turn. While the first request is in flight the user's message exists only in a staged copy, so an error or Esc leaves history untouched. During a tool round the reply and its calls are also only staged. Once every call has a result, the message, the reply with its calls and the results are committed together. The final text reply is committed when it arrives. After Esc, the turn is kept if bash or edit_file ran, otherwise it is removed and the message returns to the input line.">
+<title>History during a turn. While the first request is in flight the user's message exists only in a staged copy, so an error or Esc leaves history untouched. During a tool round the reply and its calls are also only staged. Once every call has a result, the message, the reply with its calls and the results are committed together. The final text reply is committed when it arrives. After Esc, the turn is kept if bash or edit_file ran, otherwise it is removed and the message returns to the input line.</title>
+<style>:root{--bg:#ffffff;--panel:#f6f8fa;--bd:#d1d9e0;--line:#818b98;--ink:#1f2328;--muted:#59636e;--blue:#0969da;--blue-t:#ddf4ff;--purple:#8250df;--purple-t:#fbefff;--green:#1a7f37;--green-t:#dafbe1;--amber:#9a6700;--amber-t:#fff8c5;--red:#cf222e;--red-t:#ffebe9}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#151b23;--bd:#3d444d;--line:#7d8590;--ink:#f0f6fc;--muted:#9198a1;--blue:#4493f8;--blue-t:#0f2a4d;--purple:#ab7df8;--purple-t:#2a1d4a;--green:#3fb950;--green-t:#0f2e1a;--amber:#d29922;--amber-t:#3a2d0a;--red:#f85149;--red-t:#3d1316}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;font-size:14px;fill:var(--ink)}
+.ti{font-size:18px;font-weight:700}.su{font-size:13px;fill:var(--muted)}
+.t{font-weight:600}.s{font-size:12px;fill:var(--muted)}.si{font-size:12px}
+.cap{font-size:11px;font-weight:700;letter-spacing:.08em;fill:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;font-size:13px}.m{text-anchor:middle}.e{text-anchor:end}
+.bn{font-size:11px;font-weight:700;fill:var(--bg);text-anchor:middle}
+.card{fill:var(--bg);stroke:var(--bd)}.panel{fill:var(--panel);stroke:var(--bd)}
+.hair{stroke:var(--bd);fill:none}.lbl{fill:var(--bg)}.lblp{fill:var(--panel)}
+.ic{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ed{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.strong{stroke-width:2.25}.dash{stroke-dasharray:5 5}
+.staged{fill:var(--bg);stroke:var(--line);stroke-dasharray:4 3}
+.ring{fill:none;stroke:var(--ink);stroke-width:2.5}
+.tok{fill:var(--ink);stroke:var(--bg);stroke-width:3}
+.s-n{stroke:var(--line)}.f-n{fill:var(--line)}.c-n{fill:var(--muted)}.n-n{fill:var(--bg);stroke:var(--bd);stroke-width:1.25}
+.s-blue{stroke:var(--blue)}.f-blue{fill:var(--blue)}.c-blue{fill:var(--blue)}.n-blue{fill:var(--blue-t);stroke:var(--blue);stroke-width:1.25}
+.s-purple{stroke:var(--purple)}.f-purple{fill:var(--purple)}.c-purple{fill:var(--purple)}.n-purple{fill:var(--purple-t);stroke:var(--purple);stroke-width:1.25}
+.s-green{stroke:var(--green)}.f-green{fill:var(--green)}.c-green{fill:var(--green)}.n-green{fill:var(--green-t);stroke:var(--green);stroke-width:1.25}
+.s-amber{stroke:var(--amber)}.f-amber{fill:var(--amber)}.c-amber{fill:var(--amber)}.n-amber{fill:var(--amber-t);stroke:var(--amber);stroke-width:1.25}
+.s-red{stroke:var(--red)}.f-red{fill:var(--red)}.c-red{fill:var(--red)}.n-red{fill:var(--red-t);stroke:var(--red);stroke-width:1.25}
+.s-ink{stroke:var(--ink)}.f-ink{fill:var(--ink)}
+</style>
+<rect x=".5" y=".5" width="879" height="519" rx="16" class="card"/>
+<text x="32" y="46" class="ti">What history holds during a turn</text><text x="32" y="68" class="su">History only ever changes to a complete state, so it can always be sent to the model again.</text>
+<text x="60" y="110" class="cap">MOMENT</text>
+<text x="236" y="110" class="cap">HISTORY</text>
+<rect x="330" y="99" width="22" height="14" rx="4" class="n-green"/>
+<text x="358" y="110" class="s">committed</text>
+<rect x="436" y="99" width="22" height="14" rx="4" class="staged"/>
+<text x="464" y="110" class="s">staged copy only</text>
+<text x="664" y="110" class="cap">IF IT STOPS HERE</text>
+<path d="M44 164V452" class="hair"/>
+<circle cx="44" cy="164" r="5" class="f-n" stroke="var(--bg)" stroke-width="2"/>
+<text x="60" y="160" class="t">Before the turn</text>
+<text x="60" y="178" class="s">you press Enter</text>
+<rect x="236" y="148" width="76" height="32" rx="6" class="panel"/>
+<text x="274.0" y="168" class="si m">earlier</text>
+<path d="M60 200H848" class="hair"/>
+<circle cx="44" cy="236" r="5" class="f-n" stroke="var(--bg)" stroke-width="2"/>
+<text x="60" y="232" class="t">First request</text>
+<text x="60" y="250" class="s">waiting on the model</text>
+<rect x="236" y="220" width="76" height="32" rx="6" class="panel"/>
+<text x="274.0" y="240" class="si m">earlier</text>
+<rect x="318" y="220" width="76" height="32" rx="6" class="staged"/>
+<text x="356.0" y="240" class="s m">message</text>
+<text x="664" y="223" class="s">Error or Esc: the staged copy</text>
+<text x="664" y="241" class="s">is dropped. History is as it</text>
+<text x="664" y="259" class="s">was; nothing to undo.</text>
+<path d="M60 272H848" class="hair"/>
+<circle cx="44" cy="308" r="5" class="f-n" stroke="var(--bg)" stroke-width="2"/>
+<text x="60" y="304" class="t">Tool round</text>
+<text x="60" y="322" class="s">calls run in order</text>
+<rect x="236" y="292" width="76" height="32" rx="6" class="panel"/>
+<text x="274.0" y="312" class="si m">earlier</text>
+<rect x="318" y="292" width="76" height="32" rx="6" class="staged"/>
+<text x="356.0" y="312" class="s m">message</text>
+<rect x="400" y="292" width="92" height="32" rx="6" class="staged"/>
+<text x="446.0" y="312" class="s m">reply + calls</text>
+<rect x="498" y="292" width="76" height="32" rx="6" class="staged"/>
+<text x="536.0" y="312" class="s m">results</text>
+<text x="664" y="295" class="s">Esc: a running tool cleans up</text>
+<text x="664" y="313" class="s">and every call still gets a</text>
+<text x="664" y="331" class="s">result, so the round commits.</text>
+<path d="M60 344H848" class="hair"/>
+<circle cx="44" cy="380" r="5" class="f-n" stroke="var(--bg)" stroke-width="2"/>
+<text x="60" y="376" class="t">Next request</text>
+<text x="60" y="394" class="s">round committed first</text>
+<rect x="236" y="364" width="76" height="32" rx="6" class="panel"/>
+<text x="274.0" y="384" class="si m">earlier</text>
+<rect x="318" y="364" width="76" height="32" rx="6" class="n-green"/>
+<text x="356.0" y="384" class="si m">message</text>
+<rect x="400" y="364" width="92" height="32" rx="6" class="n-green"/>
+<text x="446.0" y="384" class="si m">reply + calls</text>
+<rect x="498" y="364" width="76" height="32" rx="6" class="n-green"/>
+<text x="536.0" y="384" class="si m">results</text>
+<path d="M318 404V408H574V404" class="ed s-green"/>
+<text x="664" y="376" class="s">Error or Esc: the round is</text>
+<text x="664" y="394" class="s">already in history, whole.</text>
+<path d="M60 416H848" class="hair"/>
+<circle cx="44" cy="452" r="5" class="f-n" stroke="var(--bg)" stroke-width="2"/>
+<text x="60" y="448" class="t">Reply</text>
+<text x="60" y="466" class="s">text only: turn done</text>
+<rect x="236" y="436" width="76" height="32" rx="6" class="panel"/>
+<text x="274.0" y="456" class="si m">earlier</text>
+<rect x="318" y="436" width="76" height="32" rx="6" class="panel"/>
+<text x="356.0" y="456" class="si m">message</text>
+<rect x="400" y="436" width="92" height="32" rx="6" class="panel"/>
+<text x="446.0" y="456" class="si m">reply + calls</text>
+<rect x="498" y="436" width="76" height="32" rx="6" class="panel"/>
+<text x="536.0" y="456" class="si m">results</text>
+<rect x="580" y="436" width="60" height="32" rx="6" class="n-green"/>
+<text x="610.0" y="456" class="si m">reply</text>
+<path d="M580 476V480H640V476" class="ed s-green"/>
+<text x="664" y="448" class="s">Nothing to stop: the turn is</text>
+<text x="664" y="466" class="s">committed and logged.</text>
+<text x="446.0" y="358" class="s m">committed together</text>
+<rect x="32" y="440" width="816" height="56" rx="10" class="panel"/>
+<rect x="48" y="458" width="34" height="20" rx="5" class="card"/>
+<text x="65" y="472" class="si m">Esc</text>
+<text x="94" y="463" class="si">After Esc, the turn is kept if bash or edit_file ran (or may have), so the model knows what it did.</text>
+<text x="94" y="481" class="si">Otherwise the whole turn is removed and your message goes back to the input line.</text>
+</svg>
