@@ -342,7 +342,7 @@ def prompt():
 
 # ---------------------------------------------------------------- 5. history commits
 def history():
-    d = D(520, "What history holds during a turn", "History only ever changes to a complete state, so it can always be sent to the model again.",
+    d = D(584, "What history holds during a turn", "History only ever changes to a complete state, so it can always be sent to the model again.",
           "History during a turn. While the first request is in flight the user's message exists only in a staged "
           "copy, so an error or Esc leaves history untouched. During a tool round the reply and its calls are also "
           "only staged. Once every call has a result, the message, the reply with its calls and the results are "
@@ -384,11 +384,11 @@ def history():
         for j, n in enumerate(notes):
             d.text(664, y + 41 - 9 * (len(notes) - 1) + 18 * j, n)
     d.text(X[1] + (X[3] + CW[3] - X[1]) / 2, 128 + 3 * 72 + 14, "committed together", "s m")
-    d.add('<rect x="32" y="440" width="816" height="56" rx="10" class="panel"/>')
-    d.add('<rect x="48" y="458" width="34" height="20" rx="5" class="card"/>')
-    d.text(65, 472, "Esc", "si m")
-    d.text(94, 463, "After Esc, the turn is kept if bash or edit_file ran (or may have), so the model knows what it did.", "si")
-    d.text(94, 481, "Otherwise the whole turn is removed and your message goes back to the input line.", "si")
+    d.add('<rect x="32" y="504" width="816" height="56" rx="10" class="panel"/>')
+    d.add('<rect x="48" y="522" width="34" height="20" rx="5" class="card"/>')
+    d.text(65, 536, "Esc", "si m")
+    d.text(94, 527, "After Esc, the turn is kept if bash or edit_file ran (or may have), so the model knows what it did.", "si")
+    d.text(94, 545, "Otherwise the whole turn is removed and your message goes back to the input line.", "si")
     return d
 
 

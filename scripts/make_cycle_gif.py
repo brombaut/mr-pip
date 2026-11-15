@@ -1,135 +1,95 @@
 #!/usr/bin/env python3
-"""Render docs/img/cycle.gif: the Mr. Pip turn cycle (same layout as agent-loop.svg).
-Needs Pillow and the DejaVu fonts.
+"""Render docs/img/cycle.gif and cycle-dark.gif: the turn cycle, animated.
+
+The frames are the agent-loop diagram itself (make_diagrams.turn_cycle), drawn
+by headless Chromium, so the GIF can never drift from the SVG. Needs Pillow and
+a Chromium: set CHROME, or have Playwright's headless shell or `chromium` installed.
 
     python3 scripts/make_cycle_gif.py
 """
+import glob
 import math
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+import os
+import shutil
+import subprocess
+import tempfile
 
-W, H, K = 990, 440, 2  # K: supersampling for smooth edges
-F = "/usr/share/fonts/truetype/dejavu/DejaVuSans%s.ttf"
-font = lambda s, b=False: ImageFont.truetype(F % ("-Bold" if b else ""), round(s * K))
-BG, PANEL, BD, LINE, TXT, MUTED = "#ffffff", "#f6f8fa", "#d0d7de", "#7d8590", "#1f2328", "#59636e"
-C = {  # kind: (fill, stroke)
-    "n": ("#ffffff", BD), "blue": ("#ddf4ff", "#0969da"), "orange": ("#fff1e5", "#d9730d"),
-    "amber": ("#fff8c5", "#9a6700"), "green": ("#dafbe1", "#1a7f37"),
-}
-ACC = "#d9730d"
-Y = 112
-# key: (kind, x, y, w, h, title, sub, badge)
-N = {
-    "you": ("n", 28, Y, 150, 76, "You", "type a message", "1"),
-    "agent": ("blue", 216, Y, 180, 76, "Agent", "adds it to history", "2"),
-    "model": ("orange", 434, Y, 180, 76, "Model", "request and reply", "3"),
-    "reply": ("green", 818, Y, 144, 76, "Reply", "shown to you", "✓"),
-    "tool": ("n", 606, 282, 200, 76, "Tool round", "validate, ask, run", "4"),
-}
-DIA = (706, Y + 38, 66, 52)  # cx, cy, half-w, half-h
-cen = lambda k: (N[k][1] + N[k][3] / 2, N[k][2] + N[k][4] / 2)
-P = {k: cen(k) for k in N}
-P["dia"] = DIA[:2]
-LOOP = [(606, 320), (306, 320), (306, Y + 76)]  # tool round -> agent (visible edge)
-EDGES = [[(178, 150), (216, 150)], [(396, 150), (434, 150)], [(614, 150), (640, 150)],
-         [(772, 150), (818, 150)], [(706, 202), (706, 282)], LOOP]
-STEPS = [  # (waypoints, caption)
-    ([P["you"]], "1. You type a message."),
-    ([P["you"], P["agent"]], "2. The agent adds it to the conversation history."),
-    ([P["agent"], P["model"]], "3. One request goes to the model."),
-    ([P["model"], P["dia"]], "4. The model asks to run a command."),
-    ([P["dia"], (706, 320), P["tool"]], "4. Mr. Pip shows it and waits for your yes. Then the tool runs."),
-    ([P["tool"], (606, 320), (306, 320), P["agent"]], "5. The result is committed and the model is asked again."),
-    ([P["agent"], P["model"], P["dia"], P["reply"]], "This time the model just answers."),
-    ([P["reply"]], "The reply is shown. Every step was logged, and Esc cancels any time."),
+from PIL import Image
+
+from make_diagrams import CY, NH, NODES, OUT, RETURN, TOP, W, turn_cycle
+
+H = 408
+MOVE_MS, HOLD_MS, END_MS = 40, 1600, 3200
+# (node to light up, caption, hold in ms, edge the token travels to get there)
+STEPS = [
+    ("you", "1 · You type a message.", HOLD_MS, None),
+    ("agent", "2 · The agent stages it with the conversation so far.", HOLD_MS, [(180, CY), (228, CY)]),
+    ("model", "3 · One request goes to the model.", HOLD_MS, [(404, CY), (452, CY)]),
+    ("tools", "4 · It asks for a tool. The call is checked, approved if it needs to be, and run.", 2400, [(540, TOP + NH), (540, 248)]),
+    ("agent", "5 · The results are committed to history.", HOLD_MS, RETURN),
+    ("model", "The model is asked again. This time it answers with text only.", 2000, [(404, CY), (452, CY)]),
+    ("reply", "The reply is shown and the turn is done.", END_MS, [(628, CY), (700, CY)]),
 ]
-ACTIVE = lambda i: ["you", "agent", "model", "dia", "tool", "agent", "reply", "reply"][i]
-
-
-def sc(*v):
-    return [x * K for x in v]
-
-
-def arrow(d, pts, col, wd):
-    d.line(sc(*[c for p in pts for c in p]), fill=col, width=round(wd * K), joint="curve")
-    (x0, y0), (x1, y1) = pts[-2], pts[-1]
-    a = math.atan2(y1 - y0, x1 - x0)
-    tip = (x1, y1)
-    l = [(x1 - 9 * math.cos(a - 0.45), y1 - 9 * math.sin(a - 0.45)), (x1 - 9 * math.cos(a + 0.45), y1 - 9 * math.sin(a + 0.45))]
-    d.line(sc(*l[0], *tip, *l[1]), fill=col, width=round(wd * K), joint="curve")
-
-
-def box(d, k, on):
-    kind, x, y, w, h, title, sub, badge = N[k]
-    fill, out = C[kind]
-    d.rounded_rectangle(sc(x, y, x + w, y + h), 12 * K, fill=C["orange"][0] if on else fill,
-                        outline=ACC if on else out, width=round((3 if on else 1.5) * K))
-    cy = y + h / 2
-    bc = ACC if on else (out if kind != "n" else LINE)
-    d.ellipse(sc(x + 12, cy - 12, x + 36, cy + 12), fill=bc)
-    d.text(((x + 24) * K, cy * K), badge, font=font(12, True), fill="#fff", anchor="mm")
-    d.text(((x + 46) * K, (cy - 8) * K), title, font=font(14, True), fill=TXT, anchor="lm")
-    d.text(((x + 46) * K, (cy + 11) * K), sub, font=font(12), fill=MUTED, anchor="lm")
-
-
-def diamond(d, on):
-    cx, cy, hw, hh = DIA
-    d.polygon(sc(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy), fill="#fff1e5" if on else C["amber"][0])
-    d.line(sc(cx, cy - hh, cx + hw, cy, cx, cy + hh, cx - hw, cy, cx, cy - hh), fill=ACC if on else C["amber"][1],
-           width=round((3 if on else 1.5) * K), joint="curve")
-    d.text((cx * K, (cy - 6) * K), "Tool calls", font=font(14, True), fill=TXT, anchor="mm")
-    d.text((cx * K, (cy + 12) * K), "in the reply?", font=font(12), fill=MUTED, anchor="mm")
-
-
-def base():
-    im = Image.new("RGB", (W * K, H * K), BG)
-    sh = Image.new("L", im.size, 0)
-    sd = ImageDraw.Draw(sh)
-    for kind, x, y, w, h, *_ in N.values():
-        sd.rounded_rectangle(sc(x, y + 3, x + w, y + h + 3), 12 * K, fill=60)
-    im.paste("#1f2328", mask=sh.filter(ImageFilter.GaussianBlur(5 * K)))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle(sc(1, 1, W - 1, H - 1), 16 * K, outline=BD, width=K)
-    d.text((32 * K, 44 * K), "One turn of Mr. Pip", font=font(19, True), fill=TXT, anchor="ls")
-    d.text((32 * K, 64 * K), "From your message to the reply.", font=font(13), fill=MUTED, anchor="ls")
-    for e in EDGES:
-        arrow(d, e, LINE, 1.75)
-    return im
-
-
-def frame(bg, active, pos, caption):
-    im = bg.copy()
-    d = ImageDraw.Draw(im)
-    for k in N:
-        box(d, k, active == k)
-    diamond(d, active == "dia")
-    d.rounded_rectangle(sc(28, 384, W - 28, 420), 18 * K, fill=PANEL, outline=BD, width=K)
-    d.text((W / 2 * K, 402 * K), caption, font=font(14), fill=TXT, anchor="mm")
-    x, y = pos
-    d.ellipse(sc(x - 9, y - 9, x + 9, y + 9), fill=ACC, outline="#fff", width=2 * K)
-    return im.resize((W, H), Image.LANCZOS)
+assert all(s[0] in NODES for s in STEPS)
 
 
 def along(pts, u):
+    u = u * u * (3 - 2 * u)  # ease in and out
     seg = [math.dist(a, b) for a, b in zip(pts, pts[1:])]
     t = u * sum(seg)
-    for (a, b), L in zip(zip(pts, pts[1:]), seg):
-        if t <= L:
-            return (a[0] + (b[0] - a[0]) * t / L, a[1] + (b[1] - a[1]) * t / L)
-        t -= L
+    for (a, b), n in zip(zip(pts, pts[1:]), seg):
+        if t <= n:
+            return (a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n)
+        t -= n
     return pts[-1]
 
 
-bg = base()
-frames, durs = [], []
-for i, (pts, cap) in enumerate(STEPS):
-    act = ACTIVE(i)
-    if len(pts) == 1:
-        frames.append(frame(bg, act, pts[0], cap)); durs.append(1800)
-        continue
-    n = 6 * (len(pts) - 1)
-    for t in range(n + 1):
-        u = t / n
-        frames.append(frame(bg, act if u == 1 else None, along(pts, u), cap))
-        durs.append(1400 if u == 1 else 60)
-frames[0].save("docs/img/cycle.gif", save_all=True, append_images=frames[1:], duration=durs, loop=0, optimize=True)
-print(len(frames), "frames")
+def chrome():
+    found = (os.environ.get("CHROME")
+             or next(iter(sorted(glob.glob(os.path.expanduser(
+                 "~/.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell")), reverse=True)), None)
+             or next(filter(None, map(shutil.which, ["chromium", "chromium-browser", "google-chrome"])), None))
+    assert found, "no Chromium found: set CHROME=/path/to/chrome"
+    return found
+
+
+def render(svgs, bg):
+    """Screenshot the SVGs stacked in one page, a few at a time, and cut them apart."""
+    out, per = [], 16
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in range(0, len(svgs), per):
+            batch = svgs[i:i + per]
+            page, shot = os.path.join(tmp, "p.html"), os.path.join(tmp, "p.png")
+            open(page, "w").write(f'<body style="margin:0;background:{bg}">' + "".join(
+                f'<div style="height:{H}px">{s}</div>' for s in batch))
+            subprocess.run([chrome(), "--no-sandbox", "--hide-scrollbars", f"--screenshot={shot}",
+                            f"--window-size={W},{H * len(batch)}", "file://" + page],
+                           check=True, capture_output=True)
+            im = Image.open(shot).convert("RGB")
+            out += [im.crop((0, H * j, W, H * (j + 1))) for j in range(len(batch))]
+    return out
+
+
+def build(theme, name, bg):
+    svgs, durs = [], []
+    for node, caption, hold, path in STEPS:
+        if path:
+            n = max(8, round(sum(math.dist(a, b) for a, b in zip(path, path[1:])) / 12))
+            for t in range(n):
+                svgs.append(turn_cycle(None, along(path, t / (n - 1)), shown, "From your message to the reply.").svg(theme))
+                durs.append(MOVE_MS)
+        shown = caption
+        svgs.append(turn_cycle(node, None, caption, "From your message to the reply.").svg(theme))
+        durs.append(hold)
+    frames = render(svgs, bg)
+    # One shared palette (taken from a frame that shows the ring and every colour), no dither: flat and small.
+    palette = frames[-1].quantize(96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    frames = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
+    path = os.path.join(OUT, name)
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=durs, loop=0, optimize=True)
+    print(f"{name}: {len(frames)} frames, {sum(durs) / 1000:.1f}s, {os.path.getsize(path) // 1024} KiB")
+
+
+if __name__ == "__main__":
+    build("light", "cycle.gif", "#ffffff")
+    build("dark", "cycle-dark.gif", "#0d1117")
