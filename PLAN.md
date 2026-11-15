@@ -225,8 +225,12 @@ ideas, [pi](https://github.com/earendil-works/pi) for interaction ideas, and
 product direction. Ideas, not blueprints; check licenses before reusing code.
 None requires a generalized provider layer or worker abstractions now.
 
-Deferred until a concrete need: streaming, automatic context compaction,
-persistent memory beyond saved sessions and project instructions, subagents/model
-routing, MCP, and a web UI. Manual `/compact`, AGENTS.md/CLAUDE.md loading, saved
-sessions, and the terminal UI already exist. Keep the single-agent workflow small
-and useful before adding worker architecture.
+Deferred until a concrete need: automatic context compaction, MCP, and a web
+UI. Manual `/compact`, AGENTS.md/CLAUDE.md loading, notes saved to those files
+(#60), saved sessions, and the terminal UI already exist.
+
+Mr. Pip is an orchestrator with a crew (#76): a `delegate` tool runs Socks
+(scout), Mittens (worker), Garfield (critic) or Cheshire (advisor) in its own
+context, each on a model that can be set per role. See "The crew" in
+`docs/reference.md`. Still deferred: parallel workers in worktrees and
+user-defined roles.

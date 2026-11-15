@@ -5,7 +5,12 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
 
 /// (file key, env var) for every setting the config file may hold.
-const SETTINGS: [(&str, &str); 8] = [
+const SETTINGS: [(&str, &str); 13] = [
+    ("model.socks", "MRPIP_MODEL_SOCKS"),
+    ("model.mittens", "MRPIP_MODEL_MITTENS"),
+    ("model.garfield", "MRPIP_MODEL_GARFIELD"),
+    ("model.cheshire", "MRPIP_MODEL_CHESHIRE"),
+    ("model.summarize", "MRPIP_MODEL_SUMMARIZE"),
     ("api", "MRPIP_API"),
     ("base_url", "MRPIP_BASE_URL"),
     ("api_key", "MRPIP_API_KEY"),
@@ -102,6 +107,13 @@ pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
         Some("off") => Ok(false),
         Some(_) => Err(ConfigError::InvalidSessions),
     }
+}
+
+/// The model for a crew member or for `/compact` (#76): `model.socks`,
+/// `model.mittens`, `model.garfield`, `model.cheshire`, `model.summarize`.
+/// Unset means the session's `model`.
+pub fn role_model(file: &ConfigFile, role: &str) -> Option<String> {
+    lookup(&|name| env::var(name).ok(), file, &format!("model.{role}"))
 }
 
 /// Web search: `off` (default), `local` (our own `web_search` tool, any
@@ -262,7 +274,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, max_tokens, sessions, context_window or web_search"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, model.<socks|mittens|garfield|cheshire|summarize>, max_tokens, sessions, context_window or web_search"
             ),
         }
     }

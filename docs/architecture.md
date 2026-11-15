@@ -154,6 +154,10 @@ History is only ever replaced by a complete state: either a finished text reply,
 
 There is no await between collecting a round's results and committing it. If the first request fails, history is exactly as it was and the user's message was never part of it. This is what makes every failure mode below simple: whatever happens, history is something that can be sent to the model again.
 
+## The crew
+
+`delegate` is declared like any tool, but the loop in `src/agent.rs` runs it itself: it starts the same loop again for a crew member (`socks`, `mittens`, `garfield` or `cheshire`) with a fresh history, that role's prompt, model and tools, and returns the last message as the tool result. The crew member's events are passed up wrapped in `AgentEvent::Crew(name, event)`, so the display nests them, the session log tags them and the token totals include them, while the main history gains only the call and its result. A role's registry never holds `delegate`, so delegation is one level deep. See "The crew" in [reference.md](reference.md).
+
 ## Tools and authorization
 
 ![Tool-call approval: read-only tools run; bash, edit_file and web_fetch ask first, answered by you, by --purr with its command guard, or by --dangerously-purr](img/approvals.svg)

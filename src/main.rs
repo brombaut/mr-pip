@@ -1,11 +1,12 @@
 use mr_pip::{
-    agent::{Agent, ModelClient},
+    agent::{Agent, ModelClient, Role, register_delegate},
     api::AnthropicClient,
     bash::register_bash,
     chat::{self, Approvals, Prompt, Stats},
     code_search::register_code_search,
     config::{
-        self, Api, Config, ConfigFile, context_window, max_tokens, sessions_enabled, web_search,
+        self, Api, Config, ConfigFile, context_window, max_tokens, role_model, sessions_enabled,
+        web_search,
     },
     edit_file::register_edit_file,
     line_editor::{RawMode, spawn_input, spawn_keys},
@@ -33,6 +34,8 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1
   api_key     MRPIP_API_KEY   credential sent only to base_url
   model       MRPIP_MODEL     model ID
+  model.socks, model.mittens, model.garfield, model.cheshire, model.summarize  (MRPIP_MODEL_SOCKS, ...)
+              the model for one crew member or for /compact; unset uses model
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
   sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off
   context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)
@@ -40,7 +43,7 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
-Tools are on by default: read_file, list_files, code_search, bash, edit_file, web_fetch and remember (responses API; Linux kernel 5.6+).
+Tools are on by default: read_file, list_files, code_search, bash, edit_file, web_fetch, remember and delegate (responses API; Linux kernel 5.6+).
   With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
   bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
 --no-tools: text-only chat.
@@ -158,6 +161,33 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
     Ok(Cli::Run(options))
 }
 
+/// Tools that only read; the whole toolset of socks and garfield.
+const READ_ONLY: [&str; 4] = ["read_file", "list_files", "code_search", "web_fetch"];
+
+fn registry<'a>(
+    workspace: &std::path::Path,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<ToolRegistry, &'static str> {
+    let mut registry = ToolRegistry::default();
+    for name in names {
+        match name {
+            "read_file" => register_read_file(&mut registry, workspace)?,
+            "list_files" => register_list_files(&mut registry, workspace)?,
+            "code_search" => register_code_search(&mut registry, workspace)?,
+            "bash" => register_bash(&mut registry, workspace)?,
+            "edit_file" => register_edit_file(&mut registry, workspace)?,
+            "web_fetch" => register_web_fetch(&mut registry)?,
+            "web_search" => register_web_search(&mut registry)?,
+            "remember" => {
+                register_remember(&mut registry, std::env::var_os("HOME").map(Into::into))?
+            }
+            "delegate" => register_delegate(&mut registry)?,
+            _ => return Err("unknown tool name"),
+        }
+    }
+    Ok(registry)
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     match run().await {
@@ -197,17 +227,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let workspace = std::env::current_dir().map_err(|_| "cannot resolve startup workspace")?;
         // Without tools there is nothing to approve.
         let approve = options.approve.unwrap_or("ask");
-        let mut registry = ToolRegistry::default();
-        register_read_file(&mut registry, &workspace)?;
-        register_list_files(&mut registry, &workspace)?;
-        register_code_search(&mut registry, &workspace)?;
-        register_bash(&mut registry, &workspace)?;
-        register_edit_file(&mut registry, &workspace)?;
-        register_web_fetch(&mut registry)?;
-        register_remember(&mut registry, std::env::var_os("HOME").map(Into::into))?;
-        if web_search == "local" {
-            register_web_search(&mut registry)?;
-        }
+        let search = (web_search == "local").then_some("web_search");
+        let registry = registry(
+            &workspace,
+            READ_ONLY
+                .iter()
+                .chain(&["bash", "edit_file", "remember", "delegate"])
+                .copied()
+                .chain(search),
+        )?;
         Some((
             registry,
             ToolContext {
@@ -304,15 +332,46 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             let mut prompt = chat::system_prompt(workspace.as_deref(), &session::today());
             if let Some(workspace) = &workspace {
-                prompt += chat::approvals(approve.unwrap_or("ask"));
-                prompt += &chat::cli_tools(std::env::var_os("PATH").as_deref());
-                prompt += &chat::git_snapshot(workspace).await;
+                let mut environment = chat::approvals(approve.unwrap_or("ask")).to_owned();
+                environment += &chat::cli_tools(std::env::var_os("PATH").as_deref());
+                environment += &chat::git_snapshot(workspace).await;
                 let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-                prompt += &chat::project_instructions(
+                let instructions = chat::project_instructions(
                     workspace,
                     home.as_deref().map(std::path::Path::new),
                 );
+                prompt = prompt + &environment + &instructions;
+                // The crew (#76). What each may do is the tools it is given.
+                let search = (settings["web_search"] == "local").then_some("web_search");
+                let read_only = || READ_ONLY.iter().copied().chain(search);
+                let mut crew = Vec::new();
+                for name in ["socks", "mittens", "garfield", "cheshire"] {
+                    let registry = match name {
+                        "socks" | "garfield" => Some(registry(workspace, read_only())?),
+                        "mittens" => Some(registry(
+                            workspace,
+                            read_only().chain(["bash", "edit_file"]),
+                        )?),
+                        _ => None,
+                    };
+                    // The critic starts clean: no project instructions.
+                    let rules = if name == "garfield" {
+                        ""
+                    } else {
+                        &instructions
+                    };
+                    crew.push(Role {
+                        name,
+                        instructions: chat::crew_prompt(name, workspace, &session::today())
+                            + &environment
+                            + rules,
+                        model: role_model(&file, name),
+                        registry,
+                    });
+                }
+                agent.set_crew(crew);
             }
+            agent.set_summarize_model(role_model(&file, "summarize"));
             agent.set_instructions(prompt);
             agent.set_history(history);
             run_chat(agent, &mut prompts, style, session, settings, stats).await

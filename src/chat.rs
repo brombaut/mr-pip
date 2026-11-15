@@ -183,6 +183,13 @@ impl Stats {
 
     fn record(&mut self, event: &AgentEvent<'_>) {
         match event {
+            // The crew's tokens and calls count (#76), but the context gauge
+            // (`last`, `largest`) is the orchestrator's alone.
+            AgentEvent::Crew(_, inner) => {
+                let gauge = (self.last, self.largest);
+                self.record(inner);
+                (self.last, self.largest) = gauge;
+            }
             AgentEvent::Response(reply) => {
                 self.models
                     .entry(reply.model.clone())
@@ -408,6 +415,22 @@ const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md").trim_ascii
 const SYSTEM: &str = include_str!("../prompts/system.md").trim_ascii_end();
 
 const SYSTEM_TOOLS: &str = include_str!("../prompts/system-tools.md").trim_ascii_end();
+
+/// A crew member's system prompt (#76): its role file and where it works.
+pub fn crew_prompt(name: &str, workspace: &Path, today: &str) -> String {
+    let role = match name {
+        "socks" => include_str!("../prompts/crew/socks.md"),
+        "mittens" => include_str!("../prompts/crew/mittens.md"),
+        "garfield" => include_str!("../prompts/crew/garfield.md"),
+        _ => include_str!("../prompts/crew/cheshire.md"),
+    };
+    format!(
+        "{}\n\n# Environment\n- Workspace: {}\n- OS: {}\n- Today's date (UTC): {today}",
+        role.trim_ascii_end(),
+        workspace.display(),
+        std::env::consts::OS
+    )
+}
 
 /// The system prompt (#55): `prompts/system.md`, the tool rules when tools are
 /// on (`workspace` is then where they run), and this session's environment.
@@ -755,7 +778,12 @@ pub async fn turn<C: ModelClient>(
     let mut failed = None;
     let mut observe = |event: AgentEvent<'_>| {
         stats.record(&event);
-        match event {
+        // What a crew member spends and changes counts for the turn too.
+        let own = match &event {
+            AgentEvent::Crew(_, inner) => **inner,
+            event => *event,
+        };
+        match own {
             AgentEvent::Response(reply) => {
                 let (input, output) = tokens.get();
                 tokens.set((

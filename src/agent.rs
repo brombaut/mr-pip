@@ -3,8 +3,11 @@ use crate::{
     responses::{self, ResponsesClient},
     tools::{
         Cancellation, ToolCall, ToolContext, ToolDefinition, ToolEvent, ToolOutcome, ToolRegistry,
+        ToolResult,
     },
 };
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, future::Future};
 
@@ -51,6 +54,7 @@ impl ModelClient for AnthropicClient {
 
 /// Intermediate text is emitted before dispatch; final text stays in the reply.
 /// Observers run synchronously and must not panic or expose raw tool data.
+#[derive(Clone, Copy)]
 pub enum AgentEvent<'a> {
     AssistantText(&'a str),
     /// Reply text as it arrives (#62): display only, never logged or kept.
@@ -61,12 +65,20 @@ pub enum AgentEvent<'a> {
     /// A received reply, before validation.
     Response(&'a Response),
     Tool(ToolEvent<'a>),
+    /// Something a crew member did during a delegation (#76): its name and
+    /// the event. Consumers tag or nest it; it never changes the main history.
+    Crew(&'a str, &'a AgentEvent<'a>),
+    /// A crew member's whole history when it stops. Logged, never shown.
+    Transcript(&'a [Item]),
 }
 
 pub struct Agent<C> {
     client: C,
     request: Request,
     tools: Option<(ToolRegistry, ToolContext)>,
+    crew: Vec<Role>,
+    /// The model for `/compact`, if not the session's.
+    summarize: Option<String>,
 }
 
 impl Agent<ResponsesClient> {
@@ -102,7 +114,18 @@ impl<C: ModelClient> Agent<C> {
                 input: Vec::new(),
             },
             tools: None,
+            crew: Vec::new(),
+            summarize: None,
         }
+    }
+
+    /// Who `delegate` can hand work to (#76). Empty: no delegation.
+    pub fn set_crew(&mut self, crew: Vec<Role>) {
+        self.crew = crew;
+    }
+
+    pub fn set_summarize_model(&mut self, model: Option<String>) {
+        self.summarize = model;
     }
 
     /// The system prompt sent with every request (#55). It lives outside
@@ -142,22 +165,6 @@ impl<C: ModelClient> Agent<C> {
         self.request.model = model.into();
     }
 
-    /// One inference request; only it is dropped on cancellation.
-    async fn infer(
-        &self,
-        pending: &Request,
-        cancellation: &Cancellation,
-        events: &mut impl FnMut(AgentEvent<'_>),
-    ) -> Result<Response, ApiError> {
-        let registry = self.tools.as_ref().map(|(registry, _)| registry);
-        let mut text = |delta: &str| events(AgentEvent::TextDelta(delta));
-        tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => Err(ApiError::Cancelled),
-            reply = self.client.stream(pending, registry, &mut text) => reply,
-        }
-    }
-
     /// Replace history with the model's summary of it (#46): one request with
     /// `prompt` appended, then history becomes `note` and the reply. History is
     /// untouched unless a complete text-only reply comes back. Tools stay
@@ -173,9 +180,13 @@ impl<C: ModelClient> Agent<C> {
             return Err(ApiError::InvalidInput("nothing to compact yet"));
         }
         let mut pending = self.request.clone();
+        if let Some(model) = &self.summarize {
+            pending.model = model.clone();
+        }
         pending.input.push(user_message(prompt));
         events(AgentEvent::Request(pending.input.len()));
-        let reply = self.infer(&pending, &cancellation, events).await?;
+        let registry = self.tools.as_ref().map(|(registry, _)| registry);
+        let reply = infer(&self.client, registry, &pending, &cancellation, events).await?;
         events(AgentEvent::Response(&reply));
         reply.validate()?;
         if !output_text(&reply.output).any(|text| !text.trim().is_empty())
@@ -220,71 +231,320 @@ impl<C: ModelClient> Agent<C> {
         cancellation: Cancellation,
         events: &mut impl FnMut(AgentEvent<'_>),
     ) -> Result<Response, ApiError> {
-        let text = text.into();
-        if text.trim().is_empty() {
-            return Err(ApiError::InvalidInput("message must not be blank"));
+        let tools = self
+            .tools
+            .as_ref()
+            .map(|(registry, context)| (registry, context));
+        rounds(
+            &self.client,
+            &mut self.request,
+            text.into(),
+            tools,
+            &self.crew,
+            usize::MAX,
+            &cancellation,
+            events,
+        )
+        .await
+    }
+}
+
+/// One inference request; only it is dropped on cancellation.
+async fn infer<C: ModelClient>(
+    client: &C,
+    registry: Option<&ToolRegistry>,
+    pending: &Request,
+    cancellation: &Cancellation,
+    events: &mut dyn FnMut(AgentEvent<'_>),
+) -> Result<Response, ApiError> {
+    let mut text = |delta: &str| events(AgentEvent::TextDelta(delta));
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(ApiError::Cancelled),
+        reply = client.stream(pending, registry, &mut text) => reply,
+    }
+}
+
+/// The tool loop, shared by the orchestrator and its crew. `request` is the
+/// committed state: it only ever gains valid text or complete call/output
+/// rounds. `cap` is the most inference requests allowed.
+#[allow(clippy::too_many_arguments)]
+async fn rounds<C: ModelClient>(
+    client: &C,
+    request: &mut Request,
+    text: String,
+    tools: Option<(&ToolRegistry, &ToolContext)>,
+    crew: &[Role],
+    cap: usize,
+    cancellation: &Cancellation,
+    events: &mut dyn FnMut(AgentEvent<'_>),
+) -> Result<Response, ApiError> {
+    if text.trim().is_empty() {
+        return Err(ApiError::InvalidInput("message must not be blank"));
+    }
+    if request.model.trim().is_empty() || request.max_output_tokens == 0 {
+        return Err(ApiError::Configuration(
+            "turn needs a model and positive token limit",
+        ));
+    }
+    let mut pending = request.clone();
+    pending.input.push(user_message(text));
+    let mut seen: HashSet<String> = responses::tool_calls(&request.input)?
+        .into_iter()
+        .map(|call| call.call_id)
+        .collect();
+    for round in 0.. {
+        if round == cap {
+            return Err(ApiError::OutOfTurns);
         }
-        if self.request.model.trim().is_empty() || self.request.max_output_tokens == 0 {
-            return Err(ApiError::Configuration(
-                "turn needs a model and positive token limit",
+        events(AgentEvent::Request(pending.input.len()));
+        // Only inference is dropped on cancellation, never dispatch/cleanup.
+        let registry = tools.map(|(registry, _)| registry);
+        let reply = infer(client, registry, &pending, cancellation, events).await?;
+        events(AgentEvent::Response(&reply));
+        reply.validate()?;
+        web_search_events(&reply.output, events);
+        let calls = responses::tool_calls(&reply.output)?;
+        if calls.is_empty() {
+            pending.input.extend(reply.output.iter().cloned());
+            *request = pending;
+            return Ok(reply);
+        }
+        let Some((registry, template)) = tools else {
+            return Err(ApiError::InvalidResponse(
+                "tool use is not supported in text-only chat",
             ));
-        }
-        let mut pending = self.request.clone();
-        pending.input.push(user_message(text));
-        let mut seen: HashSet<String> = responses::tool_calls(&self.request.input)?
-            .into_iter()
-            .map(|call| call.call_id)
-            .collect();
-        loop {
-            events(AgentEvent::Request(pending.input.len()));
-            // Only inference is dropped on cancellation, never dispatch/cleanup.
-            let reply = self.infer(&pending, &cancellation, events).await?;
-            events(AgentEvent::Response(&reply));
-            reply.validate()?;
-            web_search_events(&reply.output, events);
-            let calls = responses::tool_calls(&reply.output)?;
-            if calls.is_empty() {
-                pending.input.extend(reply.output.iter().cloned());
-                self.request = pending;
-                return Ok(reply);
-            }
-            let Some((registry, template)) = &self.tools else {
+        };
+        for call in &calls {
+            if !seen.insert(call.call_id.clone()) {
                 return Err(ApiError::InvalidResponse(
-                    "tool use is not supported in text-only chat",
+                    "reused function call ID; not executed",
                 ));
-            };
-            for call in &calls {
-                if !seen.insert(call.call_id.clone()) {
-                    return Err(ApiError::InvalidResponse(
-                        "reused function call ID; not executed",
-                    ));
-                }
-            }
-            let mut context = template.clone();
-            context.cancellation = cancellation.clone();
-            for text in output_text(&reply.output) {
-                events(AgentEvent::AssistantText(text));
-            }
-            let results = registry
-                .dispatch_all_with_events(&calls, &context, &mut |event| {
-                    events(AgentEvent::Tool(event));
-                })
-                .await;
-            // No await between finalization and the complete-round commit.
-            pending.input.extend(reply.output);
-            pending.input.extend(responses::tool_outputs(results));
-            self.request = pending.clone();
-            if cancellation.is_cancelled() {
-                return Err(ApiError::Cancelled);
             }
         }
+        let mut context = template.clone();
+        context.cancellation = cancellation.clone();
+        for text in output_text(&reply.output) {
+            events(AgentEvent::AssistantText(text));
+        }
+        // One call at a time, so there is never more than one writer (#76).
+        let mut results = Vec::with_capacity(calls.len());
+        for call in &calls {
+            // Let terminal shutdown signal the token even when preceding
+            // handlers complete immediately.
+            tokio::task::yield_now().await;
+            events(AgentEvent::Tool(ToolEvent::Requested(call)));
+            let result =
+                if call.name == "delegate" && !crew.is_empty() && !cancellation.is_cancelled() {
+                    let so_far: Vec<&Item> = pending.input.iter().chain(&reply.output).collect();
+                    let outcome = delegate(client, crew, call, &pending, &so_far, &context, events);
+                    ToolResult {
+                        call_id: call.call_id.clone(),
+                        outcome: outcome.await,
+                    }
+                } else {
+                    registry.dispatch(call, &context).await
+                };
+            events(AgentEvent::Tool(ToolEvent::Finished(call, &result.outcome)));
+            results.push(result);
+        }
+        // No await between finalization and the complete-round commit.
+        pending.input.extend(reply.output);
+        pending.input.extend(responses::tool_outputs(results));
+        *request = pending.clone();
+        if cancellation.is_cancelled() {
+            return Err(ApiError::Cancelled);
+        }
+    }
+    unreachable!("the loop only ends by returning")
+}
+
+/// A crew member the orchestrator can delegate to (#76). What a role may do
+/// is fixed here, by the tools it is given, not by its prompt.
+pub struct Role {
+    pub name: &'static str,
+    pub instructions: String,
+    /// `None`: whatever model the orchestrator is on.
+    pub model: Option<String>,
+    /// `None`: no tools at all. Never holds `delegate`, so depth stays 1.
+    pub registry: Option<ToolRegistry>,
+}
+
+/// The most inference requests one delegation may make.
+pub const MAX_CREW_ROUNDS: usize = 40;
+
+#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum Cat {
+    Socks,
+    Mittens,
+    Garfield,
+    Cheshire,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Delegation {
+    /// Who gets the task.
+    agent: Cat,
+    /// socks, mittens: what to find out or change.
+    #[serde(default)]
+    goal: String,
+    /// socks, mittens: what they need to know that they can't cheaply discover.
+    #[serde(default)]
+    context: String,
+    /// socks, mittens: what counts as finished.
+    #[serde(default)]
+    done: String,
+    /// socks, mittens: what to send back.
+    #[serde(default)]
+    report: String,
+    /// garfield: the full text of the plan, spec or diff to review.
+    #[serde(default)]
+    artifact: String,
+    /// cheshire: what you want advice on.
+    #[serde(default)]
+    question: String,
+}
+
+/// Declares `delegate` to the model. The agent loop runs it, not this handler.
+pub fn register_delegate(registry: &mut ToolRegistry) -> Result<(), &'static str> {
+    registry.register::<Delegation, _, _>(
+        "delegate",
+        include_str!("../prompts/tools/delegate.md").trim_end(),
+        |_, _| async { ToolOutcome::error("delegation is not available here") },
+    )
+}
+
+/// The conversation as plain text, for the advisor: it works on any model,
+/// where replaying native history on another model would not.
+/// ponytail: no overall size cap; add one if a long session overflows the advisor.
+fn transcript(items: &[&Item]) -> String {
+    let cut = |text: &str| text.chars().take(2000).collect::<String>();
+    let lines: Vec<String> = items
+        .iter()
+        .filter_map(|item| match item["type"].as_str()? {
+            "message" => {
+                let parts = item["content"].as_array()?;
+                let text: Vec<&str> = parts
+                    .iter()
+                    .filter_map(|part| part["text"].as_str())
+                    .collect();
+                Some(format!("{}: {}", item["role"].as_str()?, text.join("\n")))
+            }
+            "function_call" => Some(format!(
+                "tool call {}: {}",
+                item["name"].as_str()?,
+                cut(item["arguments"].as_str()?)
+            )),
+            "function_call_output" => {
+                Some(format!("tool result: {}", cut(item["output"].as_str()?)))
+            }
+            _ => None,
+        })
+        .collect();
+    lines.join("\n\n")
+}
+
+/// Run one crew member to completion in its own context and return its last
+/// message. Any failure is a plain error for the orchestrator to deal with.
+async fn delegate<C: ModelClient>(
+    client: &C,
+    crew: &[Role],
+    call: &ToolCall,
+    parent: &Request,
+    so_far: &[&Item],
+    context: &ToolContext,
+    events: &mut dyn FnMut(AgentEvent<'_>),
+) -> ToolOutcome {
+    let Ok(brief) = serde_json::from_str::<Delegation>(&call.arguments) else {
+        return ToolOutcome::error(
+            "invalid delegate input: give agent and the fields that agent takes, as strings",
+        );
+    };
+    let (name, fields): (_, &[(&str, &str)]) = match brief.agent {
+        Cat::Socks | Cat::Mittens => (
+            if matches!(brief.agent, Cat::Socks) {
+                "socks"
+            } else {
+                "mittens"
+            },
+            &[
+                ("goal", &brief.goal),
+                ("context", &brief.context),
+                ("done", &brief.done),
+                ("report", &brief.report),
+            ],
+        ),
+        Cat::Garfield => ("garfield", &[("artifact", &brief.artifact)]),
+        Cat::Cheshire => ("cheshire", &[("question", &brief.question)]),
+    };
+    let missing: Vec<&str> = fields
+        .iter()
+        .filter(|(_, value)| value.trim().is_empty())
+        .map(|(field, _)| *field)
+        .collect();
+    if !missing.is_empty() {
+        return ToolOutcome::error(format!(
+            "{name} was not started: these fields are required and were empty: {}",
+            missing.join(", ")
+        ));
+    }
+    let Some(role) = crew.iter().find(|role| role.name == name) else {
+        return ToolOutcome::error(format!("{name} is not available"));
+    };
+    let message = match brief.agent {
+        Cat::Socks | Cat::Mittens => format!(
+            "# Goal\n{}\n\n# Context\n{}\n\n# Done when\n{}\n\n# Report back\n{}",
+            brief.goal, brief.context, brief.done, brief.report
+        ),
+        Cat::Garfield => brief.artifact,
+        Cat::Cheshire => format!(
+            "# Question\n{}\n\n# The conversation so far\n{}",
+            brief.question,
+            transcript(so_far)
+        ),
+    };
+    let mut request = Request {
+        model: role.model.clone().unwrap_or_else(|| parent.model.clone()),
+        instructions: Some(role.instructions.clone()),
+        max_output_tokens: parent.max_output_tokens,
+        input: Vec::new(),
+    };
+    let mut tagged = |event: AgentEvent<'_>| events(AgentEvent::Crew(name, &event));
+    // Boxed: `rounds` calls this function.
+    let reply = Box::pin(rounds(
+        client,
+        &mut request,
+        message,
+        role.registry.as_ref().map(|registry| (registry, context)),
+        &[],
+        MAX_CREW_ROUNDS,
+        &context.cancellation,
+        &mut tagged,
+    ))
+    .await;
+    tagged(AgentEvent::Transcript(&request.input));
+    match reply {
+        Ok(reply) => ToolOutcome::Success {
+            output: json!({
+                "agent": name,
+                "report": output_text(&reply.output).collect::<Vec<_>>().join("\n"),
+            }),
+        },
+        Err(ApiError::Cancelled) => ToolOutcome::Interrupted {
+            output: Value::Null,
+            reason: "cancelled".into(),
+            side_effects_uncertain: name == "mittens",
+        },
+        Err(error) => ToolOutcome::error(format!("{name} stopped without a report: {error}")),
     }
 }
 
 /// The provider runs hosted searches (#54) before replying, so each
 /// `web_search_call` is reported as a `web_search` tool call that already
 /// finished: displayed, counted and logged like the local tools.
-fn web_search_events(output: &[Item], events: &mut impl FnMut(AgentEvent<'_>)) {
+fn web_search_events(output: &[Item], events: &mut dyn FnMut(AgentEvent<'_>)) {
     for item in output
         .iter()
         .filter(|item| item["type"] == "web_search_call")
@@ -394,6 +654,183 @@ mod cancellation_tests {
         assert_eq!(
             result,
             json!({"status":"interrupted", "output":null, "reason":"cancelled; not executed", "side_effects_uncertain":false})
+        );
+    }
+}
+
+#[cfg(test)]
+mod crew_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Answers from a closure and records (model, declared tool names).
+    struct Scripted<F>(F, RefCell<Vec<(String, Vec<String>)>>);
+    impl<F: Fn(&Request) -> Value> ModelClient for Scripted<F> {
+        async fn create(&self, request: &Request) -> Result<Response, ApiError> {
+            self.1
+                .borrow_mut()
+                .push((request.model.clone(), Vec::new()));
+            Ok(serde_json::from_value(self.0(request)).unwrap())
+        }
+        async fn create_with_tools(
+            &self,
+            request: &Request,
+            registry: &ToolRegistry,
+        ) -> Result<Response, ApiError> {
+            let names = registry
+                .definitions()
+                .map(|tool| tool.name.clone())
+                .collect();
+            self.1.borrow_mut().push((request.model.clone(), names));
+            Ok(serde_json::from_value(self.0(request)).unwrap())
+        }
+    }
+
+    fn reply(output: Value) -> Value {
+        json!({"id":"r", "model":"m", "status":"completed", "output":output,
+            "usage":{"input_tokens":1,"output_tokens":1}})
+    }
+    fn call(id: &str, name: &str, arguments: Value) -> Value {
+        json!({"type":"function_call", "id":format!("fc_{id}"), "call_id":id, "name":name,
+            "arguments":arguments.to_string()})
+    }
+    fn text(text: &str) -> Value {
+        json!([{"type":"message", "role":"assistant", "content":[{"type":"output_text", "text":text}]}])
+    }
+    #[derive(Deserialize, JsonSchema)]
+    struct Empty {}
+    fn registry(names: &[&str]) -> ToolRegistry {
+        let mut registry = ToolRegistry::default();
+        for name in names {
+            match *name {
+                "delegate" => register_delegate(&mut registry).unwrap(),
+                name => registry
+                    .register(name, "fake", |_: Empty, _| async {
+                        ToolOutcome::Success {
+                            output: Value::Null,
+                        }
+                    })
+                    .unwrap(),
+            }
+        }
+        registry
+    }
+
+    /// A brief with an empty field is refused; a full one runs socks on its own
+    /// model, tools and history; socks cannot delegate; a crew member that
+    /// never stops runs out of turns; the orchestrator gets each result.
+    #[tokio::test]
+    async fn delegate_runs_a_crew_member_in_its_own_context() {
+        let brief = |done: &str| json!({"agent":"socks", "goal":"g", "context":"c", "done":done, "report":"r"});
+        let client = Scripted(
+            move |request: &Request| {
+                let last = request.input.last().unwrap();
+                reply(match (request.model.as_str(), request.input.len()) {
+                    ("main", 1) => json!([
+                        call("a", "delegate", brief(" ")),
+                        call("b", "delegate", brief("d")),
+                        call(
+                            "c",
+                            "delegate",
+                            json!({"agent":"cheshire", "question":"stuck?"})
+                        ),
+                        call(
+                            "d",
+                            "delegate",
+                            json!({"agent":"garfield", "artifact":"plan"})
+                        ),
+                    ]),
+                    ("main", _) => text("all done"),
+                    // socks tries to delegate, is told the tool does not exist, then reports.
+                    ("cheap", 1) => json!([call("s1", "delegate", brief("d"))]),
+                    ("cheap", _) => {
+                        assert!(last["output"].as_str().unwrap().contains("unknown tool"));
+                        text("found it")
+                    }
+                    // cheshire sees the conversation as text.
+                    ("wise", _) => {
+                        let seen = last["content"][0]["text"].as_str().unwrap();
+                        assert!(
+                            seen.contains("stuck?") && seen.contains("user: go"),
+                            "{seen}"
+                        );
+                        text("try this")
+                    }
+                    // garfield never stops calling tools.
+                    (_, n) => json!([call(&format!("g{n}"), "read_file", json!({}))]),
+                })
+            },
+            RefCell::new(Vec::new()),
+        );
+        let mut agent = Agent::new(client, "main", 256);
+        agent.tools = Some((
+            registry(&["read_file", "delegate"]),
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        let role = |name, model: &str, tools: Option<&[&str]>| Role {
+            name,
+            instructions: format!("{name} rules"),
+            model: Some(model.into()),
+            registry: tools.map(registry),
+        };
+        agent.set_crew(vec![
+            role("socks", "cheap", Some(&["read_file"])),
+            role("garfield", "critic", Some(&["read_file"])),
+            role("cheshire", "wise", None),
+        ]);
+        let mut crew_events = Vec::new();
+        let done = agent
+            .send_message_with_events("go", Cancellation::default(), &mut |event| {
+                if let AgentEvent::Crew(name, inner) = event {
+                    crew_events.push(match inner {
+                        AgentEvent::Transcript(items) => {
+                            format!("{name} transcript {}", items.len())
+                        }
+                        AgentEvent::Tool(ToolEvent::Requested(call)) => {
+                            format!("{name} {}", call.name)
+                        }
+                        _ => return,
+                    });
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(output_text(&done.output).next(), Some("all done"));
+        // user, four calls, four outputs, final text: nothing of the crew's.
+        assert_eq!(agent.history().len(), 10);
+        let outputs: Vec<&str> = agent.history()[5..9]
+            .iter()
+            .map(|item| item["output"].as_str().unwrap())
+            .collect();
+        assert!(
+            outputs[0].contains("required and were empty: done"),
+            "{}",
+            outputs[0]
+        );
+        assert!(outputs[1].contains("found it"), "{}", outputs[1]);
+        assert!(outputs[2].contains("try this"), "{}", outputs[2]);
+        assert!(outputs[3].contains("ran out of turns"), "{}", outputs[3]);
+        let requests = agent.client.1.borrow();
+        let of = |model: &str| {
+            requests
+                .iter()
+                .filter(|(m, _)| m == model)
+                .collect::<Vec<_>>()
+        };
+        assert!(of("cheap").iter().all(|(_, tools)| tools == &["read_file"]));
+        assert!(of("wise").iter().all(|(_, tools)| tools.is_empty()));
+        assert_eq!(of("critic").len(), MAX_CREW_ROUNDS);
+        assert_eq!(
+            crew_events[..3],
+            [
+                "socks delegate",
+                "socks transcript 4",
+                "cheshire transcript 2"
+            ]
         );
     }
 }

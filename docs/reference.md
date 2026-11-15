@@ -87,7 +87,8 @@ The rule for which a choice is:
   the config file or a saved session, so that authority is always granted for
   one run by the person starting it.
 - A **setting** is a durable preference: `api`, `base_url`, `api_key`,
-  `model`, `max_tokens`, `sessions`, `context_window`, `web_search`. Settings
+  `model` (and `model.<role>`), `max_tokens`, `sessions`, `context_window`,
+  `web_search`. Settings
   come from `MRPIP_*` environment variables, then `~/.mrpip/config`.
 - The **workspace** is neither: it is the directory mrpip is started in.
 
@@ -143,6 +144,41 @@ There is no separate memory store: memory is the instruction files above. The
 - A saved note is loaded from the file from the next session on.
 - `/memory` lists each loaded instruction file with its path, scope and
   contents, read fresh from disk.
+
+### The crew: `delegate` (#76)
+
+Mr. Pip is the orchestrator: he talks to you and holds the plan. The `delegate`
+tool hands a task to one of four crew members, who works in a context of their
+own and sends back a report. What they read on the way never enters Mr. Pip's
+context; only the report does.
+
+| Name | Job | Starts with | Tools | Project instructions |
+|---|---|---|---|---|
+| `socks` | scout | a brief | `read_file`, `list_files`, `code_search`, `web_fetch` (and `web_search` when `local`) | yes |
+| `mittens` | worker | a brief | the scout's, plus `bash` and `edit_file` | yes |
+| `garfield` | critic | only the plan, spec or diff sent to it | same as `socks` | no |
+| `cheshire` | advisor | a question and the conversation as a plain-text transcript | none | yes |
+
+- **A brief** for `socks` or `mittens` has four fields, `goal`, `context`,
+  `done` and `report`. If any is empty the call is refused and nobody runs.
+- **Models:** each role uses `model` unless `model.socks`, `model.mittens`,
+  `model.garfield` or `model.cheshire` is set (env: `MRPIP_MODEL_SOCKS`, ...).
+  `model.summarize` does the same for `/compact`.
+- **Rules in code:** a crew member cannot delegate. It gets at most 40 requests
+  per delegation, then stops with "ran out of turns". Delegations run one at a
+  time, so there is never more than one writer. Approvals, `--purr`, workspace
+  checks and Esc/Ctrl-C work for the crew as for Mr. Pip. Nobody on the crew
+  has `remember`.
+- **A failure** (an API error, out of turns) comes back to Mr. Pip as a plain
+  error. Nothing is retried.
+- **On screen** the crew member's tool lines are nested under the delegation
+  and named, e.g. `socks: read_file path="src/main.rs"`. An approval prompt
+  for a crew member's action appears right under its tool line.
+- **In the session log** every event line has an `agent` field (`mrpip` or the
+  crew member's name), and each delegation ends with a `transcript` line
+  holding that crew member's whole history. `/usage` totals include the crew;
+  the context gauge counts Mr. Pip's own requests only.
+- The role prompts are `prompts/crew/<name>.md`, compiled in like the others.
 
 ### `web_fetch` (#59)
 
@@ -607,7 +643,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch` and `remember` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
+The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `remember` and `delegate` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
 Actual-binary mock tests exercise recursive listings followed by real file reads,
 recoverable traversal/missing/non-directory errors, optional listing paths,
 exact call-ID pairing, and native reasoning replay in subsequent requests with both
@@ -755,6 +791,9 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
 | `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `items`: the history this turn committed, as Responses items |
 | `compact` | `items`: the complete replacement history after successful `/compact` |
+| `transcript` | `items`: a crew member's whole history when its delegation ends (#76) |
+
+`request`, `response`, `assistant_text`, `tool_call`, `tool_result` and `transcript` lines also carry `agent`: `mrpip` or a crew member's name (#76).
 
 `mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
 each `turn`'s committed `items` as history. A `compact` event replaces the
@@ -803,13 +842,7 @@ Add complexity only for a concrete need in the current milestone.
 
 ## Next up
 
-After reading through the first blog post, have a look at [firstmate](https://github.com/kunchenguid/firstmate). It looks really cool, and it's closer to what I'd actually like this harness to look like than a single agent.
-
-### Later: model routing
-
-Building on the firstmate idea: the first mate should decide which model each task goes to. It could spin up workers that run on different models, so every task gets a model that suits it.
-
-This is pretty advanced, so it waits until the project is already well along.
+The [firstmate](https://github.com/kunchenguid/firstmate) idea of a lead with workers on different models is now the crew (#76, see "The crew"). Later: parallel workers in worktrees, and user-defined roles.
 
 ## Helpful repos for later
 

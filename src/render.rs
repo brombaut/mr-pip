@@ -525,7 +525,8 @@ fn table(header: &str, delimiter: &str, rows: &[&str], width: usize) -> String {
 
 /// The only tool names ever echoed, with their spinner labels. A name the
 /// model invents is never shown. Adding a tool means adding it here.
-const TOOLS: [(&str, &str); 8] = [
+const TOOLS: [(&str, &str); 9] = [
+    ("delegate", "delegating"),
     ("remember", "saving a note"),
     ("read_file", "running read_file"),
     ("list_files", "running list_files"),
@@ -578,6 +579,7 @@ pub(crate) fn display_event(
                 "tool output {}",
                 json!({"call_id": call.call_id, "outcome": outcome})
             )),
+            AgentEvent::Crew(..) | AgentEvent::Transcript(_) => None,
         };
         if let Some(line) = line {
             writeln!(errors, "verbose: {}", display_text(&line))?;
@@ -585,7 +587,24 @@ pub(crate) fn display_event(
     }
     match event {
         // The terminal draws deltas itself, through a `ReplyStream`.
-        AgentEvent::Request(_) | AgentEvent::Response(_) | AgentEvent::TextDelta(_) => Ok(()),
+        AgentEvent::Request(_)
+        | AgentEvent::Response(_)
+        | AgentEvent::TextDelta(_)
+        | AgentEvent::Transcript(_) => Ok(()),
+        // Of what a crew member does (#76), only its tool lines show, nested
+        // under the delegation and named: `socks: read_file path="…"`.
+        AgentEvent::Crew(name, inner) => {
+            if !matches!(inner, AgentEvent::Tool(_)) {
+                return Ok(());
+            }
+            let mut lines = Vec::new();
+            display_event(*inner, style, &mut io::sink(), &mut lines)?;
+            let text = String::from_utf8_lossy(&lines).replacen("tool: ", &format!("{name}: "), 1);
+            for line in text.lines() {
+                writeln!(errors, "{}{line}", if style.tty { "  " } else { "" })?;
+            }
+            errors.flush()
+        }
         AgentEvent::AssistantText(text) => {
             write!(output, "{}", reply_block(style, text))?;
             output.flush()
@@ -610,6 +629,7 @@ pub(crate) fn display_event(
                 "bash" => &["command"],
                 "web_search" => &["query"],
                 "remember" => &["scope"],
+                "delegate" => &["agent", "goal", "question"],
                 _ => &[],
             };
             let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();

@@ -26,6 +26,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.
 - 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
+- 🐈 **Delegate to his crew.** Socks scouts, Mittens makes the change, Garfield picks holes in a plan, Cheshire gives a second opinion. Each works in a separate context, on its own model if you set one, so Mr. Pip's stays small.
 - 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.mrpip/AGENTS.md`, always asking first. `/memory` shows what is loaded.
 - 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL. Set `web_search = local` and he can search too, with no API key.
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
@@ -72,6 +73,8 @@ Those three are required. The optional ones:
 |---|---|---|
 | `api` | `responses` | Wire protocol: `responses` (OpenAI Responses) or `anthropic` (Anthropic Messages, text-only chat). |
 | `max_tokens` | `4096` | Output budget per request. |
+| `model.socks`, `model.mittens`, `model.garfield`, `model.cheshire` | `model` | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
+| `model.summarize` | `model` | The model for `/compact`. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is. |
 | `sessions` | `on` | Save every session to `~/.mrpip/sessions/`. `off` disables saving and `--resume`. |
 | `web_search` | `off` | `local` adds a `web_search` tool that works with any provider (no key; queries go to [Exa](https://exa.ai)). `hosted` uses the provider's own web search, on providers that run one. |

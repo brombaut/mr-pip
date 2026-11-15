@@ -304,7 +304,14 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     _ => {}
                 }
                 // Anything printed replaces the spinner line; the next tick redraws it.
-                if shown && !matches!(event, AgentEvent::Request(_) | AgentEvent::Response(_)) {
+                let silent = |event: &AgentEvent<'_>| {
+                    !matches!(event, AgentEvent::AssistantText(_) | AgentEvent::Tool(_))
+                };
+                let quiet = match &event {
+                    AgentEvent::Crew(_, inner) => !matches!(inner, AgentEvent::Tool(_)),
+                    event => silent(event) && !matches!(event, AgentEvent::TextDelta(_)),
+                };
+                if shown && !quiet {
                     spinner.set((false, spinner.get().1));
                     write!(errors, "{CLEAR_LIVE}")?;
                 }

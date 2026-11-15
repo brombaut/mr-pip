@@ -139,20 +139,30 @@ impl Session {
     }
 
     pub fn record_event(&self, event: &AgentEvent<'_>) -> io::Result<()> {
-        match event {
-            AgentEvent::AssistantText(text) => self.record("assistant_text", json!({"text": text})),
-            AgentEvent::TextDelta(_) => Ok(()),
-            AgentEvent::Request(items) => self.record("request", json!({"history_items": items})),
-            AgentEvent::Response(reply) => self.record("response", json!({"reply": reply})),
-            AgentEvent::Tool(ToolEvent::Requested(call)) => self.record(
+        self.record_as("mrpip", event)
+    }
+
+    /// Every event line says whose it is (#76): `mrpip` or a crew member.
+    fn record_as(&self, agent: &str, event: &AgentEvent<'_>) -> io::Result<()> {
+        let (kind, mut fields) = match event {
+            AgentEvent::AssistantText(text) => ("assistant_text", json!({"text": text})),
+            AgentEvent::TextDelta(_) => return Ok(()),
+            AgentEvent::Request(items) => ("request", json!({"history_items": items})),
+            AgentEvent::Response(reply) => ("response", json!({"reply": reply})),
+            AgentEvent::Tool(ToolEvent::Requested(call)) => (
                 "tool_call",
                 json!({"name": call.name, "call_id": call.call_id, "arguments": call.arguments}),
             ),
-            AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => self.record(
+            AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => (
                 "tool_result",
                 json!({"name": call.name, "call_id": call.call_id, "outcome": outcome}),
             ),
-        }
+            AgentEvent::Crew(name, inner) => return self.record_as(name, inner),
+            // A crew member's whole history: it is in no `turn` line.
+            AgentEvent::Transcript(items) => ("transcript", json!({"items": items})),
+        };
+        fields["agent"] = agent.into();
+        self.record(kind, fields)
     }
 
     pub fn record_approval(&self, action: &str, approval: Approval, by: &str) -> io::Result<()> {

@@ -162,6 +162,7 @@ pub struct ToolResult {
 
 /// Synchronous observation only; contains private inputs/results. Display callers
 /// must allowlist fields, never serialize these values wholesale.
+#[derive(Clone, Copy)]
 pub enum ToolEvent<'a> {
     Requested(&'a ToolCall),
     Finished(&'a ToolCall, &'a ToolOutcome),
