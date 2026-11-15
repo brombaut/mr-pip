@@ -191,7 +191,7 @@ NODES = {  # key: (x, y, w, title, sub, icon, role, badge)
 RETURN = [(452, 284), (316, 284), (316, TOP + NH)]  # tool round -> agent
 
 
-def turn_cycle(active=None, token=None, caption=None, sub="From your message to the reply. The numbers match the steps below."):
+def turn_cycle(active=None, token=None, caption=None, sub="From your message to the reply. The numbers match the five steps in the text."):
     d = D(408, "One turn of Mr. Pip", sub,
           "One turn of Mr. Pip: you type a message, the agent stages it and asks the model. "
           "If the model calls tools, they are checked, approved and run, the results are committed "

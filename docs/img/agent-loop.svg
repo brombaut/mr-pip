@@ -24,7 +24,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 .s-ink{stroke:var(--ink)}.f-ink{fill:var(--ink)}
 </style>
 <rect x=".5" y=".5" width="879" height="407" rx="16" class="card"/>
-<text x="32" y="46" class="ti">One turn of Mr. Pip</text><text x="32" y="68" class="su">From your message to the reply. The numbers match the steps below.</text>
+<text x="32" y="46" class="ti">One turn of Mr. Pip</text><text x="32" y="68" class="su">From your message to the reply. The numbers match the five steps in the text.</text>
 <path d="M180 140.0 L220.0 140.0" class="ed s-n"/>
 <path d="M228 140.0 L220.0 144.0 L220.0 136.0 Z" class="f-n"/>
 <path d="M404 140.0 L443.0 140.0" class="ed s-ink strong"/>
