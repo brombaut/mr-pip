@@ -41,6 +41,8 @@ pub struct ChatOptions {
 
 /// Status bar hints (#53), by what keys do right now.
 const IDLE_HINT: &str = "/help for commands";
+/// The box at the prompt: nothing above it.
+const IDLE: (&str, &str) = ("", IDLE_HINT);
 const LEAVING_HINT: &str = "ctrl+c again to exit";
 const BUSY_HINT: &str = "enter to queue · esc to cancel";
 const APPROVAL_HINT: &str = "y/n · esc denies";
@@ -69,15 +71,15 @@ fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [Str
     ]
 }
 
-/// What the status bar suggests at the prompt: the commands Tab would
-/// complete (#80), the first being the one it inserts, or the usual hint.
-fn idle_hint(editor: &Editor) -> String {
+/// What the status bar suggests under the input box: the commands Tab would
+/// complete (#80), the first being the one it inserts, or the `usual` hint.
+fn box_hint(editor: &Editor, usual: &str) -> String {
     let names = chat::completions(&editor.text());
     if editor.leaving() {
         return LEAVING_HINT.into();
     }
     if names.is_empty() {
-        return IDLE_HINT.into();
+        return usual.into();
     }
     // ponytail: the bar drops a hint that doesn't fit, so only the first few.
     let shown: Vec<_> = names
@@ -105,15 +107,22 @@ fn edit(editor: &mut Editor, key: Key) -> Edit {
 }
 
 /// The chat input box (#53): a rule, the wrapped prompt line, a rule, the bar.
+/// `above` is a row over the box (the spinner while a turn runs; none when
+/// empty) and `hint` what the bar says when no command is being completed.
 fn draw_box(
     editor: &mut Editor,
     output: &mut impl Write,
     style: Style,
     prompt: &str,
     items: &[String; 2],
+    (above, hint): (&str, &str),
 ) -> io::Result<()> {
-    let (width, rule) = (width(), rule(style, width()));
-    let bar = status_bar(style, items, &idle_hint(editor), width);
+    let (width, mut rule) = (width(), rule(style, width()));
+    let bar = status_bar(style, items, &box_hint(editor, hint), width);
+    let bottom = format!("{rule}\n{bar}");
+    if !above.is_empty() {
+        rule = format!("{above}\n{rule}");
+    }
     // A known `/command` is colored as it is typed (#81); without color the
     // slash alone marks it.
     editor.mark = (
@@ -122,7 +131,7 @@ fn draw_box(
         style.paint(PLAIN),
     );
     // "> " is two columns; its color codes take none.
-    editor.draw_box(output, &rule, prompt, 2, width, &format!("{rule}\n{bar}"))
+    editor.draw_box(output, &rule, prompt, 2, width, &bottom)
 }
 
 /// The message as it stays in scrollback: a plain `> ` line where the box was.
@@ -225,6 +234,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     style,
                     &prompt,
                     &status_items(agent, options),
+                    IDLE,
                 )?,
             }
         } else {
@@ -243,12 +253,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         if editor.interrupt() {
                             break None;
                         }
-                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
+                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options), IDLE)?;
                         continue;
                     }
                     _ = signalled(&mut winch) => {
                         // Rewrap the box for the new width.
-                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options))?;
+                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options), IDLE)?;
                         continue;
                     }
                     item = input.recv() => item,
@@ -270,6 +280,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         style,
                         &prompt,
                         &status_items(agent, options),
+                        IDLE,
                     )?,
                 }
             }
@@ -334,8 +345,13 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         };
         let cancellation = Cancellation::default();
         let started = Instant::now();
-        // (spinner on screen, its label).
+        // (live region on screen, the spinner's label). The region is the
+        // spinner row, the input box and the bar, so the next message can be
+        // typed and seen while the turn runs.
         let spinner = Cell::new((false, "thinking"));
+        // Rows from the region's top down to the cursor, which sits in the box:
+        // erasing the region starts by going back up them.
+        let live_rows = Cell::new(0);
         let mut ending = Ending::Normal;
         // The reply being received, drawn as it arrives (#62).
         let stream = RefCell::new(ReplyStream::default());
@@ -363,7 +379,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     if !text.is_empty() {
                         if shown {
                             spinner.set((false, spinner.get().1));
-                            write!(errors, "{CLEAR_LIVE}")?;
+                            write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                         }
                         write!(output, "{text}")?;
                         output.flush()?;
@@ -387,7 +403,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 };
                 if shown && !quiet {
                     spinner.set((false, spinner.get().1));
-                    write!(errors, "{CLEAR_LIVE}")?;
+                    write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                 }
                 display_event(event, style, *output, *errors)
             };
@@ -404,6 +420,30 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + tick, tick);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut frame = 0;
+            // Spinner row, input box, bar; the cursor stays in the box.
+            let draw_live = |editor: &mut Editor, errors: &mut E, frame: usize, queued: usize| {
+                let (shown, label) = spinner.get();
+                if !shown {
+                    // Whatever was printed since took the old region's place.
+                    editor.forget_screen();
+                }
+                let line = format!(
+                    "{}  {} {label}… {:.1}s{}",
+                    style.paint(DIM),
+                    SPINNER[frame % SPINNER.len()],
+                    started.elapsed().as_secs_f32(),
+                    style.paint(RESET),
+                );
+                let hint = match queued {
+                    0 => BUSY_HINT.to_owned(),
+                    // Short enough to fit a narrow bar, which drops a hint that doesn't.
+                    queued => format!("{queued} queued · esc to cancel"),
+                };
+                draw_box(editor, errors, style, &prompt, &items, (&line, &hint))?;
+                live_rows.set(editor.box_row());
+                spinner.set((true, label));
+                io::Result::Ok(())
+            };
             loop {
                 let interrupted = ending == Ending::Interrupted;
                 tokio::select! {
@@ -419,8 +459,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         ending = Ending::Interrupted;
                     }
                     turn = &mut turn => break turn?,
-                    // Keys typed mid-turn edit the next message, unseen until its
-                    // prompt; Enter queues it to start after this turn (#82).
+                    // Keys typed mid-turn edit the next message in the box under
+                    // the spinner; Enter queues it to start after this turn (#82).
                     item = input.recv(), if input_open && style.tty && !interrupted => match item {
                         // Esc cancels the turn (#40); unlike Ctrl-C, mrpip keeps running.
                         Some(Ok(Input::Key(Key::Esc))) => {
@@ -437,12 +477,15 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 let (_, errors) = &mut *terminal.borrow_mut();
                                 if spinner.get().0 {
                                     spinner.set((false, spinner.get().1));
-                                    write!(errors, "{CLEAR_LIVE}")?;
+                                    write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                                 }
                                 let text = display_text(&line).replace('\n', "\n          ");
                                 writeln!(errors, "{}  queued: {text}{}", style.paint(DIM), style.paint(RESET))?;
                                 queue.push_back(line);
                             }
+                            // Typing shows at once, not at the next tick.
+                            let (_, errors) = &mut *terminal.borrow_mut();
+                            draw_live(&mut editor, errors, frame, queue.len())?;
                         }
                         Some(Ok(Input::Line(_))) => {}
                         Some(Err(_)) | None => input_open = false,
@@ -450,23 +493,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     _ = ticker.tick(), if style.tty && !interrupted => {
                         let (_, errors) = &mut *terminal.borrow_mut();
                         frame += 1;
-                        // Spinner, then the bar; the cursor stays on the spinner row.
-                        let line = format!(
-                            "{}  {} {}… {:.1}s{}",
-                            style.paint(DIM),
-                            SPINNER[frame % SPINNER.len()],
-                            spinner.get().1,
-                            started.elapsed().as_secs_f32(),
-                            style.paint(RESET),
-                        );
-                        let hint = match queue.len() {
-                            0 => BUSY_HINT.to_owned(),
-                            queued => format!("{queued} queued · {BUSY_HINT}"),
-                        };
-                        let bar = status_bar(style, &items, &hint, width());
-                        write!(errors, "{}", live_prompt("", &line, &bar))?;
-                        errors.flush()?;
-                        spinner.set((true, spinner.get().1));
+                        draw_live(&mut editor, errors, frame, queue.len())?;
                     }
                     Some(mut prompt) = prompts.recv() => {
                         if interrupted || prompt.is_closed() {
@@ -485,7 +512,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             let (_, errors) = &mut *terminal.borrow_mut();
                             if spinner.get().0 {
                                 spinner.set((false, spinner.get().1));
-                                write!(errors, "{CLEAR_LIVE}")?;
+                                write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
@@ -503,7 +530,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             let (_, errors) = &mut *terminal.borrow_mut();
                             if spinner.get().0 {
                                 spinner.set((false, spinner.get().1));
-                                write!(errors, "{CLEAR_LIVE}")?;
+                                write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                             }
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
@@ -591,7 +618,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         let tokens = turn.tokens;
         let outcome = chat::finish(agent, session, turn, ending)?;
         if spinner.get().0 {
-            write!(errors, "{CLEAR_LIVE}")?;
+            write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
         }
         let response = match outcome {
             Outcome::Cancelled { kept } => {
@@ -802,7 +829,7 @@ mod tests {
                 };
                 edit(&mut editor, key);
             }
-            assert_eq!(idle_hint(&editor), hint, "{typed:?}");
+            assert_eq!(box_hint(&editor, IDLE_HINT), hint, "{typed:?}");
             assert!(matches!(edit(&mut editor, Key::Tab), Edit::Continue));
             assert_eq!(editor.text(), text);
         }
@@ -878,6 +905,9 @@ mod tests {
             String::from_utf8(errors).unwrap(),
         );
         assert!(output.contains("> two\n"), "{output:?}");
+        // While the first turn ran, the box under the spinner showed the typing.
+        assert!(errors.contains("thinking… "), "{errors:?}");
+        assert!(errors.contains("\n> two\n"), "{errors:?}");
         for expected in [
             "queued: two\n",
             "queued: three\n",

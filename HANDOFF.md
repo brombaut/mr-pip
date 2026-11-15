@@ -80,7 +80,10 @@ htmd for `web_fetch`. It's
 - **Line editing** (`src/line_editor.rs`): on a TTY, `RawMode` (ICANON/ECHO off,
   ISIG kept, restored on drop) plus `spawn_keys` deliver `Input::Key`s; the chat
   loop owns an `Editor` and draws it. Pipes and tests send `Input::Line`. Keys
-  typed mid-turn edit the next message; approvals use a fresh editor.
+  typed mid-turn edit the next message; approvals use a fresh editor. During a
+  turn the live region is the spinner row, the same input box and the bar
+  (`draw_live` in `src/terminal.rs`), with the cursor in the box; `live_rows`
+  is how far up its top is, for erasing it before anything prints.
 - **Command input** (#80, #81): `chat::COMMANDS` is the one list of names.
   `chat::command_len` tells the box what to color, `chat::completions` what Tab
   can finish; the matches show in the status bar hint (`idle_hint`, `edit` in

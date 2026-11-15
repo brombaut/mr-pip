@@ -401,8 +401,8 @@ impl Editor {
             }
         }
         write!(out, "\r\x1b[J{top}\n{prompt}")?;
-        // Cells used by each finished row, starting with the top rule.
-        let mut rows = vec![width];
+        // Cells used by each finished row, starting with the rows of `top`.
+        let mut rows = vec![width; top.matches('\n').count() + 1];
         let mut column = prompt_cols;
         let mut at = None;
         for (index, c) in self.line.iter().enumerate() {
