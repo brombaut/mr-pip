@@ -127,6 +127,8 @@ read.
 ## Safety at this milestone
 
 Tools are on by default (`--no-tools` turns them off). File reads and searches are workspace-confined and unconfirmed.
-Every `bash` command and every `edit_file` change needs your explicit `y`
-([tool policy](../../PLAN.md#planned-tools-and-safety-boundary)). `bash` is **not
+By default every `bash` command, `edit_file` change and `web_fetch` needs your explicit `y`
+([tool policy](../../PLAN.md#planned-tools-and-safety-boundary)). `--purr` and
+`--dangerously-purr` answer those for one run ([above](#--purr-and---dangerously-purr-68-69)).
+`remember` always asks, whatever the flag. `bash` is **not
 sandboxed** beyond its working directory.

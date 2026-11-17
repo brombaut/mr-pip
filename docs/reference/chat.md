@@ -213,7 +213,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 
 | `type` | Fields |
 |---|---|
-| `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `tools`, `workspace` |
+| `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`) |
 | `user` | `text` |
 | `request` | `history_items` (pair with the next `response` for latency) |
 | `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items |

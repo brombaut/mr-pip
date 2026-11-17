@@ -201,13 +201,13 @@ The **command guard** is a pure function from command text to "ask, because …"
 
 It is a guardrail and not a sandbox: it cannot see what a script, build tool or interpreter does, so `bash` under `--purr` still has no boundary beyond the user's trust in the run. The rules are in the [approvals reference](reference/approvals.md#what-the---purr-guard-asks-about).
 
-The provider's hosted web search, when enabled, is a different thing: the provider runs it before replying. Mr. Pip only sees that it happened and reports it like a tool call that already finished.
+Web search comes in two forms, chosen by the `web_search` setting. `local` is Mr. Pip's own `web_search` tool: it sends the query to Exa's public endpoint, runs without asking because it only reads, and works with any provider. `hosted` is the provider's web search, which is a different thing: the provider runs it before replying. Mr. Pip only sees that it happened and reports it like a tool call that already finished. See the [tools reference](reference/tools.md#web_search-54-59).
 
 ## Trust boundaries
 
 | Boundary | What crosses it | How it is held |
 | --- | --- | --- |
-| Model → your machine | Tool calls | Read tools confined to the pinned workspace; everything else needs a per-action yes, from the user or, for one run, from an auto-approve flag the user started it with. |
+| Model → your machine | Tool calls | Read tools confined to the pinned workspace; local `web_search` runs unasked; everything else needs a per-action yes, from the user or, for one run, from an auto-approve flag the user started it with (`remember` always asks the user). |
 | Model → your terminal | Reply text, tool names, error text | Treated as untrusted: control and escape sequences are neutralized before display. Tool activity is shown from an allowlist of known tool names and input fields, not echoed wholesale; in those fields, values that look like credentials are replaced with `[redacted]`. That redaction is best-effort tidying of the display, not a boundary: the tool, the approval prompt and the session log all keep the real input. Approval prompts are stricter still, so nothing in the action shown can be hidden or reordered. |
 | Process → inference service | The whole conversation, the API key | The key goes only to the configured endpoint and is never sent to a redirect target. |
 | Process → child processes | Environment | The API key is removed from the environment of every command Mr. Pip starts. |
