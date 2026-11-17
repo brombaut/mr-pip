@@ -5,12 +5,10 @@ Where Mr. Pip came from and where it is going. Current behavior is in the [refer
 ## Project direction
 
 The starting point is [Geoffrey Huntley's workshop](https://ghuntley.com/agent/).
-The design constraint is **an LLM in a loop with a few tools; about 300 lines;
-no framework, nothing clever**. This is not a hard LOC cap: use the smallest
-implementation that meets the approved behavior, safety requirements, and tests.
-[PLAN.md](../PLAN.md) records the #29 option (b) decision alongside the unchanged
-OpenCode-first tool target and workspace/confirmation/cancellation/history gates.
-Add complexity only for a concrete need in the current milestone.
+Keep the core **an LLM in a loop with a few tools**: use the smallest
+implementation that meets current behavior, safety requirements and tests. This
+is not a hard line-count target. Add abstractions, dependencies or operational
+complexity only for a concrete need; preserve tested safety invariants.
 
 ## Next up
 

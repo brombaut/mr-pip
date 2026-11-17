@@ -46,7 +46,7 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`.
-A blank env var is ignored. The key is sent only to `base_url` (never to
+Blank env vars are ignored except `MRPIP_MAX_TOKENS`: a blank value is an error. The key is sent only to `base_url` (never to
 redirects), which must be HTTP(S) without embedded credentials, query, or
 fragment. `.env` files are ignored by Git but are **not** loaded by the
 application. During development, `cargo run --locked -- <flags>` runs the same

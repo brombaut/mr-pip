@@ -2,6 +2,9 @@
 
 Offline tests, the live smoke scripts and what each has been run against. Live runs consume provider quota. [Reference index](../reference.md).
 
+Set `MRPIP_SESSIONS=off` for every live run below to avoid saved-session output
+and persisting test conversations or tool results.
+
 ## Chat
 
 Offline tests use local
@@ -14,12 +17,12 @@ To repeat that test (Python 3 required; **two real requests consume provider quo
 
 ```sh
 cargo build --locked
-python3 scripts/smoke_chat.py --live
+MRPIP_SESSIONS=off python3 scripts/smoke_chat.py --live
 ```
 
-It runs the real binary with your configured settings (`~/.mrpip/config` and any
-`MRPIP_*` overrides). It requires `--live` to acknowledge quota use, uses a fresh
-synthetic marker, verifies exact two-turn recall and clean EOF exit, and fails
+It runs the real binary with `--no-tools` (so it cannot read the caller's workspace)
+and your configured settings (`~/.mrpip/config` and any `MRPIP_*` overrides).
+It requires `--live` to acknowledge quota use, uses a fresh synthetic marker, verifies exact two-turn recall and clean EOF exit, and fails
 on stderr output or a 180-second harness timeout. The script never reads
 credentials itself or echoes captured binary output, errors, or keys. Live tests are not run by `cargo test` or CI. Run the harness's
 offline tests with `python3 -m unittest discover -s scripts -p 'test_*.py'`.
@@ -30,7 +33,7 @@ To live-test the actual binary safely, using only a fresh synthetic fixture:
 
 ```sh
 cargo build --locked
-python3 scripts/smoke_read_file.py --live
+MRPIP_SESSIONS=off python3 scripts/smoke_read_file.py --live
 ```
 
 The harness uses your configured settings, runs the binary from a disposable directory
@@ -53,7 +56,7 @@ Run the synthetic-only actual-binary list-then-read smoke (consumes provider quo
 
 ```sh
 cargo build --locked
-python3 scripts/smoke_list_files.py --live
+MRPIP_SESSIONS=off python3 scripts/smoke_list_files.py --live
 ```
 
 The random nested file path and file-only marker are both withheld from the prompt.
@@ -99,5 +102,7 @@ documented, and both prompts were approved with `y`:
 3. `edit_file` replaced one line in a test file. The file on disk changed.
 4. `code_search` found the file that defines a function.
 
-Ctrl-D then exited cleanly. To repeat it, drive the binary through a pty, because
-approvals ignore type-ahead and piped `y` lines are discarded.
+Ctrl-D then exited cleanly. To repeat it, start the current binary with
+`MRPIP_SESSIONS=off` in a disposable synthetic repo (tools are now on by default;
+omit the removed `--tools` flag). Drive it through a pty, because approvals
+ignore type-ahead and piped `y` lines are discarded.

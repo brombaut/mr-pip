@@ -39,11 +39,14 @@ class SmokeChatTests(unittest.TestCase):
         self.assertNotIn("offline-secret", out.getvalue() + err.getvalue())
         return status, run, out.getvalue() + err.getvalue()
 
-    def test_runs_binary_with_no_flags_and_inherited_settings(self):
+    def test_runs_binary_with_no_tools_and_inherited_settings(self):
         status, run, _ = self.run_smoke()
         self.assertEqual(status, 0)
         run.assert_called_once()
-        self.assertEqual(len(run.call_args.args[0]), 1)
+        self.assertEqual(
+            run.call_args.args[0],
+            [str(smoke_chat.Path("target/debug/mrpip").resolve()), "--no-tools"],
+        )
         self.assertNotIn("env", run.call_args.kwargs)
         self.assertEqual(run.call_args.kwargs["timeout"], 180)
         self.assertIn("mr_pip_live_offline", run.call_args.kwargs["input"])

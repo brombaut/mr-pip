@@ -918,7 +918,8 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     // Resuming without the flag asks again: the saved mode is not authority.
     let shown = run(&["--resume", "last"], "/tools\n");
     assert!(shown.contains("bash (asks first)"), "{shown}");
-    assert!(!shown.contains("purr"), "{shown}");
+    assert!(!shown.contains("(auto-approved by --"), "{shown}");
+    assert!(!shown.contains("auto-approved (--"), "{shown}");
     let resume = records()
         .into_iter()
         .find(|line| line["type"] == "resume")

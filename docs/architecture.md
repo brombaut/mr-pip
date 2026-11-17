@@ -166,7 +166,7 @@ Tools fall into two groups with different trust.
 
 | Group | Tools | What holds them |
 | --- | --- | --- |
-| **Read-only** | `read_file`, `list_files`, `code_search` | Confinement. They run without asking, but paths are resolved beneath the pinned workspace directory, by the kernel, refusing symlinks and `..`. A path that would leave the workspace cannot be opened, whatever the model asks for. |
+| **Read-only** | `read_file`, `list_files`, `code_search` | They run without asking. `read_file` and `list_files` resolve paths beneath the pinned workspace directory, by the kernel, refusing symlinks and `..`. `code_search` checks its path the same way before starting rg in the pinned directory, but rg reopens the path: a concurrent symlink replacement can escape that check. |
 | **Ask first** | `bash`, `edit_file`, `web_fetch`, `remember` | Approval. Each builds the exact text of what it is about to do (the command, the diff, the URL, the note and its file), requests approval, and acts only on an explicit yes. |
 
 For `bash`, approval is the *only* boundary: the workspace is the command's working directory, not a sandbox. `web_fetch` asks even though it only reads, because a fetched URL is a way for content to leave the machine.
@@ -207,7 +207,7 @@ Web search comes in two forms, chosen by the `web_search` setting. `local` is Mr
 
 | Boundary | What crosses it | How it is held |
 | --- | --- | --- |
-| Model → your machine | Tool calls | Read tools confined to the pinned workspace; local `web_search` runs unasked; everything else needs a per-action yes, from the user or, for one run, from an auto-approve flag the user started it with (`remember` always asks the user). |
+| Model → your machine | Tool calls | `read_file` and `list_files` confined to the pinned workspace; `code_search` prechecks paths but has the race described above; local `web_search` runs unasked; everything else needs a per-action yes, from the user or, for one run, from an auto-approve flag the user started it with (`remember` always asks the user). |
 | Model → your terminal | Reply text, tool names, error text | Treated as untrusted: control and escape sequences are neutralized before display. Tool activity is shown from an allowlist of known tool names and input fields, not echoed wholesale; in those fields, values that look like credentials are replaced with `[redacted]`. That redaction is best-effort tidying of the display, not a boundary: the tool, the approval prompt and the session log all keep the real input. Approval prompts are stricter still, so nothing in the action shown can be hidden or reordered. |
 | Process → inference service | The whole conversation, the API key | The key goes only to the configured endpoint and is never sent to a redirect target. |
 | Process → child processes | Environment | The API key is removed from the environment of every command Mr. Pip starts. |

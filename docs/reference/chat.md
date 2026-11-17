@@ -73,7 +73,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/config` | show the active settings and session id; the key is never among them |
   | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history. No cost: there's no reliable price source |
   | `/tools` | each tool with a one-line description, whether it asks first, its limits and this session's calls (ok, failed, denied, interrupted); or why tools are off |
-  | `/compact` | ask the current model to summarize the conversation and replace history with the summary, freeing context |
+  | `/compact` | ask `model.summarize` (or the current model if unset) to summarize the conversation and replace history with the summary, freeing context |
   | `/exit` (`/quit`) | quit |
 
   To send a message that starts with `/`, type `//`: one slash is removed. An
@@ -106,7 +106,8 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   use `/compact` or start a new session. There is no automatic compaction, so
   long conversations can eventually exceed the model's limit.
 - **`/compact`** (#46) makes one inference request with the current history and
-  a summary prompt, using the current model and output budget. A complete,
+  a summary prompt, using `model.summarize` (`MRPIP_MODEL_SUMMARIZE`) if set,
+  otherwise the current model, and the current output budget. A complete,
   nonempty text reply replaces history with a note and the summary; system and
   project instructions stay unchanged. Tool calls are not executed during
   compaction. Empty history, API errors, cancellation, invalid replies and

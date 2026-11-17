@@ -26,7 +26,7 @@ def main():
     )
     try:
         result = subprocess.run(
-            [str(binary)], input=prompts, text=True, capture_output=True, timeout=180,
+            [str(binary), "--no-tools"], input=prompts, text=True, capture_output=True, timeout=180,
         )
     except (OSError, subprocess.TimeoutExpired):
         print("Live smoke test failed: could not run binary or exceeded 180 seconds.", file=sys.stderr)

@@ -24,7 +24,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 
 ## What he can do
 
-- 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep, all confined to the directory you start him in.
+- 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep in the directory you start him in. File reads and listings are confined there; search paths are checked before ripgrep runs, with a [concurrent symlink-swap caveat](docs/reference/tools.md#code_search-18).
 - 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
 - 🐈 **Delegate to his crew.** Socks scouts, Mittens makes the change, Garfield picks holes in a plan, Cheshire gives a second opinion. Each works in a separate context, on its own model if you set one, so Mr. Pip's stays small.
 - 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.mrpip/AGENTS.md`, always asking first. `/memory` shows what is loaded.
@@ -162,7 +162,7 @@ Each tool call shows as a dim `tool:` line with its inputs, such as `tool: bash 
 
 - [docs/reference.md](docs/reference.md): an index to setup, configuration, each tool's exact behavior and safety boundary, and the session log format.
 - [docs/architecture.md](docs/architecture.md): how it works inside: the components, a turn end to end, and the safety boundaries.
-- [PLAN.md](PLAN.md): design decisions and where the project is heading.
+- [docs/roadmap.md](docs/roadmap.md): project direction and ideas for later.
 - [Geoffrey Huntley's workshop](https://ghuntley.com/agent/): where it all started.
 
 ## License
