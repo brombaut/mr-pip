@@ -65,6 +65,14 @@ pub struct Usage {
     pub extra: Map<String, Value>,
 }
 
+/// What one request cost in USD (#84): `exact` when the provider reported it,
+/// else estimated from `price.<model>` settings. Logged on each `response` line.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Cost {
+    pub usd: f64,
+    pub exact: bool,
+}
+
 impl Response {
     /// Checked by the clients, and again by the agent before it commits history
     /// from an arbitrary `ModelClient`.

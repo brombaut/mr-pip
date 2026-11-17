@@ -24,7 +24,11 @@ const SETTINGS: [(&str, &str); 13] = [
 /// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
 /// No Debug: it may hold the API key.
 #[derive(Default)]
-pub struct ConfigFile(HashMap<&'static str, String>);
+pub struct ConfigFile(HashMap<&'static str, String>, Prices);
+
+/// `price.<model>` lines (#84): a model-id prefix and its USD per million
+/// tokens for [input, output, cached input, cache write]. File only.
+pub type Prices = Vec<(String, [f64; 4])>;
 
 impl ConfigFile {
     pub fn load() -> Result<Self, ConfigError> {
@@ -55,7 +59,7 @@ impl ConfigFile {
 
     /// `key = value` lines; `#` comments; values may be wrapped in double quotes.
     fn parse(text: &str) -> Result<Self, ConfigError> {
-        let mut settings = HashMap::new();
+        let (mut settings, mut prices) = (HashMap::new(), Vec::new());
         for (index, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -64,6 +68,10 @@ impl ConfigFile {
             let (key, value) = line
                 .split_once('=')
                 .ok_or(ConfigError::FileSyntax(index + 1))?;
+            if let Some(model) = key.trim().strip_prefix("price.") {
+                prices.push(parse_price(model, value).ok_or(ConfigError::FilePrice(index + 1))?);
+                continue;
+            }
             let key = SETTINGS
                 .iter()
                 .map(|(key, _)| *key)
@@ -76,8 +84,29 @@ impl ConfigFile {
                 .unwrap_or(value);
             settings.insert(key, value.to_owned());
         }
-        Ok(Self(settings))
+        Ok(Self(settings, prices))
     }
+
+    pub fn prices(&self) -> &Prices {
+        &self.1
+    }
+}
+
+/// `input output [cached [cache_write]]`; cached and cache_write default to input.
+fn parse_price(model: &str, value: &str) -> Option<(String, [f64; 4])> {
+    let rates: Vec<f64> = value
+        .split_whitespace()
+        .map(|rate| {
+            rate.parse()
+                .ok()
+                .filter(|rate: &f64| rate.is_finite() && *rate >= 0.0)
+        })
+        .collect::<Option<_>>()?;
+    if model.is_empty() || model.contains(char::is_whitespace) || !(2..=4).contains(&rates.len()) {
+        return None;
+    }
+    let rate = |i: usize| rates.get(i).copied().unwrap_or(rates[0]);
+    Some((model.to_owned(), [rates[0], rates[1], rate(2), rate(3)]))
 }
 
 /// Env var if set and non-blank, else the file's value if non-blank.
@@ -228,6 +257,7 @@ pub enum ConfigError {
     FilePermissions,
     FileSyntax(usize),
     FileUnknownKey(usize),
+    FilePrice(usize),
 }
 
 impl fmt::Display for ConfigError {
@@ -274,7 +304,11 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, model.<socks|mittens|garfield|cheshire|summarize>, max_tokens, sessions, context_window or web_search"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, model.<socks|mittens|garfield|cheshire|summarize>, max_tokens, sessions, context_window, web_search or price.<model>"
+            ),
+            Self::FilePrice(line) => write!(
+                f,
+                "{CONFIG_PATH} line {line}: expected `price.<model> = <input> <output> [<cached input> [<cache write>]]` in USD per million tokens"
             ),
         }
     }
@@ -420,6 +454,33 @@ mod tests {
         let mut pairs = FULL;
         pairs[3].1 = "model with spaces";
         assert_eq!(load(&pairs, "").err(), Some(ConfigError::InvalidModel));
+    }
+
+    #[test]
+    fn price_lines_parse_with_defaults_and_bad_ones_name_the_line() {
+        let file =
+            ConfigFile::parse("price.gpt-5 = 1.25 10\nprice.claude = 3 15 0.3 3.75\n").unwrap();
+        assert_eq!(
+            file.prices(),
+            &vec![
+                ("gpt-5".to_owned(), [1.25, 10.0, 1.25, 1.25]),
+                ("claude".to_owned(), [3.0, 15.0, 0.3, 3.75])
+            ]
+        );
+        for bad in [
+            "price. = 1 2",
+            "price.m = 1",
+            "price.m = 1 2 3 4 5",
+            "price.m = 1 -2",
+            "price.m = 1 x",
+            "price.m = 1 NaN",
+        ] {
+            assert_eq!(
+                ConfigFile::parse(bad).err(),
+                Some(ConfigError::FilePrice(1)),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

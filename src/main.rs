@@ -39,6 +39,8 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
   sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off
   context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)
+  price.<model>  (file only)  USD per million input, output[, cached input[, cache write]] tokens, e.g.
+              price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
@@ -268,12 +270,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         // "ask", "guarded" (--purr) or "all" (--dangerously-purr). This run's flag only: never read back on resume.
         "approve": tools.as_ref().map_or("ask", |(.., approve)| approve),
     });
-    let (mut history, mut stats) = (Vec::new(), Stats::default());
+    let (mut history, mut stats) = (Vec::new(), Stats::new(file.prices().clone()));
     let session = match (&options.resume, save) {
         (Some(id), _) => {
             let resumed = chat::resume(id, &settings)?;
             history = resumed.history;
-            stats = Stats::resumed(&resumed.usage);
+            stats = Stats::resumed(file.prices().clone(), &resumed.usage);
             Some(resumed.session)
         }
         (None, true) => Some(Session::create(settings.clone())?),

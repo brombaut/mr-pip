@@ -4,7 +4,8 @@
 //! for history, the session log and approvals live here so every frontend gets
 //! the same ones.
 use crate::agent::{Agent, AgentEvent, ModelClient};
-use crate::api::{ApiError, Response, Usage};
+use crate::api::{ApiError, Cost, Response, Usage};
+use crate::config::Prices;
 use crate::session::{Resumed, Session};
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
 use serde_json::{Value, json};
@@ -154,41 +155,170 @@ impl Tokens {
     }
 }
 
+/// What one request cost (#84): a numeric `usage.cost` the provider reported
+/// (OpenRouter does, in USD), else an estimate from the longest `price.<model>`
+/// prefix of the replying model. Neither: unknown, never zero. Responses counts
+/// cached tokens inside `input_tokens`, Anthropic counts cache reads and writes
+/// beside it; reasoning is already inside `output_tokens`.
+pub fn cost(model: &str, usage: &Usage, prices: &Prices) -> Option<Cost> {
+    if let Some(usd) = usage.extra.get("cost").and_then(Value::as_f64) {
+        return Some(Cost { usd, exact: true });
+    }
+    let (_, [input, output, cached, write]) = prices
+        .iter()
+        .filter(|(prefix, _)| model.starts_with(prefix.as_str()))
+        .max_by_key(|(prefix, _)| prefix.len())?;
+    let count = |value: Option<&Value>| value.and_then(Value::as_u64).unwrap_or(0) as f64;
+    let read = count(
+        usage
+            .extra
+            .get("input_tokens_details")
+            .and_then(|d| d.get("cached_tokens")),
+    );
+    let usd = (usage.input_tokens as f64 - read).max(0.0) * input
+        + (read + count(usage.extra.get("cache_read_input_tokens"))) * cached
+        + count(usage.extra.get("cache_creation_input_tokens")) * write
+        + usage.output_tokens as f64 * output;
+    Some(Cost {
+        usd: usd / 1e6,
+        exact: false,
+    })
+}
+
+/// Cost over some requests (#84), kept apart by where it came from.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct Spend {
+    pub exact: f64,
+    pub estimated: f64,
+    /// Requests behind each, and those with neither a reported cost nor a price.
+    pub reported: u64,
+    pub priced: u64,
+    pub unknown: u64,
+}
+
+impl Spend {
+    fn add(&mut self, cost: Option<Cost>) {
+        match cost {
+            Some(Cost { usd, exact: true }) => {
+                (self.exact, self.reported) = (self.exact + usd, self.reported + 1)
+            }
+            Some(Cost { usd, .. }) => {
+                (self.estimated, self.priced) = (self.estimated + usd, self.priced + 1)
+            }
+            None => self.unknown += 1,
+        }
+    }
+
+    fn merge(&mut self, other: &Spend) {
+        self.exact += other.exact;
+        self.estimated += other.estimated;
+        self.reported += other.reported;
+        self.priced += other.priced;
+        self.unknown += other.unknown;
+    }
+
+    /// `$0.23`; `~` when any of it is estimated, `+` when some requests have
+    /// no known cost; `cost unknown` when none do. `None` before any request.
+    fn brief(&self) -> Option<String> {
+        match (self.reported + self.priced, self.unknown) {
+            (0, 0) => None,
+            (0, _) => Some("cost unknown".into()),
+            _ => Some(format!(
+                "{}{}{}",
+                if self.priced > 0 { "~" } else { "" },
+                dollars(self.exact + self.estimated),
+                if self.unknown > 0 { "+" } else { "" }
+            )),
+        }
+    }
+
+    /// For `/usage`: where the amount came from, in USD.
+    fn detail(&self) -> String {
+        let mut parts = Vec::new();
+        if self.reported > 0 {
+            parts.push(format!("{} reported by the provider", dollars(self.exact)));
+        }
+        if self.priced > 0 {
+            parts.push(format!(
+                "~{} estimated from price settings",
+                dollars(self.estimated)
+            ));
+        }
+        if self.unknown > 0 {
+            parts.push(format!(
+                "{} with no known cost",
+                plural(self.unknown, "request")
+            ));
+        }
+        parts.join(", ")
+    }
+}
+
+/// Cents, or four decimals below a cent so a cheap request is not `$0.00`.
+fn dollars(usd: f64) -> String {
+    if usd > 0.0 && usd < 0.01 {
+        format!("${usd:.4}")
+    } else {
+        format!("${usd:.2}")
+    }
+}
+
 /// Tool outcome counts, in this order (#47).
 const OUTCOMES: [&str; 4] = ["ok", "failed", "denied", "interrupted"];
 
 /// What this chat session has used, for `/usage` and `/tools` (#47). `/new` and
 /// `/resume` start it over; a resumed session's earlier requests are in `resumed`.
+/// Every request counts once, as it arrives: the crew's, `/compact`'s, and those
+/// of a cancelled or failed turn whose history was rolled back (#84).
 #[derive(Default)]
 pub struct Stats {
     turns: u64,
     /// Live requests by the model that answered them.
     models: BTreeMap<String, Tokens>,
+    spend: BTreeMap<String, Spend>,
+    prices: Prices,
     /// Input tokens of the largest and of the latest request.
     largest: u64,
     last: u64,
     tools: BTreeMap<String, [u64; 4]>,
     /// From the `response` lines of a resumed session's log; never counted live.
     resumed: Tokens,
+    /// Their logged costs, which do count in the session's cost.
+    resumed_spend: Spend,
 }
 
 impl Stats {
-    pub fn resumed(usage: &[Usage]) -> Self {
-        let mut stats = Self::default();
-        for usage in usage {
+    pub fn new(prices: Prices) -> Self {
+        Self {
+            prices,
+            ..Self::default()
+        }
+    }
+
+    /// A fresh session's stats with the same prices (`/new`).
+    pub fn fresh(&self) -> Self {
+        Self::new(self.prices.clone())
+    }
+
+    pub fn resumed(prices: Prices, usage: &[(Usage, Option<Cost>)]) -> Self {
+        let mut stats = Self::new(prices);
+        for (usage, cost) in usage {
             stats.resumed.add(usage);
+            stats.resumed_spend.add(*cost);
         }
         stats
     }
 
-    fn record(&mut self, event: &AgentEvent<'_>) {
+    /// Counts the event; a response's cost, for the log, is returned.
+    fn record(&mut self, event: &AgentEvent<'_>) -> Option<Cost> {
         match event {
             // The crew's tokens and calls count (#76), but the context gauge
             // (`last`, `largest`) is the orchestrator's alone.
             AgentEvent::Crew(_, inner) => {
                 let gauge = (self.last, self.largest);
-                self.record(inner);
+                let cost = self.record(inner);
                 (self.last, self.largest) = gauge;
+                return cost;
             }
             AgentEvent::Response(reply) => {
                 self.models
@@ -197,6 +327,9 @@ impl Stats {
                     .add(&reply.usage);
                 self.last = reply.usage.input_tokens;
                 self.largest = self.largest.max(self.last);
+                let cost = cost(&reply.model, &reply.usage, &self.prices);
+                self.spend.entry(reply.model.clone()).or_default().add(cost);
+                return cost;
             }
             AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
                 let index = match outcome {
@@ -209,16 +342,29 @@ impl Stats {
             }
             _ => {}
         }
+        None
     }
 
-    /// The status bar's share (#53): this session's tokens and, with a
+    /// Live and resumed: what the whole session has cost.
+    fn total_spend(&self) -> Spend {
+        let mut total = self.resumed_spend;
+        for spend in self.spend.values() {
+            total.merge(spend);
+        }
+        total
+    }
+
+    /// The status bar's share (#53): the session's cost (#84), first so a
+    /// narrow terminal cuts the other numbers, its tokens and, with a
     /// `context_window`, how full the latest request left it.
     pub fn brief(&self, window: Option<u64>) -> String {
         let total: u64 = self.models.values().map(|t| t.input + t.output).sum();
-        match window.filter(|window| *window > 0 && self.last > 0) {
-            Some(window) => format!("{total} tokens · {}% context", self.last * 100 / window),
-            None => format!("{total} tokens"),
+        let mut parts: Vec<String> = self.total_spend().brief().into_iter().collect();
+        parts.push(format!("{total} tokens"));
+        if let Some(window) = window.filter(|window| *window > 0 && self.last > 0) {
+            parts.push(format!("{}% context", self.last * 100 / window));
         }
+        parts.join(" · ")
     }
 
     /// `window`: the `context_window` setting, if any.
@@ -275,22 +421,35 @@ impl Stats {
                 .max()
                 .unwrap_or(0);
             for (model, tokens) in &self.models {
+                let spend = self.spend.get(model).copied().unwrap_or_default();
                 lines.push(format!(
-                    "  {model:<width$}  {}, {} in, {} out",
+                    "  {model:<width$}  {}, {} in, {} out, {}",
                     plural(tokens.requests, "request"),
                     tokens.input,
-                    tokens.output
+                    tokens.output,
+                    spend.brief().unwrap_or_default()
                 ));
             }
         }
         if self.resumed.requests > 0 {
             lines.push(format!(
-                "{:<10}{}, {} in, {} out (earlier, from the session log; not in the totals above)",
+                "{:<10}{}, {} in, {} out, {} (earlier, from the session log; in the cost, not the token totals)",
                 "resumed",
                 plural(self.resumed.requests, "request"),
                 self.resumed.input,
-                self.resumed.output
+                self.resumed.output,
+                self.resumed_spend.brief().unwrap_or_default()
             ));
+        }
+        let spend = self.total_spend();
+        if let Some(brief) = spend.brief() {
+            lines.push(format!("{:<10}{brief} USD: {}", "cost", spend.detail()));
+            if spend.unknown > 0 {
+                lines.push(format!(
+                    "{:<10}add price.<model> settings to estimate the rest",
+                    ""
+                ));
+            }
         }
         lines.join("\n")
     }
@@ -777,7 +936,7 @@ pub async fn turn<C: ModelClient>(
     let (changed, tokens) = (Cell::new(false), Cell::new((0, 0)));
     let mut failed = None;
     let mut observe = |event: AgentEvent<'_>| {
-        stats.record(&event);
+        let cost = stats.record(&event);
         // What a crew member spends and changes counts for the turn too.
         let own = match &event {
             AgentEvent::Crew(_, inner) => **inner,
@@ -808,7 +967,7 @@ pub async fn turn<C: ModelClient>(
         }
         if failed.is_none()
             && let Err(error) = session
-                .map_or(Ok(()), |session| session.record_event(&event))
+                .map_or(Ok(()), |session| session.record_event(&event, cost))
                 .and_then(|()| on_event(event))
         {
             failed = Some(error);
@@ -917,7 +1076,7 @@ const HELP: &str = "\
 /sessions          list recent saved sessions
 /model [id]        show the model, or switch it from the next turn on
 /config            show the active settings (never the key)
-/usage             show this session's token use
+/usage             show this session's token use and cost
 /tools             show the tools, their limits and this session's calls
 /memory            show the instruction files loaded as memory, with their scope
 /compact           replace the history with a summary of it, to free context
@@ -1032,7 +1191,7 @@ pub fn command<C: ModelClient>(
                 }
             }
             agent.set_history(Vec::new());
-            *stats = Stats::default();
+            *stats = stats.fresh();
             Ok(match session {
                 Some(session) => format!("new session {}", session.id),
                 None => "history cleared (sessions are off, so nothing is saved)".into(),
@@ -1047,7 +1206,7 @@ pub fn command<C: ModelClient>(
                     resumed.history.len()
                 );
                 agent.set_history(resumed.history);
-                *stats = Stats::resumed(&resumed.usage);
+                *stats = Stats::resumed(stats.prices.clone(), &resumed.usage);
                 *session = Some(resumed.session);
                 text
             })
@@ -1334,7 +1493,10 @@ mod tests {
             output: Vec::new(),
             usage,
         };
-        let mut stats = Stats::resumed(&[usage(json!({"input_tokens": 5, "output_tokens": 1}))]);
+        let mut stats = Stats::resumed(
+            Vec::new(),
+            &[(usage(json!({"input_tokens": 5, "output_tokens": 1})), None)],
+        );
         stats.turns = 2;
         for reply in [
             reply(
@@ -1391,9 +1553,10 @@ mod tests {
             "output    35 tokens, 7 reasoning",
             "largest   300 input tokens in one request",
             "last      200 input tokens in the latest request, 20% of the 1000-token context window",
-            "  big    2 requests, 300 in, 15 out",
-            "  small  1 request, 300 in, 20 out",
-            "resumed   1 request, 5 in, 1 out",
+            "  big    2 requests, 300 in, 15 out, cost unknown",
+            "  small  1 request, 300 in, 20 out, cost unknown",
+            "resumed   1 request, 5 in, 1 out, cost unknown",
+            "cost      cost unknown USD: 4 requests with no known cost",
         ] {
             assert!(text.contains(line), "{line:?} in\n{text}");
         }
@@ -1407,5 +1570,140 @@ mod tests {
             json!({"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 3}),
         ));
         assert_eq!(plain.cached, Some(3));
+    }
+
+    #[test]
+    fn cost_prefers_the_providers_amount_then_estimates_from_the_longest_price() {
+        let prices: Prices = vec![
+            ("gpt".into(), [100.0, 100.0, 100.0, 100.0]),
+            ("gpt-5".into(), [2.0, 10.0, 0.5, 2.5]),
+        ];
+        let reported = usage(json!({"input_tokens": 9, "output_tokens": 9, "cost": 0.042}));
+        assert_eq!(
+            cost("gpt-5", &reported, &prices),
+            Some(Cost {
+                usd: 0.042,
+                exact: true
+            })
+        );
+        assert_eq!(
+            cost("unpriced", &reported, &Vec::new()),
+            Some(Cost {
+                usd: 0.042,
+                exact: true
+            })
+        );
+        // Responses: 400 of the 1000 input tokens were cached; reasoning sits inside output.
+        let responses = usage(json!({"input_tokens": 1000, "output_tokens": 100,
+            "input_tokens_details": {"cached_tokens": 400},
+            "output_tokens_details": {"reasoning_tokens": 60}}));
+        let usd = (600.0 * 2.0 + 400.0 * 0.5 + 100.0 * 10.0) / 1e6;
+        assert_eq!(
+            cost("gpt-5-2026-08-01", &responses, &prices),
+            Some(Cost { usd, exact: false })
+        );
+        // Anthropic: cache reads and writes are beside input_tokens.
+        let anthropic = usage(json!({"input_tokens": 1000, "output_tokens": 100,
+            "cache_read_input_tokens": 400, "cache_creation_input_tokens": 200}));
+        let usd = (1000.0 * 2.0 + 400.0 * 0.5 + 200.0 * 2.5 + 100.0 * 10.0) / 1e6;
+        assert_eq!(
+            cost("gpt-5", &anthropic, &prices),
+            Some(Cost { usd, exact: false })
+        );
+        assert_eq!(cost("claude", &responses, &prices), None);
+    }
+
+    #[test]
+    fn session_cost_counts_crew_and_resumed_once_and_marks_estimates_and_gaps() {
+        let reply = |model: &str, value: Value| Response {
+            id: "r".into(),
+            model: model.into(),
+            status: "completed".into(),
+            output: Vec::new(),
+            usage: usage(value),
+        };
+        let prices: Prices = vec![("cheap".into(), [1.0, 1.0, 1.0, 1.0])];
+        let mut stats = Stats::new(prices.clone());
+        assert_eq!(stats.brief(None), "0 tokens");
+        let exact = reply(
+            "big",
+            json!({"input_tokens": 10, "output_tokens": 10, "cost": 0.25}),
+        );
+        assert_eq!(
+            stats.record(&AgentEvent::Response(&exact)),
+            Some(Cost {
+                usd: 0.25,
+                exact: true
+            })
+        );
+        assert_eq!(stats.brief(Some(100)), "$0.25 · 20 tokens · 10% context");
+        // A crew member on another model, priced by settings.
+        let crew = reply(
+            "cheap-1",
+            json!({"input_tokens": 500_000, "output_tokens": 0}),
+        );
+        stats.record(&AgentEvent::Crew("socks", &AgentEvent::Response(&crew)));
+        assert_eq!(stats.brief(None), "~$0.75 · 500020 tokens");
+        let unknown = reply("mystery", json!({"input_tokens": 1, "output_tokens": 1}));
+        assert_eq!(stats.record(&AgentEvent::Response(&unknown)), None);
+        assert_eq!(stats.brief(None), "~$0.75+ · 500022 tokens");
+        let text = stats.usage(None);
+        for line in [
+            "  big      1 request, 10 in, 10 out, $0.25",
+            "  cheap-1  1 request, 500000 in, 0 out, ~$0.50",
+            "  mystery  1 request, 1 in, 1 out, cost unknown",
+            "cost      ~$0.75+ USD: $0.25 reported by the provider, ~$0.50 estimated from price settings, 1 request with no known cost",
+            "add price.<model> settings",
+        ] {
+            assert!(text.contains(line), "{line:?} in\n{text}");
+        }
+        // /new starts over but keeps the prices.
+        let mut fresh = stats.fresh();
+        assert_eq!(fresh.brief(None), "0 tokens");
+        assert!(fresh.record(&AgentEvent::Response(&crew)).is_some());
+        // A resume restores logged costs (not today's prices) and adds live ones.
+        let mut resumed = Stats::resumed(
+            prices,
+            &[(
+                usage(json!({"input_tokens": 1, "output_tokens": 1})),
+                Some(Cost {
+                    usd: 0.004,
+                    exact: true,
+                }),
+            )],
+        );
+        assert_eq!(resumed.brief(None), "$0.0040 · 0 tokens");
+        resumed.record(&AgentEvent::Response(&exact));
+        assert_eq!(resumed.brief(None), "$0.25 · 20 tokens");
+        assert!(
+            resumed
+                .usage(None)
+                .contains("resumed   1 request, 1 in, 1 out, $0.0040")
+        );
+    }
+
+    #[test]
+    fn cost_survives_a_narrow_status_bar_whole() {
+        let mut stats = Stats::default();
+        let reply = Response {
+            id: "r".into(),
+            model: "m".into(),
+            status: "completed".into(),
+            output: Vec::new(),
+            usage: usage(json!({"input_tokens": 12_000, "output_tokens": 450, "cost": 0.23})),
+        };
+        stats.record(&AgentEvent::Response(&reply));
+        let brief = stats.brief(Some(100_000));
+        assert_eq!(brief, "$0.23 · 12450 tokens · 12% context");
+        let bar = crate::render::status_bar(
+            crate::render::Style::detect(false),
+            &["m".into(), brief],
+            "",
+            15,
+        );
+        assert!(
+            bar.lines().nth(1).unwrap().contains("$0.23 · 12"),
+            "{bar:?}"
+        );
     }
 }

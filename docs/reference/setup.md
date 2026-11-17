@@ -37,6 +37,7 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    # context_window = 128000  # optional; set to your model's actual context window
    # sessions = off       # default: on (see "Saved sessions")
    # web_search = local   # default: off (see "`web_search`")
+   # price.gpt-5 = 1.25 10 0.125  # optional; USD per million input, output, cached tokens
    ```
    `base_url`, `api_key` and `model` are required; a missing or blank one is named
    in a clear error with a nonzero exit. To use the local OpenCode router, set
@@ -56,6 +57,14 @@ binary from the checkout.
 and the terminal status bar to show context fullness. It does not change the
 provider's limit, reserve tokens, or trigger automatic compaction; use `/compact`
 to summarize history when needed.
+
+`price.<model> = <input> <output> [<cached input> [<cache write>]]` (file only,
+any number of lines) gives your rates in USD per million tokens, so the session
+cost can be estimated when the provider doesn't report one. `<model>` is a
+prefix of the model id the provider replies with; the longest match wins.
+Cached input and cache writes default to the input rate. mrpip ships no price
+table: prices change and depend on the provider. See
+[session cost](chat.md#session-cost-84).
 
 The Responses client replays native output (including reasoning metadata) without
 duplicating displayed text, and rejects unsupported tool calls. Native history is
@@ -78,7 +87,7 @@ The rule for which a choice is:
   one run by the person starting it.
 - A **setting** is a durable preference: `api`, `base_url`, `api_key`,
   `model` (and `model.<role>`), `max_tokens`, `sessions`, `context_window`,
-  `web_search`. Settings
+  `web_search`, `price.<model>`. Settings
   come from `MRPIP_*` environment variables, then `~/.mrpip/config`.
 - The **workspace** is neither: it is the directory mrpip is started in.
 

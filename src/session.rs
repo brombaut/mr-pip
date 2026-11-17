@@ -9,7 +9,7 @@
 //! everything before it.
 use crate::{
     agent::AgentEvent,
-    api::{Item, Usage},
+    api::{Cost, Item, Usage},
     tools::{Approval, ToolEvent},
 };
 use serde_json::{Value, json};
@@ -29,12 +29,15 @@ pub struct Session {
 }
 
 /// What a resumed session needs: its first line, the committed history, and
-/// the usage of every request it logged (for `/usage`, #47).
+/// the usage and logged cost of every request (for `/usage`, #47, #84).
+/// A logged request's usage and cost.
+pub type Logged = (Usage, Option<Cost>);
+
 pub struct Resumed {
     pub session: Session,
     pub start: Value,
     pub history: Vec<Item>,
-    pub usage: Vec<Usage>,
+    pub usage: Vec<Logged>,
 }
 
 impl Session {
@@ -138,17 +141,19 @@ impl Session {
         (&self.file).write_all(line.as_bytes())
     }
 
-    pub fn record_event(&self, event: &AgentEvent<'_>) -> io::Result<()> {
-        self.record_as("mrpip", event)
+    /// `cost`: a `Response` event's cost, logged with it so a resume restores
+    /// what was charged, not today's prices (#84); `null` when unknown.
+    pub fn record_event(&self, event: &AgentEvent<'_>, cost: Option<Cost>) -> io::Result<()> {
+        self.record_as("mrpip", event, cost)
     }
 
     /// Every event line says whose it is (#76): `mrpip` or a crew member.
-    fn record_as(&self, agent: &str, event: &AgentEvent<'_>) -> io::Result<()> {
+    fn record_as(&self, agent: &str, event: &AgentEvent<'_>, cost: Option<Cost>) -> io::Result<()> {
         let (kind, mut fields) = match event {
             AgentEvent::AssistantText(text) => ("assistant_text", json!({"text": text})),
             AgentEvent::TextDelta(_) => return Ok(()),
             AgentEvent::Request(items) => ("request", json!({"history_items": items})),
-            AgentEvent::Response(reply) => ("response", json!({"reply": reply})),
+            AgentEvent::Response(reply) => ("response", json!({"reply": reply, "cost": cost})),
             AgentEvent::Tool(ToolEvent::Requested(call)) => (
                 "tool_call",
                 json!({"name": call.name, "call_id": call.call_id, "arguments": call.arguments}),
@@ -157,7 +162,7 @@ impl Session {
                 "tool_result",
                 json!({"name": call.name, "call_id": call.call_id, "outcome": outcome}),
             ),
-            AgentEvent::Crew(name, inner) => return self.record_as(name, inner),
+            AgentEvent::Crew(name, inner) => return self.record_as(name, inner, cost),
             // A crew member's whole history: it is in no `turn` line.
             AgentEvent::Transcript(items) => ("transcript", json!({"items": items})),
         };
@@ -176,8 +181,9 @@ impl Session {
 
 /// First line must be `session_start`; history is every `turn`'s items in
 /// order. Only an unterminated last line (a crash mid-write) may be malformed.
-/// Usage is only for display, so a `response` line without it is skipped.
-fn parse(text: &str) -> Result<(Value, Vec<Item>, Vec<Usage>), SessionError> {
+/// Usage is only for display, so a `response` line without it is skipped; a
+/// missing or `null` cost is unknown, never zero.
+fn parse(text: &str) -> Result<(Value, Vec<Item>, Vec<Logged>), SessionError> {
     let mut lines = text.split_terminator('\n').peekable();
     let mut start = None;
     let mut history = Vec::new();
@@ -202,7 +208,9 @@ fn parse(text: &str) -> Result<(Value, Vec<Item>, Vec<Usage>), SessionError> {
                     .map_err(|_| SessionError::Corrupt)?;
             }
             (Some("response"), Some(_)) => {
-                usage.extend(serde_json::from_value(value["reply"]["usage"].clone()).ok());
+                if let Ok(logged) = serde_json::from_value(value["reply"]["usage"].clone()) {
+                    usage.push((logged, serde_json::from_value(value["cost"].clone()).ok()));
+                }
             }
             _ => {}
         }
@@ -349,11 +357,20 @@ mod tests {
     fn parse_collects_logged_usage_and_skips_lines_without_it() {
         let text = concat!(
             "{\"type\":\"session_start\"}\n",
-            "{\"type\":\"response\",\"reply\":{\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n",
+            "{\"type\":\"response\",\"reply\":{\"usage\":{\"input_tokens\":4,\"output_tokens\":2}},\"cost\":{\"usd\":0.5,\"exact\":true}}\n",
             "{\"type\":\"response\",\"reply\":{}}\n",
+            "{\"type\":\"response\",\"reply\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}},\"cost\":null}\n",
         );
         let (_, _, usage) = parse(text).unwrap();
-        assert_eq!(usage.len(), 1);
+        assert_eq!(usage.len(), 2);
+        assert_eq!(
+            usage[0].1,
+            Some(Cost {
+                usd: 0.5,
+                exact: true
+            })
+        );
+        assert_eq!(usage[1].1, None);
         // A compact line replaces the history before it; later turns extend it.
         let turn = |text: &str| {
             format!(
@@ -374,6 +391,6 @@ mod tests {
                 crate::api::user_message("new")
             ]
         );
-        assert_eq!((usage[0].input_tokens, usage[0].output_tokens), (4, 2));
+        assert_eq!((usage[0].0.input_tokens, usage[0].0.output_tokens), (4, 2));
     }
 }

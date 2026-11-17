@@ -76,6 +76,7 @@ Those three are required. The optional ones:
 | `model.socks`, `model.mittens`, `model.garfield`, `model.cheshire` | `model` | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
 | `model.summarize` | `model` | The model for `/compact`. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is. |
+| `price.<model>` | unset | Your rates for a model, so the session cost can be estimated when the provider doesn't report it: `price.gpt-5 = 1.25 10 0.125` is USD per million input, output, cached-input (and optionally cache-write) tokens. Matches any model id starting with `<model>`. File only. See [session cost](docs/reference/chat.md#session-cost-84). |
 | `sessions` | `on` | Save every session to `~/.mrpip/sessions/`. `off` disables saving and `--resume`. |
 | `web_search` | `off` | `local` adds a `web_search` tool that works with any provider (no key; queries go to [Exa](https://exa.ai)). `hosted` uses the provider's own web search, on providers that run one. |
 
@@ -149,7 +150,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/sessions` | List the 10 newest saved sessions. |
 | `/model [id]` | Show the model, or switch to another one. |
 | `/config` | Show the active settings (never the API key). |
-| `/usage` | Show this session's turns, requests and tokens. |
+| `/usage` | Show this session's turns, requests, tokens and cost. |
 | `/tools` | List the tools, whether each asks first, and this session's calls. |
 | `/compact` | Summarize the conversation to free up context. |
 | `/exit` (`/quit`) | Quit. |

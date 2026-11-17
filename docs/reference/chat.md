@@ -19,8 +19,8 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   (the bottom rule and bar move down); after Enter only the plain
   `> message` line stays. A dim two-line status bar sits under the input box, the
   spinner and approval questions: model, workspace (or `tools off`) and session
-  id on the first line; the session's tokens and, with `context_window` set, how
-  full the context is on the second, plus a hint for the keys that work right now. It's redrawn in place (and on resize) rather than printed, so
+  id on the first line; the session's [cost](#session-cost-84), tokens and, with
+  `context_window` set, how full the context is on the second, plus a hint for the keys that work right now. It's redrawn in place (and on resize) rather than printed, so
   scrollback only holds the conversation (#53). `NO_COLOR` (or `TERM=dumb`)
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output
   is the plain text shown above, with no banner, spinner or footer (#39). The
@@ -71,7 +71,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
   | `/model [id]` | show the model, or switch it from the next request on |
   | `/config` | show the active settings and session id; the key is never among them |
-  | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history. No cost: there's no reliable price source |
+  | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history; each model's cost and the session's in USD, split into provider-reported and estimated amounts (see [session cost](#session-cost-84)) |
   | `/tools` | each tool with a one-line description, whether it asks first, its limits and this session's calls (ok, failed, denied, interrupted); or why tools are off |
   | `/compact` | ask `model.summarize` (or the current model if unset) to summarize the conversation and replace history with the summary, freeing context |
   | `/exit` (`/quit`) | quit |
@@ -194,6 +194,41 @@ text may quote private data. Intermediate assistant text appears on stdout befor
 tool dispatch; the final reply follows as
 usual. Raw tool inputs/results and native metadata are not dumped to the terminal.
 
+## Session cost (#84)
+
+The status bar starts its second line with what the session has cost, in USD:
+
+| Shown | Meaning |
+|---|---|
+| `$0.23` | every request's cost was reported by the provider |
+| `~$0.23` | some or all of it is estimated from your `price.<model>` settings |
+| `$0.23+` | some requests have no known cost, so the real total is higher |
+| `cost unknown` | no request has a known cost; nothing is assumed to be free |
+
+`/usage` breaks it down by model and by source.
+
+- **Provider-reported** (exact): a numeric `usage.cost` in a reply, as
+  OpenRouter sends, is used as is. It is never recomputed from token rates.
+- **Estimated**: otherwise, the reply's model id is matched against the
+  `price.<model>` settings ([setup](setup.md)), longest prefix first. Fresh
+  input, cached input (Responses `input_tokens_details.cached_tokens`, Anthropic
+  `cache_read_input_tokens`), cache writes (`cache_creation_input_tokens`) and
+  output are priced separately. Reasoning tokens are already in the output
+  count, so they are not added again. An estimate leaves out anything outside
+  token counts, such as hosted web search fees, and it is only as good as the
+  rates you give.
+- **Unknown**: neither of the above. Such requests are counted but never added
+  as $0.
+
+Every request counts once, when its reply arrives: the orchestrator's, each crew
+member's (whatever its model), and `/compact`'s. A turn that is cancelled or
+fails keeps the cost of the replies it already received, even when its history
+is rolled back. A request cut off before its reply has no usage, so it adds
+nothing. `/model` changes the rate for later requests only. `/compact` doesn't
+reset the cost. `/new` (`/clear`) does. Each `response` line in the session log
+records its request's `cost`, so `--resume` and `/resume` restore the amounts
+charged at the time, not today's prices, and add new requests on top.
+
 ## Saved sessions (#41)
 
 Every session is written live to `~/.mrpip/sessions/<id>.jsonl`, where the id is
@@ -217,7 +252,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`) |
 | `user` | `text` |
 | `request` | `history_items` (pair with the next `response` for latency) |
-| `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items |
+| `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items; `cost`: `{"usd", "exact"}` for that request, or `null` when unknown |
 | `assistant_text` | `text` shown between tool rounds |
 | `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
 | `command` | `text`: the slash command as typed (#44); `/new` and `/resume` then switch to another file |

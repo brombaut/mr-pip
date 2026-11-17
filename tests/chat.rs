@@ -138,7 +138,7 @@ async fn terminal_style_adds_spinner_colors_and_token_footer_without_changing_te
     // The spinner had the status bar under it; the next prompt's bar has the total.
     assert!(errors.contains("esc to cancel"), "{errors:?}");
     assert!(
-        output.contains("tools off\x1b[0m\n\x1b[2m  9 tokens"),
+        output.contains("tools off\x1b[0m\n\x1b[2m  cost unknown · 9 tokens"),
         "{output:?}"
     );
     assert!(!errors.contains("offline-test-key"));
