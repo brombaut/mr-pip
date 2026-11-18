@@ -792,8 +792,10 @@ async fn git(workspace: &Path, args: &[&str]) -> Option<String> {
     use tokio::{process::Command, time::timeout};
     const LIMIT: usize = 2048;
     let mut command = Command::new("git");
+    for name in crate::config::key_env_vars() {
+        command.env_remove(name);
+    }
     command
-        .env_remove("MRPIP_API_KEY")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env("GIT_CONFIG_NOSYSTEM", "1")

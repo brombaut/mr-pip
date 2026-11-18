@@ -59,7 +59,9 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
         return ToolOutcome::error("pattern must not be empty");
     }
     let mut command = Command::new("rg");
-    command.env_remove("MRPIP_API_KEY");
+    for name in crate::config::key_env_vars() {
+        command.env_remove(name);
+    }
     command.args([
         "--no-config",
         "--line-number",

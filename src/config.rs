@@ -1,11 +1,13 @@
 //! Settings come from `MRPIP_*` env vars, falling back to `~/.mrpip/config`.
-use std::{collections::HashMap, env, fmt, fs, io::Read, os::unix::fs::PermissionsExt};
+use std::{
+    collections::HashMap, env, fmt, fs, io::Read, os::unix::fs::PermissionsExt, sync::OnceLock,
+};
 
 pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
 
 /// (file key, env var) for every setting the config file may hold.
-const SETTINGS: [(&str, &str); 13] = [
+const SETTINGS: [(&str, &str); 14] = [
     ("model.socks", "MRPIP_MODEL_SOCKS"),
     ("model.mittens", "MRPIP_MODEL_MITTENS"),
     ("model.garfield", "MRPIP_MODEL_GARFIELD"),
@@ -14,6 +16,7 @@ const SETTINGS: [(&str, &str); 13] = [
     ("api", "MRPIP_API"),
     ("base_url", "MRPIP_BASE_URL"),
     ("api_key", "MRPIP_API_KEY"),
+    ("api_key_env", "MRPIP_API_KEY_ENV"),
     ("model", "MRPIP_MODEL"),
     ("max_tokens", "MRPIP_MAX_TOKENS"),
     ("sessions", "MRPIP_SESSIONS"),
@@ -107,6 +110,14 @@ fn parse_price(model: &str, value: &str) -> Option<(String, [f64; 4])> {
     }
     let rate = |i: usize| rates.get(i).copied().unwrap_or(rates[0]);
     Some((model.to_owned(), [rates[0], rates[1], rate(2), rate(3)]))
+}
+
+/// The env var `api_key_env` names (#86), once `Config::load` has run.
+static KEY_ENV: OnceLock<String> = OnceLock::new();
+
+/// Env vars that may hold the API key; every child process runs without them.
+pub fn key_env_vars() -> impl Iterator<Item = &'static str> {
+    std::iter::once("MRPIP_API_KEY").chain(KEY_ENV.get().map(String::as_str))
 }
 
 /// Env var if set and non-blank, else the file's value if non-blank.
@@ -218,7 +229,11 @@ pub struct Config {
 
 impl Config {
     pub fn load(file: &ConfigFile) -> Result<Self, ConfigError> {
-        Self::from_sources(|name| env::var(name).ok(), file)
+        let env = |name: &str| env::var(name).ok();
+        if let Some(name) = lookup(&env, file, "api_key_env") {
+            let _ = KEY_ENV.set(name);
+        }
+        Self::from_sources(env, file)
     }
 
     // Keep validation independent of process-wide environment mutation in tests.
@@ -229,7 +244,7 @@ impl Config {
         let get = |key| lookup(&env, file, key);
         let api = parse_api(get("api").as_deref())?;
         let base_url = get("base_url").ok_or(ConfigError::Missing("base_url"))?;
-        let api_key = get("api_key").ok_or(ConfigError::Missing("api_key"))?;
+        let api_key = api_key(&env, file)?;
         let model = get("model").ok_or(ConfigError::Missing("model"))?;
         if model.chars().any(char::is_whitespace) {
             return Err(ConfigError::InvalidModel);
@@ -243,10 +258,38 @@ impl Config {
     }
 }
 
+/// `MRPIP_API_KEY`, then `api_key`, then the env var `api_key_env` names (#86).
+fn api_key(
+    env: &impl Fn(&str) -> Option<String>,
+    file: &ConfigFile,
+) -> Result<String, ConfigError> {
+    let key_env = lookup(env, file, "api_key_env");
+    let in_file = |key| {
+        file.0
+            .get(key)
+            .is_some_and(|value: &String| !value.trim().is_empty())
+    };
+    if in_file("api_key") && in_file("api_key_env") {
+        return Err(ConfigError::KeyAndKeyEnv);
+    }
+    if let Some(key) = lookup(env, file, "api_key") {
+        return Ok(key);
+    }
+    let Some(name) = key_env else {
+        return Err(ConfigError::Missing("api_key"));
+    };
+    env(&name)
+        .filter(|key| !key.trim().is_empty())
+        .ok_or(ConfigError::KeyEnvUnset(name))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConfigError {
     /// The config-file key of a required setting.
     Missing(&'static str),
+    /// The env var `api_key_env` names is unset or blank.
+    KeyEnvUnset(String),
+    KeyAndKeyEnv,
     InvalidApi,
     InvalidModel,
     InvalidMaxTokens,
@@ -270,6 +313,14 @@ impl fmt::Display for ConfigError {
                     "set {env_name} or `{key}` in {CONFIG_PATH}; mrpip needs base_url, api_key and model (api defaults to responses)"
                 )
             }
+            Self::KeyEnvUnset(name) => write!(
+                f,
+                "api_key_env names {name}, but {name} is unset or blank; export your API key as {name}"
+            ),
+            Self::KeyAndKeyEnv => write!(
+                f,
+                "{CONFIG_PATH} sets both api_key and api_key_env; keep one"
+            ),
             Self::InvalidApi => write!(
                 f,
                 "api (MRPIP_API or {CONFIG_PATH}) must be `anthropic` or `responses`"
@@ -304,7 +355,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, model, model.<socks|mittens|garfield|cheshire|summarize>, max_tokens, sessions, context_window, web_search or price.<model>"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, model, model.<socks|mittens|garfield|cheshire|summarize>, max_tokens, sessions, context_window, web_search or price.<model>"
             ),
             Self::FilePrice(line) => write!(
                 f,
@@ -425,6 +476,27 @@ mod tests {
             load(&[], "base_url = x\napi_key = k\nmodel = \"\"").err(),
             Some(ConfigError::Missing("model"))
         );
+    }
+
+    #[test]
+    fn api_key_env_names_the_var_holding_the_key() {
+        let file = "base_url = x\nmodel = m\napi_key_env = MY_KEY\n";
+        assert_eq!(load(&[("MY_KEY", "k")], file).unwrap().api_key, "k");
+        // MRPIP_API_KEY still wins.
+        let env = [("MY_KEY", "k"), ("MRPIP_API_KEY", "direct")];
+        assert_eq!(load(&env, file).unwrap().api_key, "direct");
+        for env in [&[][..], &[("MY_KEY", " ")]] {
+            let error = load(env, file).err().unwrap();
+            assert_eq!(error, ConfigError::KeyEnvUnset("MY_KEY".into()));
+            assert!(error.to_string().contains("MY_KEY"));
+        }
+        assert_eq!(
+            load(&[("MY_KEY", "k")], &format!("{file}api_key = k2\n")).err(),
+            Some(ConfigError::KeyAndKeyEnv)
+        );
+        // The env var form works without a file entry.
+        let env = [("MRPIP_API_KEY_ENV", "MY_KEY"), ("MY_KEY", "k")];
+        assert_eq!(load(&env, "base_url = x\nmodel = m").unwrap().api_key, "k");
     }
 
     #[test]

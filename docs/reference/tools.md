@@ -148,7 +148,7 @@ the command guard flags it, and `--dangerously-purr` approves unasked. See
 [approvals.md](approvals.md#the-approval-prompt-14-15) for the prompt and modes.
 
 An approved command runs as `bash -c` in the workspace with stdin closed and
-`MRPIP_API_KEY` removed from its environment, in its
+`MRPIP_API_KEY` (and the var `api_key_env` names) removed from its environment, in its
 own process group, with a 300-second timeout. stdout and stderr are each capped at
 32768 bytes, and truncation is reported. The model gets `exit_code`, `signal`,
 `stdout` and `stderr` separately: exit 0 is `success`, anything else is `failed`

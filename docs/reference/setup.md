@@ -39,13 +39,16 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    # web_search = local   # default: off (see "`web_search`")
    # price.gpt-5 = 1.25 10 0.125  # optional; USD per million input, output, cached tokens
    ```
-   `base_url`, `api_key` and `model` are required; a missing or blank one is named
+   To keep the key out of the file, replace `api_key` with `api_key_env`, the
+   name of an env var that already holds it (e.g. `api_key_env = ANTHROPIC_API_KEY`).
+   Setting both is an error. `MRPIP_API_KEY` still wins over either.
+   `base_url`, `api_key` (or `api_key_env`) and `model` are required; a missing or blank one is named
    in a clear error with a nonzero exit. To use the local OpenCode router, set
    `base_url = "http://127.0.0.1:8787/v1"` and `model = "auto"`.
 5. Run `mrpip` from any directory.
 
 Each setting can also come from an env var, which wins over the file:
-`MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
+`MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`.
 Blank env vars are ignored except `MRPIP_MAX_TOKENS`: a blank value is an error. The key is sent only to `base_url` (never to
 redirects), which must be HTTP(S) without embedded credentials, query, or
@@ -111,7 +114,7 @@ That means bash commands and output, file contents, edit text and search results
 `result:` lines still appear.
 
 The harness does not include the configured API key or auth headers in its
-diagnostics. `bash` and `code_search` run without `MRPIP_API_KEY` in their
+diagnostics. `bash` and `code_search` run without `MRPIP_API_KEY` (or the var `api_key_env` names) in their
 environment. This is not credential isolation or secret filtering: an approved
 shell command can still read credentials from accessible files or other sources,
 and verbose output prints whatever a tool reads or returns.

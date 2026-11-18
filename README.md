@@ -67,7 +67,7 @@ api_key = "sk-..."
 model = "gpt-5"
 ```
 
-Those three are required. The optional ones:
+Those three are required. To keep the key out of the file, use `api_key_env = ANTHROPIC_API_KEY` (any env var that already holds it) instead of `api_key`. The optional ones:
 
 | Setting | Default | What it does |
 |---|---|---|

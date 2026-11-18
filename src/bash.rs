@@ -60,11 +60,14 @@ async fn execute(
     cancellation: &Cancellation,
     limit: Duration,
 ) -> ToolOutcome {
-    let spawned = Command::new("bash")
+    let mut command_builder = Command::new("bash");
+    // The key never reaches tool output (and so never verbose logs or the model).
+    for name in crate::config::key_env_vars() {
+        command_builder.env_remove(name);
+    }
+    let spawned = command_builder
         .arg("-c")
         .arg(command)
-        // The key never reaches tool output (and so never verbose logs or the model).
-        .env_remove("MRPIP_API_KEY")
         .current_dir(workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

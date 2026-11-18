@@ -33,6 +33,7 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)
   base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1
   api_key     MRPIP_API_KEY   credential sent only to base_url
+  api_key_env MRPIP_API_KEY_ENV  instead of api_key: the env var holding the key, e.g. ANTHROPIC_API_KEY
   model       MRPIP_MODEL     model ID
   model.socks, model.mittens, model.garfield, model.cheshire, model.summarize  (MRPIP_MODEL_SOCKS, ...)
               the model for one crew member or for /compact; unset uses model
