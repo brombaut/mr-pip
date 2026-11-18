@@ -34,7 +34,15 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   without color the text is unchanged and the `/` marks it. While a command
   name is being typed (a `/` and letters, nothing after), the status bar lists
   the commands that match and Tab inserts the first, followed by a space (#80).
+  With color on and the cursor at the end of the line, the rest of that first
+  match is drawn dim after the cursor (#89); it is not part of the input, and
+  when it is the only match the status bar keeps its usual hint.
   Tab does nothing in ordinary text or when nothing matches.
+  Pasted text keeps its newlines (#91): mrpip turns on bracketed paste, so a
+  paste goes into the box as rows and nothing is sent until you press Enter.
+  `\r\n` and `\r` become `\n`, and other control characters in a paste are
+  dropped. A paste never answers an approval prompt. Terminals without
+  bracketed paste still send at the first pasted newline.
   The input box stays on screen while a turn runs, under the spinner, and
   keys typed then edit the next message in it; they can never answer an
   approval prompt, which hides the box and starts empty. Enter during a turn queues that message (#82): it is shown as
