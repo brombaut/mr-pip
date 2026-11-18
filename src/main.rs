@@ -35,9 +35,9 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1
   api_key     MRPIP_API_KEY   credential sent only to base_url
   api_key_env MRPIP_API_KEY_ENV  instead of api_key: the env var holding the key, e.g. ANTHROPIC_API_KEY
-  model       MRPIP_MODEL     model ID
+  default_model  MRPIP_MODEL  starting model ID; /model doesn't save changes
   model.socks, model.mittens, model.garfield, model.cheshire, model.summarize  (MRPIP_MODEL_SOCKS, ...)
-              the model for one crew member or for /compact; unset uses model; strong or weak names a router tier
+              the model for one crew member or for /compact; unset uses the session's model; strong or weak names a router tier
   router      MRPIP_ROUTER    auto picks model.strong or model.weak for each turn from your message (responses API);
               !strong or !weak at the start of a message forces one turn; /model auto|strong|weak; off (default)
   model.strong, model.weak  (MRPIP_MODEL_STRONG, MRPIP_MODEL_WEAK)  the router's two models
@@ -48,7 +48,7 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
               price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
-Edits to ~/.mrpip/config apply from the next turn for model, model.<crew>, model.summarize and price.*;
+Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew>, model.summarize and price.*;
   the others need a restart.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
@@ -278,7 +278,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "version": env!("CARGO_PKG_VERSION"),
         "api": api_name,
         "base_url": config.base_url,
-        "model": config.model,
+        "model": config.default_model,
         "max_tokens": max_tokens,
         "context_window": context_window,
         "tools": tools.is_some(),
@@ -310,7 +310,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .map(|(_, context, _)| short_path(&context.workspace));
         let mut info = vec![
             format!("Mr. Pip v{}", env!("CARGO_PKG_VERSION")),
-            format!("model      {} ({api_name})", config.model),
+            format!("model      {} ({api_name})", config.default_model),
             match workspace {
                 Some(workspace) => format!("workspace  {workspace}"),
                 None => "tools      off".into(),
@@ -336,7 +336,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     match (config.api, tools) {
         (Api::Anthropic, _) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
-            let mut agent = Agent::new(client, config.model, max_tokens);
+            let mut agent = Agent::new(client, config.default_model, max_tokens);
             agent.set_instructions(chat::system_prompt(None, &session::today()));
             agent.set_history(history);
             run_chat(agent, &mut prompts, style, session, settings, stats, file).await
@@ -350,9 +350,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let approve = tools.as_ref().map(|(.., approve)| *approve);
             let mut agent = match tools {
                 Some((registry, context, _)) => {
-                    Agent::with_tools(client, config.model, max_tokens, registry, context)?
+                    Agent::with_tools(client, config.default_model, max_tokens, registry, context)?
                 }
-                None => Agent::new(client, config.model, max_tokens),
+                None => Agent::new(client, config.default_model, max_tokens),
             };
             let mut prompt = chat::system_prompt(workspace.as_deref(), &session::today());
             if let Some(workspace) = &workspace {

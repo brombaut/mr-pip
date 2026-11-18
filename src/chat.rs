@@ -1264,15 +1264,15 @@ fn apply<C: ModelClient>(
         (value != config::setting(old, key)).then_some(value)
     };
     let (mut lines, mut applied) = (Vec::new(), serde_json::Map::new());
-    match changed("model") {
+    match changed("default_model") {
         Some(Some(model)) if !model.chars().any(char::is_whitespace) => {
-            lines.push(format!("config: model is now {model}"));
+            lines.push(format!("config: default_model is now {model}"));
             agent.set_model(&model);
             settings["model"] = model.clone().into();
-            applied.insert("model".into(), model.into());
+            applied.insert("default_model".into(), model.into());
         }
         Some(Some(_)) => lines.push(format!(
-            "config: model must not contain whitespace; keeping {}",
+            "config: default_model must not contain whitespace; keeping {}",
             agent.model()
         )),
         // Removed: keep the model in use.

@@ -31,7 +31,7 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    # ~/.mrpip/config: `key = value` lines, `#` comments, quotes optional
    base_url = "https://api.openai.com/v1"
    api_key = "sk-..."
-   model = "gpt-5"
+   default_model = "gpt-5"
    # api = "anthropic"   # default: responses (OpenAI Responses API)
    # max_tokens = 8192    # default: 4096
    # context_window = 128000  # optional; set to your model's actual context window
@@ -42,15 +42,19 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    To keep the key out of the file, replace `api_key` with `api_key_env`, the
    name of an env var that already holds it (e.g. `api_key_env = ANTHROPIC_API_KEY`).
    Setting both is an error. `MRPIP_API_KEY` still wins over either.
-   `base_url`, `api_key` (or `api_key_env`) and `model` are required; a missing or blank one is named
-   in a clear error with a nonzero exit. For OpenCode Zen, set
-   `base_url = "https://opencode.ai/zen/v1"` and a Zen model ID such as `model = "gpt-5.5"`.
+   `base_url`, `api_key` (or `api_key_env`) and `default_model` are required (except that `router = auto` can supply the starting model).
+   A missing or blank required setting is named in the startup error. For OpenCode Zen, set
+   `base_url = "https://opencode.ai/zen/v1"` and a Zen model ID such as `default_model = "gpt-5.5"`.
 5. Run `mrpip` from any directory.
 
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_ROUTER`, `MRPIP_MODEL_STRONG`,
 `MRPIP_MODEL_WEAK`.
+`MRPIP_MODEL` still overrides `default_model`. The old file key `model` is a
+legacy alias: a non-blank `default_model` wins if both are present, regardless of
+line order. `/model` switches models for the current run without editing the file.
+
 Blank env vars are ignored except `MRPIP_MAX_TOKENS`: a blank value is an error. The key is sent only to `base_url` (never to
 redirects), which must be HTTP(S) without embedded credentials, query, or
 fragment. `.env` files are ignored by Git but are **not** loaded by the
@@ -61,13 +65,13 @@ binary from the checkout.
 
 Before each line you enter, mrpip checks whether `~/.mrpip/config` has changed
 (its mtime) and rereads it if so. These settings apply from the next turn on:
-`model`, `model.<crew>`, `model.summarize` and the `price.*` lines. The others
+`default_model`, `model.<crew>`, `model.summarize` and the `price.*` lines. The others
 (`api`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
 `web_search`, `router`, `model.strong`, `model.weak`) are fixed for the run, so changing one only prints a note to
 restart. An env var still wins over the file.
 
 Only settings whose value changed in the file are applied. Editing a price line
-doesn't undo a model you picked with `/model`, but changing `model` itself does.
+doesn't undo a model you picked with `/model`, but changing `default_model` itself does.
 Removing a model setting keeps the model in use. A broken edit (bad syntax,
 permissions) prints a warning and the previous settings stay. Each applied
 change is logged as a `config` line in the session log.
@@ -105,7 +109,7 @@ model.weak = gpt-5-mini
 ```
 
 - `router = auto` needs both models and `api = responses`; otherwise mrpip
-  won't start, and says why. `model` becomes optional (it starts on strong).
+  won't start, and says why. `default_model` becomes optional (it starts on strong).
 - Each message is scored like agent-scaffold-router does: over 2,000
   characters +2; up to two of `architect design refactor debug investigate why
   "root cause" race deadlock performance security migrate plan` +2 each; three
@@ -148,7 +152,7 @@ The rule for which a choice is:
   the config file or a saved session, so that authority is always granted for
   one run by the person starting it.
 - A **setting** is a durable preference: `api`, `base_url`, `api_key`,
-  `model` (and `model.<role>`), `router`, `model.strong`, `model.weak`, `max_tokens`, `sessions`, `context_window`,
+  `default_model` (and `model.<role>`), `router`, `model.strong`, `model.weak`, `max_tokens`, `sessions`, `context_window`,
   `web_search`, `price.<model>`. Settings
   come from `MRPIP_*` environment variables, then `~/.mrpip/config`.
 - The **workspace** is neither: it is the directory mrpip is started in.

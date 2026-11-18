@@ -65,23 +65,23 @@ $EDITOR ~/.mrpip/config
 ```toml
 base_url = "https://api.openai.com/v1"
 api_key = "sk-..."
-model = "gpt-5"
+default_model = "gpt-5"
 ```
 
-Those three are required. To keep the key out of the file, use `api_key_env = ANTHROPIC_API_KEY` (any env var that already holds it) instead of `api_key`. The optional ones:
+Those three are required unless `router = auto` supplies the starting model. To keep the key out of the file, use `api_key_env = ANTHROPIC_API_KEY` (any env var that already holds it) instead of `api_key`. The optional ones:
 
 | Setting | Default | What it does |
 |---|---|---|
 | `api` | `responses` | Wire protocol: `responses` (OpenAI Responses) or `anthropic` (Anthropic Messages, text-only chat). |
 | `max_tokens` | `4096` | Output budget per request. |
-| `model.socks`, `model.mittens`, `model.garfield`, `model.cheshire` | `model` | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
-| `model.summarize` | `model` | The model for `/compact`. |
+| `model.socks`, `model.mittens`, `model.garfield`, `model.cheshire` | session's model | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
+| `model.summarize` | session's model | The model for `/compact`. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is. |
 | `price.<model>` | unset | Your rates for a model, so the session cost can be estimated when the provider doesn't report it: `price.gpt-5 = 1.25 10 0.125` is USD per million input, output, cached-input (and optionally cache-write) tokens. Matches any model id starting with `<model>`. File only. See [session cost](docs/reference/chat.md#session-cost-84). |
 | `sessions` | `on` | Save every session to `~/.mrpip/sessions/`. `off` disables saving and `--resume`. |
 | `web_search` | `off` | `local` adds a `web_search` tool that works with any provider (no key; queries go to [Exa](https://exa.ai)). `hosted` uses the provider's own web search, on providers that run one. |
 
-Every setting can also come from an environment variable, which wins over the file: `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_MODEL`, `MRPIP_API` and so on.
+Environment variables override the file. The override for `default_model` is still `MRPIP_MODEL`. Existing files can still use `model` as a legacy alias. `/model` changes the model for the current run without editing the file.
 
 ## Run
 

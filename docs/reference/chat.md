@@ -91,7 +91,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   approval prompt included, and always on piped input, one Ctrl-C exits. EOF
   (Ctrl-D at an empty Unix terminal prompt) also exits. Cancelling locally does not guarantee the
   provider stops processing or billing a request that already reached its server.
-- The model is the `model` setting. Both protocols default to 4,096 output tokens; set
+- The starting model comes from `default_model`; `/model` changes it for the current run without editing the config file. Both protocols default to 4,096 output tokens; set
   `max_tokens = 8192` (or `MRPIP_MAX_TOKENS=8192`) for an optional per-request override. Values must be
   positive decimal integers fitting `u32`; blank, zero, signed, non-digit, and
   overflowing values fail before chat starts. The provider may impose a lower
@@ -264,7 +264,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `assistant_text` | `text` shown between tool rounds |
 | `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
 | `command` | `text`: the slash command as typed (#44); `/new` and `/resume` then switch to another file |
-| `config` | `applied`: the settings a mid-session edit of `~/.mrpip/config` changed (#87), e.g. `{"model": "gpt-5"}`; a crew model set back to the session's is `null`; `"prices": true` when the price lines changed |
+| `config` | `applied`: the settings a mid-session edit of `~/.mrpip/config` changed (#87), e.g. `{"default_model": "gpt-5"}`; a crew model set back to the session's is `null`; `"prices": true` when the price lines changed |
 | `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`), `by` (`user`, `--purr` or `--dangerously-purr`) |
 | `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
 | `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `items`: the history this turn committed, as Responses items |

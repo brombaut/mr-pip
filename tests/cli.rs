@@ -149,7 +149,9 @@ fn invalid_model_fails_before_chat_starts() {
     let output = command().env("MRPIP_MODEL", "two words").output().unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("MRPIP_MODEL"));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("default_model (MRPIP_MODEL or ~/.mrpip/config)"));
+    assert!(!error.contains("two words"));
 }
 
 #[cfg(unix)]
@@ -243,7 +245,7 @@ mod config_file {
         }
     }
 
-    const FILE: &str = "# offline test\nbase_url = \"http://127.0.0.1:9/v1\"\napi_key = \"file-secret-key\"\nmodel = \"file-model\"\n";
+    const FILE: &str = "# offline test\nbase_url = \"http://127.0.0.1:9/v1\"\napi_key = \"file-secret-key\"\ndefault_model = \"file-model\"\n";
 
     fn without_env(home: &Home) -> std::process::Command {
         let mut command = command();
@@ -299,12 +301,12 @@ mod config_file {
 
     #[test]
     fn bad_lines_and_missing_settings_point_at_the_file() {
-        let home = Home::new("syntax", "model = m\nsk-file-secret\n", 0o600);
+        let home = Home::new("syntax", "default_model = m\nsk-file-secret\n", 0o600);
         let error =
             String::from_utf8_lossy(&without_env(&home).output().unwrap().stderr).into_owned();
         assert!(error.contains("~/.mrpip/config line 2"), "{error}");
         assert!(!error.contains("sk-file-secret"));
-        let home = Home::new("missing", "model = m\n", 0o600);
+        let home = Home::new("missing", "default_model = m\n", 0o600);
         let error =
             String::from_utf8_lossy(&without_env(&home).output().unwrap().stderr).into_owned();
         assert!(

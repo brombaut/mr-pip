@@ -20,7 +20,7 @@ const SETTINGS: [(&str, &str); 17] = [
     ("base_url", "MRPIP_BASE_URL"),
     ("api_key", "MRPIP_API_KEY"),
     ("api_key_env", "MRPIP_API_KEY_ENV"),
-    ("model", "MRPIP_MODEL"),
+    ("default_model", "MRPIP_MODEL"),
     ("max_tokens", "MRPIP_MAX_TOKENS"),
     ("sessions", "MRPIP_SESSIONS"),
     ("context_window", "MRPIP_CONTEXT_WINDOW"),
@@ -81,6 +81,7 @@ impl ConfigFile {
             let key = SETTINGS
                 .iter()
                 .map(|(key, _)| *key)
+                .chain(std::iter::once("model")) // Legacy alias for default_model.
                 .find(|known| *known == key.trim())
                 .ok_or(ConfigError::FileUnknownKey(index + 1))?;
             let value = value.trim();
@@ -134,13 +135,21 @@ pub fn key_env_vars() -> impl Iterator<Item = &'static str> {
     std::iter::once("MRPIP_API_KEY").chain(KEY_ENV.get().map(String::as_str))
 }
 
-/// Env var if set and non-blank, else the file's value if non-blank.
+/// First non-blank value: env var, file key, then legacy file alias (if any).
 fn lookup(env: &impl Fn(&str) -> Option<String>, file: &ConfigFile, key: &str) -> Option<String> {
     let env_name = SETTINGS.iter().find(|(name, _)| *name == key).unwrap().1;
     let set = |value: &String| !value.trim().is_empty();
+    let in_file = |key| file.0.get(key).cloned().filter(set);
     env(env_name)
         .filter(set)
-        .or_else(|| file.0.get(key).cloned().filter(set))
+        .or_else(|| in_file(key))
+        .or_else(|| {
+            if key == "default_model" {
+                in_file("model")
+            } else {
+                None
+            }
+        })
 }
 
 /// Shared output budget for both inference backends; never includes the raw value in errors.
@@ -270,7 +279,7 @@ pub struct Config {
     pub api: Api,
     pub base_url: String,
     pub api_key: String,
-    pub model: String,
+    pub default_model: String,
 }
 
 impl Config {
@@ -291,18 +300,18 @@ impl Config {
         let api = parse_api(get("api").as_deref())?;
         let base_url = get("base_url").ok_or(ConfigError::Missing("base_url"))?;
         let api_key = api_key(&env, file)?;
-        // With the router on, `model` is optional: it starts on strong (#85).
-        let model = get("model")
+        // With the router on, `default_model` is optional: it starts on strong (#85).
+        let default_model = get("default_model")
             .or_else(|| (get("router").as_deref() == Some("auto")).then(|| get("model.strong"))?)
-            .ok_or(ConfigError::Missing("model"))?;
-        if model.chars().any(char::is_whitespace) {
+            .ok_or(ConfigError::Missing("default_model"))?;
+        if default_model.chars().any(char::is_whitespace) {
             return Err(ConfigError::InvalidModel);
         }
         Ok(Self {
             api,
             base_url,
             api_key,
-            model,
+            default_model,
         })
     }
 }
@@ -360,7 +369,7 @@ impl fmt::Display for ConfigError {
                 let env_name = SETTINGS.iter().find(|(name, _)| name == key).unwrap().1;
                 write!(
                     f,
-                    "set {env_name} or `{key}` in {CONFIG_PATH}; mrpip needs base_url, api_key and model (api defaults to responses)"
+                    "set {env_name} or `{key}` in {CONFIG_PATH}; mrpip needs base_url, an API key and a default_model (optional with router = auto); api defaults to responses"
                 )
             }
             Self::KeyEnvUnset(name) => write!(
@@ -377,7 +386,7 @@ impl fmt::Display for ConfigError {
             ),
             Self::InvalidModel => write!(
                 f,
-                "model (MRPIP_MODEL or {CONFIG_PATH}) must be a non-empty model ID without whitespace"
+                "default_model (MRPIP_MODEL or {CONFIG_PATH}) must be a non-empty model ID without whitespace"
             ),
             Self::InvalidMaxTokens => write!(
                 f,
@@ -409,7 +418,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, model, model.<socks|mittens|garfield|cheshire|summarize|strong|weak>, router, max_tokens, sessions, context_window, web_search or price.<model>"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, default_model, model.<socks|mittens|garfield|cheshire|summarize|strong|weak>, router, max_tokens, sessions, context_window, web_search or price.<model>"
             ),
             Self::FilePrice(line) => write!(
                 f,
@@ -476,7 +485,7 @@ mod tests {
         assert_eq!(config.api, Api::Responses);
         assert_eq!(config.base_url, "http://127.0.0.1:8787/v1");
         assert_eq!(config.api_key, "test-key");
-        assert_eq!(config.model, "test-model");
+        assert_eq!(config.default_model, "test-model");
         let mut anthropic = FULL;
         anthropic[0].1 = "anthropic";
         assert_eq!(load(&anthropic, "").unwrap().api, Api::Anthropic);
@@ -492,7 +501,7 @@ mod tests {
 
     #[test]
     fn missing_or_blank_settings_are_named_with_env_and_file() {
-        for (index, key) in [(1, "base_url"), (2, "api_key"), (3, "model")] {
+        for (index, key) in [(1, "base_url"), (2, "api_key"), (3, "default_model")] {
             for value in [None, Some(" \n\t")] {
                 let mut pairs = FULL.to_vec();
                 match value {
@@ -512,29 +521,55 @@ mod tests {
 
     #[test]
     fn file_fills_settings_and_env_overrides_it() {
-        let file = "# mrpip settings\n\napi = \"anthropic\"\nbase_url = http://file/v1\n  api_key=\"file-key\"  \nmodel = \"file-model\"\n";
+        let file = "# mrpip settings\n\napi = \"anthropic\"\nbase_url = http://file/v1\n  api_key=\"file-key\"  \ndefault_model = \"file-model\"\n";
         let config = load(&[], file).unwrap();
         assert_eq!(config.api, Api::Anthropic);
         assert_eq!(config.base_url, "http://file/v1");
         assert_eq!(config.api_key, "file-key");
-        assert_eq!(config.model, "file-model");
+        assert_eq!(config.default_model, "file-model");
         let config = load(&FULL, file).unwrap();
         assert_eq!(config.api, Api::Responses);
         assert_eq!(config.api_key, "test-key");
-        assert_eq!(config.model, "test-model");
+        assert_eq!(config.default_model, "test-model");
         // A blank env var falls back to the file instead of hiding it.
         let config = load(&[("MRPIP_MODEL", " ")], file).unwrap();
-        assert_eq!(config.model, "file-model");
+        assert_eq!(config.default_model, "file-model");
         // A blank file value is still missing.
         assert_eq!(
-            load(&[], "base_url = x\napi_key = k\nmodel = \"\"").err(),
-            Some(ConfigError::Missing("model"))
+            load(&[], "base_url = x\napi_key = k\ndefault_model = \"\"").err(),
+            Some(ConfigError::Missing("default_model"))
         );
     }
 
     #[test]
+    fn legacy_model_key_is_a_fallback_to_default_model_and_env() {
+        let base = "base_url = x\napi_key = k\n";
+        for settings in ["model = legacy\n", "model = legacy\ndefault_model = \"\"\n"] {
+            let file = format!("{base}{settings}");
+            assert_eq!(load(&[], &file).unwrap().default_model, "legacy");
+            assert_eq!(load(&FULL, &file).unwrap().default_model, "test-model");
+        }
+        for settings in [
+            "model = legacy\ndefault_model = preferred\n",
+            "default_model = preferred\nmodel = legacy\n",
+        ] {
+            let file = format!("{base}{settings}");
+            assert_eq!(load(&[], &file).unwrap().default_model, "preferred");
+        }
+    }
+
+    #[test]
+    fn router_supplies_default_model_when_unset() {
+        let file =
+            "base_url = x\napi_key = k\nrouter = auto\nmodel.strong = big\nmodel.weak = small\n";
+        assert_eq!(load(&[], file).unwrap().default_model, "big");
+        let file = format!("{file}default_model = explicit\n");
+        assert_eq!(load(&[], &file).unwrap().default_model, "explicit");
+    }
+
+    #[test]
     fn api_key_env_names_the_var_holding_the_key() {
-        let file = "base_url = x\nmodel = m\napi_key_env = MY_KEY\n";
+        let file = "base_url = x\ndefault_model = m\napi_key_env = MY_KEY\n";
         assert_eq!(load(&[("MY_KEY", "k")], file).unwrap().api_key, "k");
         // MRPIP_API_KEY still wins.
         let env = [("MY_KEY", "k"), ("MRPIP_API_KEY", "direct")];
@@ -550,13 +585,21 @@ mod tests {
         );
         // The env var form works without a file entry.
         let env = [("MRPIP_API_KEY_ENV", "MY_KEY"), ("MY_KEY", "k")];
-        assert_eq!(load(&env, "base_url = x\nmodel = m").unwrap().api_key, "k");
+        assert_eq!(
+            load(&env, "base_url = x\ndefault_model = m")
+                .unwrap()
+                .api_key,
+            "k"
+        );
     }
 
     #[test]
     fn bad_file_lines_are_reported_by_number_without_echoing_them() {
         for (text, error) in [
-            ("model = m\nsk-secret-key", ConfigError::FileSyntax(2)),
+            (
+                "default_model = m\nsk-secret-key",
+                ConfigError::FileSyntax(2),
+            ),
             ("\nsk-secret = key", ConfigError::FileUnknownKey(2)),
             ("API_KEY = sk-secret", ConfigError::FileUnknownKey(1)),
         ] {

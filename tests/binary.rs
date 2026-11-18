@@ -996,9 +996,9 @@ async fn model_lists_the_providers_models_or_notes_why_not() {
 }
 
 /// #87: the config file is reread between turns when it changes. The mock
-/// server edits it during each request: a new `model` applies to the next
+/// server edits it during each request: a new `default_model` applies to the next
 /// turn, a broken edit warns and keeps the old settings, and an edit that
-/// leaves `model` alone doesn't undo a `/model` choice.
+/// leaves `default_model` alone doesn't undo a `/model` choice.
 #[tokio::test]
 async fn config_edits_apply_between_turns() {
     use serde_json::{Value, json};
@@ -1014,14 +1014,14 @@ async fn config_edits_apply_between_turns() {
     let scratch = Scratch::new(&server.uri());
     let config = scratch.0.join(".mrpip/config");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(&config, "model = a\n").unwrap();
+    fs::write(&config, "default_model = a\n").unwrap();
     fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
     let path = config.clone();
     let requests = AtomicUsize::new(0);
     Mock::given(method("POST"))
         .respond_with(move |_: &wiremock::Request| {
             let n = requests.fetch_add(1, Ordering::SeqCst);
-            let edit = ["model = b\n", "model b\n", "model = b\nprice.b = 1 2\n"];
+            let edit = ["default_model = b\n", "default_model b\n", "default_model = b\nprice.b = 1 2\n"];
             if let Some(text) = edit.get(n) {
                 fs::write(&path, text).unwrap();
                 // Coarse mtimes could hide a quick edit; move it on explicitly.
@@ -1065,7 +1065,7 @@ async fn config_edits_apply_between_turns() {
     let errors = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "{errors}");
     for expected in [
-        "config: model is now b",
+        "config: default_model is now b",
         "config: ~/.mrpip/config line 1: expected `key = value`; keeping the previous settings",
         "config: prices updated",
         "model is now c",
@@ -1080,10 +1080,17 @@ async fn config_edits_apply_between_turns() {
         .map(|request| request.body_json::<Value>().unwrap()["model"].clone())
         .collect();
     assert_eq!(models, ["a", "b", "b", "c"]);
+    assert_eq!(
+        fs::read_to_string(config).unwrap(),
+        "default_model = b\nprice.b = 1 2\n"
+    );
     let log = fs::read_dir(home.join(".mrpip/sessions"))
         .unwrap()
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect::<String>();
-    assert!(log.contains(r#"{"applied":{"model":"b"},"ts":"#), "{log}");
+    assert!(
+        log.contains(r#"{"applied":{"default_model":"b"},"ts":"#),
+        "{log}"
+    );
     assert!(log.contains(r#"{"applied":{"prices":true},"ts":"#), "{log}");
 }
