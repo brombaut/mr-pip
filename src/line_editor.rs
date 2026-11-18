@@ -271,6 +271,10 @@ pub struct Editor {
     /// Styling for the start of the line in the box (#81): how many
     /// characters, then the codes that turn the style on and off.
     pub mark: (usize, &'static str, &'static str),
+    /// Dim "ghost" text drawn after the line when the cursor is at its end
+    /// (#89), then the codes that turn its style on and off. Never part of
+    /// the line.
+    pub ghost: (String, &'static str, &'static str),
     /// The last thing that happened was a Ctrl-C: the next one exits (#79).
     leaving: bool,
 }
@@ -387,6 +391,11 @@ impl Editor {
         self.box_at.as_ref().map_or(0, |(above, _, _)| above.len())
     }
 
+    /// The ghost text shows: there is some, and the cursor is at the end.
+    pub fn shows_ghost(&self) -> bool {
+        !self.ghost.0.is_empty() && self.cursor == self.line.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.line.is_empty()
     }
@@ -475,6 +484,13 @@ impl Editor {
             column = 0;
         }
         let (row, cursor_column) = at.unwrap_or((rows.len(), column));
+        if self.shows_ghost() {
+            // Only what fits the row: it must not wrap. The cursor goes back
+            // by column below, so the ghost never moves it.
+            let (text, on, off) = &self.ghost;
+            let fits: String = text.chars().take(width - column).collect();
+            write!(out, "{on}{fits}{off}")?;
+        }
         write!(out, "\n{bottom}")?;
         let last = rows.len() + bottom.matches('\n').count() + 1;
         write!(out, "\x1b[{}A\r", last - row)?;
@@ -801,6 +817,33 @@ mod tests {
             String::from_utf8(screen).unwrap(),
             "\r\x1b[JT\n> </ab> cd\nB\x1b[1A\r\x1b[8C"
         );
+    }
+
+    #[test]
+    fn ghost_text_shows_after_the_line_only_at_its_end_and_never_moves_the_cursor() {
+        let mut editor = Editor::default();
+        typed(&mut editor, "/mo");
+        editor.ghost = ("del".into(), "<", ">");
+        let mut screen = Vec::new();
+        editor.draw_box(&mut screen, "T", "> ", 2, 80, "B").unwrap();
+        assert_eq!(
+            String::from_utf8(screen).unwrap(),
+            "\r\x1b[JT\n> /mo<del>\nB\x1b[1A\r\x1b[5C"
+        );
+        // Cut to what fits the row.
+        let mut screen = Vec::new();
+        editor.draw_box(&mut screen, "T", "> ", 2, 6, "B").unwrap();
+        assert!(String::from_utf8(screen).unwrap().contains("> /mo<d>\n"));
+        editor.key(Key::Left);
+        assert!(!editor.shows_ghost());
+        let mut screen = Vec::new();
+        editor.draw_box(&mut screen, "T", "> ", 2, 80, "B").unwrap();
+        assert!(!String::from_utf8(screen).unwrap().contains("del"));
+        editor.key(Key::End);
+        let Edit::Submit(line) = editor.key(Key::Enter) else {
+            panic!()
+        };
+        assert_eq!(line, "/mo");
     }
 
     #[test]

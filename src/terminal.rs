@@ -80,7 +80,8 @@ fn box_hint(editor: &Editor, usual: &str) -> String {
     if editor.leaving() {
         return LEAVING_HINT.into();
     }
-    if names.is_empty() {
+    // The ghost text already shows the only match (#89).
+    if names.is_empty() || (names.len() == 1 && editor.shows_ghost()) {
         return usual.into();
     }
     // ponytail: the bar drops a hint that doesn't fit, so only the first few.
@@ -120,6 +121,13 @@ fn draw_box(
     (above, hint): (&str, &str),
 ) -> io::Result<()> {
     let (width, mut rule) = (width(), rule(style, width()));
+    // The rest of the first command Tab would insert, dim after the cursor (#89).
+    let text = editor.text();
+    let ghost = match chat::completions(&text).first() {
+        Some(name) if style.color => name[text.len() - 1..].to_owned(),
+        _ => String::new(),
+    };
+    editor.ghost = (ghost, style.paint(DIM), style.paint(RESET));
     let bar = status_bar(style, items, &box_hint(editor, hint), width);
     let bottom = format!("{rule}\n{bar}");
     if !above.is_empty() {
@@ -851,6 +859,13 @@ mod tests {
             assert!(matches!(edit(&mut editor, Key::Tab), Edit::Continue));
             assert_eq!(editor.text(), text);
         }
+        // The only match shows as ghost text, so the bar drops it (#89); with
+        // others it keeps listing them.
+        editor.set("/mod");
+        editor.ghost = ("el".into(), "", "");
+        assert_eq!(box_hint(&editor, IDLE_HINT), IDLE_HINT);
+        editor.set("/m");
+        assert_eq!(box_hint(&editor, IDLE_HINT), "tab: /model /memory");
     }
 
     #[tokio::test]
