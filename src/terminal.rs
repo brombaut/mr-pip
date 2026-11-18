@@ -342,7 +342,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 let found = match &workspace {
                     Some(workspace) => skills::find(workspace, home.as_deref(), name),
                     None => Err(
-                        "skills need tools (they live in the workspace and ~/.mrpip/skills)".into(),
+                        "skills need tools (they live in the workspace and ~/.agents/skills)"
+                            .into(),
                     ),
                 };
                 match found {

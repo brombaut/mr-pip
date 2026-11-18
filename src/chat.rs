@@ -1456,7 +1456,7 @@ pub async fn command<C: ModelClient>(
                 Path::new(workspace),
                 std::env::var_os("HOME").map(PathBuf::from).as_deref(),
             ),
-            None => "skills need tools (they live in the workspace and ~/.mrpip/skills)".into(),
+            None => "skills need tools (they live in the workspace and ~/.agents/skills)".into(),
         }),
         Command::Memory => {
             let home = std::env::var_os("HOME").map(PathBuf::from);

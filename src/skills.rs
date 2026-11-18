@@ -1,7 +1,7 @@
 //! Skills (#83): reusable instructions for one kind of task, each a directory
 //! holding a `SKILL.md` with `name` and `description` frontmatter (the common
-//! Agent Skills format). Found in `.mrpip/skills/` in the workspace, then
-//! `~/.mrpip/skills/`; on a name in both, the project's wins, even when it is
+//! Agent Skills format). Found in `.agents/skills/` in the workspace, then
+//! `~/.agents/skills/`; on a name in both, the project's wins, even when it is
 //! broken, so a broken skill is never swapped for another. The model sees only
 //! names and descriptions and loads a body with the `skill` tool; `/skill
 //! <name>` sends one with your message. A skill is text: it adds no tools and
@@ -29,7 +29,7 @@ pub struct Skill {
 
 /// Every skill directory found, by name, each a skill or why it is broken.
 pub fn discover(workspace: &Path, home: Option<&Path>) -> BTreeMap<String, Result<Skill, String>> {
-    let roots = [Some(workspace), home].map(|root| root.map(|root| root.join(".mrpip/skills")));
+    let roots = [Some(workspace), home].map(|root| root.map(|root| root.join(".agents/skills")));
     let mut found = BTreeMap::new();
     for root in roots.into_iter().flatten() {
         for (name, skill) in read_root(&root) {
@@ -146,7 +146,7 @@ pub fn find(workspace: &Path, home: Option<&Path>, name: &str) -> Result<Skill, 
 pub fn listing(workspace: &Path, home: Option<&Path>) -> String {
     let found = discover(workspace, home);
     if found.is_empty() {
-        return "no skills found (add <name>/SKILL.md under .mrpip/skills/ in the repo or ~/.mrpip/skills/)".into();
+        return "no skills found (add <name>/SKILL.md under .agents/skills/ in the repo or ~/.agents/skills/)".into();
     }
     let lines: Vec<String> = found
         .values()
@@ -234,8 +234,8 @@ mod tests {
     use std::fs::{create_dir_all, write};
 
     fn skill(root: &Path, dir: &str, text: &str) {
-        create_dir_all(root.join(".mrpip/skills").join(dir)).unwrap();
-        write(root.join(".mrpip/skills").join(dir).join("SKILL.md"), text).unwrap();
+        create_dir_all(root.join(".agents/skills").join(dir)).unwrap();
+        write(root.join(".agents/skills").join(dir).join("SKILL.md"), text).unwrap();
     }
 
     #[test]
@@ -275,8 +275,8 @@ mod tests {
         );
         // A symlinked skill directory is not followed.
         std::os::unix::fs::symlink(
-            home.join(".mrpip/skills/release"),
-            repo.join(".mrpip/skills/linked"),
+            home.join(".agents/skills/release"),
+            repo.join(".agents/skills/linked"),
         )
         .unwrap();
 

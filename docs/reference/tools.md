@@ -267,8 +267,8 @@ Run `git diff`, read each changed file in full, then ...
 
 | Where | Scope |
 |---|---|
-| `.mrpip/skills/<name>/SKILL.md` in the workspace | `project`; wins over a user skill of the same name |
-| `~/.mrpip/skills/<name>/SKILL.md` | `user`, every project |
+| `.agents/skills/<name>/SKILL.md` in the workspace | `project`; wins over a user skill of the same name |
+| `~/.agents/skills/<name>/SKILL.md` | `user`, every project |
 
 - `name` must match the directory name: lowercase letters, digits and hyphens,
   at most 64. `description` is one line. Both are required; the rest of the
