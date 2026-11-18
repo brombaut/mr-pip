@@ -65,21 +65,11 @@ impl Style {
         if self.color { code } else { "" }
     }
 
-    /// A tool input's value inside a dim line: undimmed, so what actually runs
-    /// (the command, path or URL) reads apart from the labels around it.
-    fn value(&self, text: &str) -> String {
-        if self.color {
-            format!("{UNDIM}{text}{DIM}")
-        } else {
-            text.to_owned()
-        }
-    }
-
-    /// A fixed label inside a dim line: undimmed and colored, then back to dim.
+    /// A fixed label with a foreground hue, preserving the line's intensity.
     /// Never for untrusted text; without color it is the word unchanged.
     fn keyword(&self, hue: &str, word: &str) -> String {
         if self.color {
-            format!("\x1b[22;{hue}m{word}\x1b[39;2m")
+            format!("\x1b[{hue}m{word}\x1b[39m")
         } else {
             word.to_owned()
         }
@@ -618,7 +608,21 @@ pub(crate) fn display_event(
             AgentEvent::Crew(..) | AgentEvent::Transcript(_) => None,
         };
         if let Some(line) = line {
-            writeln!(errors, "verbose: {}", display_text(&line))?;
+            let dim = match &event {
+                AgentEvent::Tool(ToolEvent::Requested(_)) => true,
+                AgentEvent::Tool(ToolEvent::Finished(_, outcome)) => !matches!(
+                    outcome,
+                    ToolOutcome::Failed { .. } | ToolOutcome::Error { .. }
+                ),
+                _ => false,
+            };
+            writeln!(
+                errors,
+                "{}verbose: {}{}",
+                if dim { style.paint(DIM) } else { "" },
+                display_text(&line),
+                if dim { style.paint(RESET) } else { "" }
+            )?;
         }
     }
     match event {
@@ -682,10 +686,10 @@ pub(crate) fn display_event(
                             value.push('…');
                         }
                         let value = serde_json::Value::String(value).to_string();
-                        write!(errors, " {key}={}", style.value(&value))?;
+                        write!(errors, " {key}={value}")?;
                     }
                     Some(value @ (serde_json::Value::Bool(_) | serde_json::Value::Number(_))) => {
-                        write!(errors, " {key}={}", style.value(&value.to_string()))?;
+                        write!(errors, " {key}={value}")?;
                     }
                     None if call.name == "list_files"
                         && input.as_ref().is_some_and(|v| v.is_object()) =>
@@ -709,7 +713,13 @@ pub(crate) fn display_event(
             errors.flush()
         }
         AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
-            write!(errors, "{}", style.paint(DIM))?;
+            let prominent = matches!(
+                outcome,
+                ToolOutcome::Failed { .. } | ToolOutcome::Error { .. }
+            );
+            if !prominent {
+                write!(errors, "{}", style.paint(DIM))?;
+            }
             if style.tty {
                 write!(errors, "    ")?;
             }
@@ -1230,6 +1240,45 @@ mod tests {
         assert!(!loud.contains("private-reply-text"));
         // The normal lines still appear alongside.
         assert!(loud.contains("tool: bash command=\"echo a"));
+
+        let error = ToolOutcome::Error {
+            message: "private-error".into(),
+        };
+        let mut colored = Vec::new();
+        let verbose_color = Style {
+            verbose: true,
+            color: true,
+            ..Style::default()
+        };
+        for event in [
+            AgentEvent::Tool(ToolEvent::Requested(&call)),
+            AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)),
+            AgentEvent::Tool(ToolEvent::Finished(&call, &error)),
+        ] {
+            display_event(event, verbose_color, &mut out, &mut colored).unwrap();
+        }
+        let colored = String::from_utf8(colored).unwrap();
+        let verbose: Vec<_> = colored
+            .lines()
+            .filter(|line| line.contains("verbose: "))
+            .collect();
+        assert_eq!(verbose.len(), 3, "{colored:?}");
+        assert!(
+            verbose[0].starts_with("\x1b[2mverbose: tool input "),
+            "{verbose:?}"
+        );
+        assert!(verbose[0].ends_with("\x1b[0m"), "{verbose:?}");
+        assert!(
+            verbose[1].starts_with("\x1b[2mverbose: tool output "),
+            "{verbose:?}"
+        );
+        assert!(verbose[1].ends_with("\x1b[0m"), "{verbose:?}");
+        let error_line = verbose[2].trim_start_matches(RESET);
+        assert!(
+            error_line.starts_with("verbose: tool output "),
+            "{verbose:?}"
+        );
+        assert!(!error_line.starts_with("\x1b[2m"), "{verbose:?}");
     }
 
     #[test]
@@ -1300,28 +1349,45 @@ mod tests {
         let colored = lines(Style { color: true, ..tty });
         assert!(!colored.contains("private-"), "{colored:?}");
         for line in [
-            "\x1b[2m  ⎿ tool: \x1b[22;38;5;208mbash\x1b[39;2m command=\x1b[22m\"shown-command\"\x1b[2m\x1b[0m\n",
-            "result: \x1b[22;38;5;180mok\x1b[39;2m (exit_code=0)\n",
-            "result: \x1b[22;38;5;196mfailed\x1b[39;2m (exit_code=2)\n",
-            "\x1b[22;38;5;196merror\x1b[39;2m: tool failed (details withheld)\n",
-            "result: \x1b[22;38;5;211mrejected\x1b[39;2m (details withheld)\n",
-            "result: \x1b[22;38;5;211minterrupted\x1b[39;2m (side_effects_uncertain=true)\n",
-            "result: \x1b[22;38;5;211mcancelled; not executed\x1b[39;2m (side_effects_uncertain=false)\n",
-            "tool: \x1b[22;38;5;211m[unrecognized tool]\x1b[39;2m inputs=[redacted]",
+            "\x1b[2m  ⎿ tool: \x1b[38;5;208mbash\x1b[39m command=\"shown-command\"\x1b[0m\n",
+            "\x1b[2m    result: \x1b[38;5;180mok\x1b[39m (exit_code=0)\n",
+            "    result: \x1b[38;5;196mfailed\x1b[39m (exit_code=2)\n",
+            "    \x1b[38;5;196merror\x1b[39m: tool failed (details withheld)\n",
+            "\x1b[2m    result: \x1b[38;5;211mrejected\x1b[39m (details withheld)\n",
+            "\x1b[2m    result: \x1b[38;5;211minterrupted\x1b[39m (side_effects_uncertain=true)\n",
+            "\x1b[2m    result: \x1b[38;5;211mcancelled; not executed\x1b[39m (side_effects_uncertain=false)\n",
+            "\x1b[2m  ⎿ tool: \x1b[38;5;211m[unrecognized tool]\x1b[39m inputs=[redacted]",
         ] {
             assert!(colored.contains(line), "{line:?} not in {colored:?}");
         }
+        let failed = colored
+            .lines()
+            .find(|line| line.contains("failed"))
+            .unwrap()
+            .trim_start_matches(RESET);
+        assert!(failed.starts_with("    result: "), "{failed:?}");
+        assert!(
+            !failed.starts_with(DIM),
+            "failed result unexpectedly dimmed"
+        );
+        let error = colored
+            .lines()
+            .find(|line| line.contains("tool failed (details withheld)"))
+            .unwrap()
+            .trim_start_matches(RESET);
+        assert!(error.starts_with("    "), "{error:?}");
+        assert!(!error.starts_with(DIM), "error unexpectedly dimmed");
         // Color adds escapes and nothing else: the text is the plain text.
         let mut stripped = colored.clone();
         for code in [
-            "\x1b[22;38;5;208m",
-            "\x1b[22;38;5;180m",
-            "\x1b[22;38;5;196m",
-            "\x1b[22;38;5;211m",
+            "\x1b[38;5;208m",
+            "\x1b[38;5;180m",
+            "\x1b[38;5;196m",
+            "\x1b[38;5;211m",
         ] {
             stripped = stripped.replace(code, "");
         }
-        let stripped = stripped.replace("\x1b[39;2m", "").replace(UNDIM, "");
+        let stripped = stripped.replace("\x1b[39m", "");
         assert_eq!(stripped.replace("\x1b[2m", "").replace(RESET, ""), plain);
     }
 
