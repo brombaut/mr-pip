@@ -148,7 +148,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/new` (`/clear`) | Start a fresh session with empty history. |
 | `/resume [id]` | Switch to a saved session (the newest one if no id is given). |
 | `/sessions` | List the 10 newest saved sessions. |
-| `/model [id]` | Show the model, or switch to another one. |
+| `/model [id]` | Show the model and the provider's model list, or switch to another one. |
 | `/config` | Show the active settings (never the API key). |
 | `/usage` | Show this session's turns, requests, tokens and cost. |
 | `/tools` | List the tools, whether each asks first, and this session's calls. |

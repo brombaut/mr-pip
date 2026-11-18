@@ -28,6 +28,11 @@ pub trait ModelClient {
         }
     }
 
+    /// The provider's model IDs, for `/model` (#88).
+    fn models(&self) -> impl Future<Output = Result<Vec<String>, ApiError>> {
+        async { Err(ApiError::Configuration("this client has no model list")) }
+    }
+
     /// What the agent calls: `create`, or `create_with_tools` given a
     /// registry, with the reply's text passed to `text` as it arrives (#62).
     /// Clients that cannot stream report nothing; the reply is the same.
@@ -49,6 +54,10 @@ pub trait ModelClient {
 impl ModelClient for AnthropicClient {
     async fn create(&self, request: &Request) -> Result<Response, ApiError> {
         AnthropicClient::create(self, request).await
+    }
+
+    async fn models(&self) -> Result<Vec<String>, ApiError> {
+        AnthropicClient::models(self).await
     }
 }
 
@@ -158,6 +167,11 @@ impl<C: ModelClient> Agent<C> {
 
     pub fn model(&self) -> &str {
         &self.request.model
+    }
+
+    /// What the provider offers, not necessarily what the account can use.
+    pub async fn models(&self) -> Result<Vec<String>, ApiError> {
+        self.client.models().await
     }
 
     /// Used from the next request on (#44).

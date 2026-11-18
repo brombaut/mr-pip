@@ -157,33 +157,68 @@ impl Endpoint {
             .send()
             .await
             .map_err(ApiError::Transport)?;
-        let status = response.status();
-        let request_id = ["x-request-id", "request-id"]
-            .iter()
-            .find_map(|name| response.headers().get(*name)?.to_str().ok())
-            .map(str::to_owned);
-        if status.is_success() {
-            return Ok(response);
-        }
-        let body = response.bytes().await.map_err(ApiError::Transport)?;
-        let (error_type, message) = match serde_json::from_slice::<ErrorEnvelope>(&body) {
-            Ok(ErrorEnvelope { error }) => {
-                // ApiError has one classification slot; retain both when supplied.
-                let kind = match (error.error_type, error.code) {
-                    (Some(kind), Some(code)) if kind != code => Some(format!("{kind} ({code})")),
-                    (kind, code) => kind.or(code),
-                };
-                (kind, error.message)
-            }
-            Err(_) => (None, "server returned a non-API error response".into()),
-        };
-        Err(ApiError::Http {
-            status,
-            request_id,
-            error_type,
-            message,
-        })
+        checked(response).await
     }
+
+    /// The provider's model IDs (#88): one GET to `models` beside this
+    /// endpoint, with the same credential. Both protocols answer
+    /// `{"data": [{"id": ...}]}`.
+    /// ponytail: first page only; Anthropic pages at 20. Follow `has_more` if that bites.
+    pub(crate) async fn models(&self) -> Result<Vec<String>, ApiError> {
+        #[derive(Deserialize)]
+        struct List {
+            data: Vec<Listed>,
+        }
+        #[derive(Deserialize)]
+        struct Listed {
+            id: String,
+        }
+        let mut url = self.url.clone();
+        url.path_segments_mut()
+            .map_err(|_| ApiError::Configuration("base URL cannot have a models path"))?
+            .pop()
+            .push("models");
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(ApiError::Transport)?;
+        let body = checked(response).await?.bytes().await;
+        let list: List = serde_json::from_slice(&body.map_err(ApiError::Transport)?)
+            .map_err(ApiError::MalformedResponse)?;
+        Ok(list.data.into_iter().map(|model| model.id).collect())
+    }
+}
+
+/// A successful response as it is; any other status becomes `ApiError::Http`.
+async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ApiError> {
+    let status = response.status();
+    let request_id = ["x-request-id", "request-id"]
+        .iter()
+        .find_map(|name| response.headers().get(*name)?.to_str().ok())
+        .map(str::to_owned);
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.bytes().await.map_err(ApiError::Transport)?;
+    let (error_type, message) = match serde_json::from_slice::<ErrorEnvelope>(&body) {
+        Ok(ErrorEnvelope { error }) => {
+            // ApiError has one classification slot; retain both when supplied.
+            let kind = match (error.error_type, error.code) {
+                (Some(kind), Some(code)) if kind != code => Some(format!("{kind} ({code})")),
+                (kind, code) => kind.or(code),
+            };
+            (kind, error.message)
+        }
+        Err(_) => (None, "server returned a non-API error response".into()),
+    };
+    Err(ApiError::Http {
+        status,
+        request_id,
+        error_type,
+        message,
+    })
 }
 
 /// Both protocols' error body: Anthropic sends `type`, OpenAI `type` and/or `code`.
@@ -226,6 +261,10 @@ impl AnthropicClient {
     pub async fn create(&self, request: &Request) -> Result<Response, ApiError> {
         let reply: AnthropicReply = self.0.post(&anthropic_body(request)?).await?;
         reply.into_response()
+    }
+
+    pub async fn models(&self) -> Result<Vec<String>, ApiError> {
+        self.0.models().await
     }
 }
 

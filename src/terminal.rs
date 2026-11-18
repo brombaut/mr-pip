@@ -318,11 +318,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     ..
                 } = options;
                 let help = matches!(command, chat::Command::Help);
-                let shown = match chat::command(agent, session, stats, settings, &line, command)? {
-                    Ok(text) if help => help_text(style, &text),
-                    Ok(text) => display_text(&text),
-                    Err(error) => display_text(&format!("error: {error}")),
-                };
+                let shown =
+                    match chat::command(agent, session, stats, settings, &line, command).await? {
+                        Ok(text) if help => help_text(style, &text),
+                        Ok(text) => display_text(&text),
+                        Err(error) => display_text(&format!("error: {error}")),
+                    };
                 writeln!(errors, "{shown}")?;
                 errors.flush()?;
                 continue;

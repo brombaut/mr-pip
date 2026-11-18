@@ -154,6 +154,10 @@ impl ModelClient for ResponsesClient {
         let tools = registry.map_or(Vec::new(), |registry| self.tools(registry));
         self.post(request, &tools, text).await
     }
+
+    async fn models(&self) -> Result<Vec<String>, ApiError> {
+        self.endpoint.models().await
+    }
 }
 
 fn request_body(request: &Request, tools: &[Value]) -> Result<Value, ApiError> {

@@ -933,3 +933,64 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     );
     assert!(shown.contains("NOTHING is checked"), "{shown}");
 }
+
+/// #88: `/model` lists what `GET {base_url}/models` returns, with each
+/// protocol's auth, marking the current model; a 404 is a note, and the chat
+/// goes on.
+#[tokio::test]
+async fn model_lists_the_providers_models_or_notes_why_not() {
+    use serde_json::json;
+    use std::{io::Write, process::Stdio};
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{header, method, path},
+    };
+    for (api, auth) in [
+        ("responses", ("authorization", "Bearer test-key")),
+        ("anthropic", ("x-api-key", "test-key")),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .and(header(auth.0, auth.1))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"data": [{"id": "auto", "object": "model"}, {"id": "other"}]}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let missing = MockServer::start().await;
+        for base in [server.uri(), missing.uri()] {
+            let scratch = Scratch::new(&format!("{base}/v1"));
+            let output = tokio::task::spawn_blocking(move || {
+                let mut child = scratch
+                    .command()
+                    .env("MRPIP_API", api)
+                    .arg("--no-tools")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(b"/model\n/model m2\n")
+                    .unwrap();
+                child.wait_with_output().unwrap()
+            })
+            .await
+            .unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert!(output.status.success(), "{errors}");
+            let expected = if base == server.uri() {
+                "model auto\n* auto\n  other\n"
+            } else {
+                "model auto\ncouldn't list models: model API HTTP 404"
+            };
+            assert!(errors.contains(expected), "{api}: {errors}");
+            assert!(errors.contains("model is now m2"), "{api}: {errors}");
+        }
+    }
+}

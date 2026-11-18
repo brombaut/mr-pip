@@ -1076,7 +1076,7 @@ const HELP: &str = "\
 /new               start a fresh session (alias /clear)
 /resume [id|last]  switch to a saved session (default: last)
 /sessions          list recent saved sessions
-/model [id]        show the model, or switch it from the next turn on
+/model [id]        show the model and the provider's list, or switch from the next turn on
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
 /tools             show the tools, their limits and this session's calls
@@ -1172,7 +1172,7 @@ pub fn resume(id: &str, settings: &Value) -> Result<Resumed, Box<dyn std::error:
 
 /// Run a command between turns. `Ok(Err(text))` is a failed command to show;
 /// `Err` is a failed session log write, which stops the chat like in a turn.
-pub fn command<C: ModelClient>(
+pub async fn command<C: ModelClient>(
     agent: &mut Agent<C>,
     session: &mut Option<Session>,
     stats: &mut Stats,
@@ -1235,7 +1235,18 @@ pub fn command<C: ModelClient>(
                 }
             })
             .map_err(|error| error.to_string()),
-        Command::Model(None) => Ok(format!("model {}", agent.model())),
+        // Fetched every time; a failure is a note, not an error (#88).
+        Command::Model(None) => {
+            let current = agent.model();
+            let list = match agent.models().await {
+                Ok(ids) => ids
+                    .iter()
+                    .map(|id| format!("\n{} {id}", if id == current { "*" } else { " " }))
+                    .collect(),
+                Err(error) => format!("\ncouldn't list models: {error}"),
+            };
+            Ok(format!("model {current}{list}"))
+        }
         Command::Model(Some(model)) => {
             agent.set_model(model);
             settings["model"] = model.into();
