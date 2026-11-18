@@ -5,7 +5,7 @@
 //! the same ones.
 use crate::agent::{Agent, AgentEvent, ModelClient};
 use crate::api::{ApiError, Cost, Response, Usage};
-use crate::config::Prices;
+use crate::config::{self, ConfigFile, Prices};
 use crate::session::{Resumed, Session};
 use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
 use serde_json::{Value, json};
@@ -293,6 +293,11 @@ impl Stats {
             prices,
             ..Self::default()
         }
+    }
+
+    /// Rates for requests from now on (#87); logged costs stay as charged.
+    pub fn set_prices(&mut self, prices: Prices) {
+        self.prices = prices;
     }
 
     /// A fresh session's stats with the same prices (`/new`).
@@ -1154,6 +1159,126 @@ pub fn parse(line: &str) -> Line<'_> {
             "unknown command /{name}; see /help (start with // to send a message that begins with /)"
         )),
     }
+}
+
+/// `~/.mrpip/config` as last read, so it can be reread when it changes (#87).
+pub struct Reload {
+    modified: Option<std::time::SystemTime>,
+    file: ConfigFile,
+}
+
+/// What a reload can change live: the models and prices. The rest is fixed
+/// for the run (the client, tools, sessions), so a change there is only noted.
+const RESTART_ONLY: [&str; 8] = [
+    "api",
+    "base_url",
+    "api_key",
+    "api_key_env",
+    "max_tokens",
+    "sessions",
+    "context_window",
+    "web_search",
+];
+const ROLES: [&str; 5] = ["socks", "mittens", "garfield", "cheshire", "summarize"];
+
+impl Reload {
+    /// `file` is what the session started with.
+    pub fn new(file: ConfigFile) -> Self {
+        Self {
+            modified: config::modified(),
+            file,
+        }
+    }
+
+    /// Before each line: reread the file if its mtime moved, and apply what
+    /// changed. Lines to show come back; a bad edit is a warning, and the
+    /// previous settings stay. `Err` is a failed session log write.
+    pub fn check<C: ModelClient>(
+        &mut self,
+        agent: &mut Agent<C>,
+        settings: &mut Value,
+        stats: &mut Stats,
+        session: Option<&Session>,
+    ) -> io::Result<Vec<String>> {
+        let modified = config::modified();
+        if modified == self.modified {
+            return Ok(Vec::new());
+        }
+        self.modified = modified;
+        match ConfigFile::load() {
+            Ok(file) => {
+                let file = std::mem::replace(&mut self.file, file);
+                apply(&file, &self.file, agent, settings, stats, session)
+            }
+            Err(error) => Ok(vec![format!(
+                "config: {error}; keeping the previous settings"
+            )]),
+        }
+    }
+}
+
+/// Only settings whose value changed between `old` and `new` are applied, so
+/// an edit elsewhere in the file never undoes a `/model` choice.
+fn apply<C: ModelClient>(
+    old: &ConfigFile,
+    new: &ConfigFile,
+    agent: &mut Agent<C>,
+    settings: &mut Value,
+    stats: &mut Stats,
+    session: Option<&Session>,
+) -> io::Result<Vec<String>> {
+    let changed = |key: &str| {
+        let value = config::setting(new, key);
+        (value != config::setting(old, key)).then_some(value)
+    };
+    let (mut lines, mut applied) = (Vec::new(), serde_json::Map::new());
+    match changed("model") {
+        Some(Some(model)) if !model.chars().any(char::is_whitespace) => {
+            lines.push(format!("config: model is now {model}"));
+            agent.set_model(&model);
+            settings["model"] = model.clone().into();
+            applied.insert("model".into(), model.into());
+        }
+        Some(Some(_)) => lines.push(format!(
+            "config: model must not contain whitespace; keeping {}",
+            agent.model()
+        )),
+        // Removed: keep the model in use.
+        Some(None) | None => {}
+    }
+    for role in ROLES {
+        let key = format!("model.{role}");
+        if let Some(model) = changed(&key) {
+            lines.push(format!(
+                "config: {key} is now {}",
+                model.as_deref().unwrap_or("the session's model")
+            ));
+            match role {
+                "summarize" => agent.set_summarize_model(model.clone()),
+                _ => agent.set_role_model(role, model.clone()),
+            }
+            applied.insert(key, model.into());
+        }
+    }
+    if old.prices() != new.prices() {
+        lines.push("config: prices updated".into());
+        stats.set_prices(new.prices().clone());
+        applied.insert("prices".into(), true.into());
+    }
+    let fixed: Vec<&str> = RESTART_ONLY
+        .into_iter()
+        .filter(|key| changed(key).is_some())
+        .collect();
+    if !fixed.is_empty() {
+        lines.push(format!(
+            "config: {} changed; restart mrpip to apply",
+            fixed.join(", ")
+        ));
+    }
+    if let Some(session) = session.filter(|_| !applied.is_empty()) {
+        session.record("config", json!({ "applied": applied }))?;
+    }
+    Ok(lines)
 }
 
 /// Open a saved session for this chat: same api, and tools if it used them.

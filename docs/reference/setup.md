@@ -56,6 +56,21 @@ fragment. `.env` files are ignored by Git but are **not** loaded by the
 application. During development, `cargo run --locked -- <flags>` runs the same
 binary from the checkout.
 
+### Editing the config mid-session (#87)
+
+Before each line you enter, mrpip checks whether `~/.mrpip/config` has changed
+(its mtime) and rereads it if so. These settings apply from the next turn on:
+`model`, `model.<crew>`, `model.summarize` and the `price.*` lines. The others
+(`api`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
+`web_search`) are fixed for the run, so changing one only prints a note to
+restart. An env var still wins over the file.
+
+Only settings whose value changed in the file are applied. Editing a price line
+doesn't undo a model you picked with `/model`, but changing `model` itself does.
+Removing a model setting keeps the model in use. A broken edit (bad syntax,
+permissions) prints a warning and the previous settings stay. Each applied
+change is logged as a `config` line in the session log.
+
 `context_window` is an optional positive decimal token count used by `/usage`
 and the terminal status bar to show context fullness. It does not change the
 provider's limit, reserve tokens, or trigger automatic compaction; use `/compact`

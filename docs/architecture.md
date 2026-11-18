@@ -49,7 +49,7 @@ Startup is a straight line, ordered so that authority is fixed before anything t
 
 | # | Step | What happens |
 | --- | --- | --- |
-| 1 | **Arguments, then settings** | Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The config file can hold the API key, so it is refused if other users can read it. |
+| 1 | **Arguments, then settings** | Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The config file can hold the API key, so it is refused if other users can read it. The chat loop rereads it when its mtime changes, and applies only the model and price settings live (#87). |
 | 2 | **Tools and their authority** | If tools are on (the default with the Responses protocol), the registry is built and each tool is registered against the workspace. The workspace directory is opened and *pinned* once: the file tools hold that open directory for the life of the process instead of re-resolving a path on every call. The approval channel is created here too, and handed to the tools as their only way to ask the user anything. |
 | 3 | **Credentials** | Only now are the endpoint, key and model required and checked. |
 | 4 | **Session** | A new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)). The log's first line is the active settings, never the key. |

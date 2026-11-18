@@ -37,6 +37,8 @@ pub struct ChatOptions {
     /// a second in a row exits; during a turn one still interrupts and exits.
     /// Without it (pipes, tests) `shutdown` alone ends the chat.
     pub interrupts: Option<Signal>,
+    /// Rereads `~/.mrpip/config` between turns when it changes (#87).
+    pub reload: Option<chat::Reload>,
 }
 
 /// Status bar hints (#53), by what keys do right now.
@@ -299,6 +301,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             continue;
         }
         editor.remember(&line);
+        if let Some(reload) = &mut options.reload {
+            let session = options.session.as_ref();
+            for note in reload.check(agent, &mut options.settings, &mut options.stats, session)? {
+                writeln!(errors, "{}", display_text(&note))?;
+            }
+        }
         let ask = match chat::parse(&line) {
             Line::Message(text) => Ask::Message(text),
             Line::Compact => Ask::Compact,

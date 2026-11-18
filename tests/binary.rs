@@ -994,3 +994,96 @@ async fn model_lists_the_providers_models_or_notes_why_not() {
         }
     }
 }
+
+/// #87: the config file is reread between turns when it changes. The mock
+/// server edits it during each request: a new `model` applies to the next
+/// turn, a broken edit warns and keeps the old settings, and an edit that
+/// leaves `model` alone doesn't undo a `/model` choice.
+#[tokio::test]
+async fn config_edits_apply_between_turns() {
+    use serde_json::{Value, json};
+    use std::{
+        io::Write,
+        os::unix::fs::PermissionsExt,
+        process::Stdio,
+        sync::atomic::AtomicUsize,
+        time::{Duration, SystemTime},
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    let scratch = Scratch::new(&server.uri());
+    let config = scratch.0.join(".mrpip/config");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "model = a\n").unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    let path = config.clone();
+    let requests = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = requests.fetch_add(1, Ordering::SeqCst);
+            let edit = ["model = b\n", "model b\n", "model = b\nprice.b = 1 2\n"];
+            if let Some(text) = edit.get(n) {
+                fs::write(&path, text).unwrap();
+                // Coarse mtimes could hide a quick edit; move it on explicitly.
+                let later = SystemTime::now() + Duration::from_secs(n as u64 + 10);
+                fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(later)
+                    .unwrap();
+            }
+            let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"OK"}]});
+            ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"x", "output":[text], "usage":{"input_tokens":1,"output_tokens":1}}))
+        })
+        .mount(&server)
+        .await;
+    let home = scratch.0.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = scratch
+            .command()
+            .env_remove("MRPIP_MODEL")
+            .env("MRPIP_SESSIONS", "on")
+            .arg("--no-tools")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"one\ntwo\nthree\n/model c\nfour\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        (output, scratch)
+    })
+    .await
+    .unwrap();
+    let (output, _scratch) = output;
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{errors}");
+    for expected in [
+        "config: model is now b",
+        "config: ~/.mrpip/config line 1: expected `key = value`; keeping the previous settings",
+        "config: prices updated",
+        "model is now c",
+    ] {
+        assert!(errors.contains(expected), "{expected}: {errors}");
+    }
+    let models: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.body_json::<Value>().unwrap()["model"].clone())
+        .collect();
+    assert_eq!(models, ["a", "b", "b", "c"]);
+    let log = fs::read_dir(home.join(".mrpip/sessions"))
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert!(log.contains(r#"{"applied":{"model":"b"},"ts":"#), "{log}");
+    assert!(log.contains(r#"{"applied":{"prices":true},"ts":"#), "{log}");
+}

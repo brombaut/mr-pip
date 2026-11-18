@@ -35,10 +35,10 @@ pub type Prices = Vec<(String, [f64; 4])>;
 
 impl ConfigFile {
     pub fn load() -> Result<Self, ConfigError> {
-        let Some(home) = env::var_os("HOME").filter(|home| !home.is_empty()) else {
+        let Some(path) = path() else {
             return Ok(Self::default());
         };
-        let mut file = match fs::File::open(std::path::Path::new(&home).join(".mrpip/config")) {
+        let mut file = match fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self::default());
@@ -61,7 +61,7 @@ impl ConfigFile {
     }
 
     /// `key = value` lines; `#` comments; values may be wrapped in double quotes.
-    fn parse(text: &str) -> Result<Self, ConfigError> {
+    pub(crate) fn parse(text: &str) -> Result<Self, ConfigError> {
         let (mut settings, mut prices) = (HashMap::new(), Vec::new());
         for (index, line) in text.lines().enumerate() {
             let line = line.trim();
@@ -93,6 +93,17 @@ impl ConfigFile {
     pub fn prices(&self) -> &Prices {
         &self.1
     }
+}
+
+fn path() -> Option<std::path::PathBuf> {
+    let home = env::var_os("HOME").filter(|home| !home.is_empty())?;
+    Some(std::path::Path::new(&home).join(".mrpip/config"))
+}
+
+/// When the file last changed, to reload it between turns (#87); `None`
+/// when it is absent.
+pub fn modified() -> Option<std::time::SystemTime> {
+    fs::metadata(path()?).ok()?.modified().ok()
 }
 
 /// `input output [cached [cache_write]]`; cached and cache_write default to input.
@@ -149,11 +160,16 @@ pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
     }
 }
 
+/// One setting as `lookup` resolves it: env var first, then the file.
+pub fn setting(file: &ConfigFile, key: &str) -> Option<String> {
+    lookup(&|name| env::var(name).ok(), file, key)
+}
+
 /// The model for a crew member or for `/compact` (#76): `model.socks`,
 /// `model.mittens`, `model.garfield`, `model.cheshire`, `model.summarize`.
 /// Unset means the session's `model`.
 pub fn role_model(file: &ConfigFile, role: &str) -> Option<String> {
-    lookup(&|name| env::var(name).ok(), file, &format!("model.{role}"))
+    setting(file, &format!("model.{role}"))
 }
 
 /// Web search: `off` (default), `local` (our own `web_search` tool, any

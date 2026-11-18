@@ -133,6 +133,14 @@ impl<C: ModelClient> Agent<C> {
         self.crew = crew;
     }
 
+    /// A crew member's model from the next delegation on (#87); `None`: the
+    /// orchestrator's. No such member (tools off): nothing to change.
+    pub fn set_role_model(&mut self, name: &str, model: Option<String>) {
+        if let Some(role) = self.crew.iter_mut().find(|role| role.name == name) {
+            role.model = model;
+        }
+    }
+
     pub fn set_summarize_model(&mut self, model: Option<String>) {
         self.summarize = model;
     }

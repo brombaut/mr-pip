@@ -256,6 +256,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `assistant_text` | `text` shown between tool rounds |
 | `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
 | `command` | `text`: the slash command as typed (#44); `/new` and `/resume` then switch to another file |
+| `config` | `applied`: the settings a mid-session edit of `~/.mrpip/config` changed (#87), e.g. `{"model": "gpt-5"}`; a crew model set back to the session's is `null`; `"prices": true` when the price lines changed |
 | `approval` | `action` shown at the prompt, `decision` (`approved`, `denied`, `cancelled`, `unavailable`), `by` (`user`, `--purr` or `--dangerously-purr`) |
 | `tool_result` | `name`, `call_id`, `outcome` (pair with its `tool_call` for duration) |
 | `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `items`: the history this turn committed, as Responses items |

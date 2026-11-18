@@ -44,6 +44,8 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
               price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
+Edits to ~/.mrpip/config apply from the next turn for model, model.<crew>, model.summarize and price.*;
+  the others need a restart.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
 Tools are on by default: read_file, list_files, code_search, bash, edit_file, web_fetch, remember and delegate (responses API; Linux kernel 5.6+).
@@ -318,7 +320,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut agent = Agent::new(client, config.model, max_tokens);
             agent.set_instructions(chat::system_prompt(None, &session::today()));
             agent.set_history(history);
-            run_chat(agent, &mut prompts, style, session, settings, stats).await
+            run_chat(agent, &mut prompts, style, session, settings, stats, file).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?
@@ -377,7 +379,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             agent.set_summarize_model(role_model(&file, "summarize"));
             agent.set_instructions(prompt);
             agent.set_history(history);
-            run_chat(agent, &mut prompts, style, session, settings, stats).await
+            run_chat(agent, &mut prompts, style, session, settings, stats, file).await
         }
     }
 }
@@ -389,6 +391,7 @@ async fn run_chat<C: ModelClient>(
     session: Option<Session>,
     settings: serde_json::Value,
     stats: Stats,
+    file: ConfigFile,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
@@ -421,6 +424,7 @@ async fn run_chat<C: ModelClient>(
         settings,
         stats,
         interrupts,
+        reload: Some(chat::Reload::new(file)),
     };
     run_chat_with_prompts(
         &mut agent,
