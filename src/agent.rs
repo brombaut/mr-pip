@@ -151,7 +151,10 @@ impl<C: ModelClient> Agent<C> {
     pub fn route_again(&mut self) -> bool {
         self.router
             .as_mut()
-            .map(|router| router.auto = true)
+            .map(|router| {
+                router.auto = true;
+                router.last = None;
+            })
             .is_some()
     }
 
