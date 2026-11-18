@@ -1,0 +1,1 @@
+Load the instructions of one of the user's skills, listed by name under Skills in your instructions, without confirmation. Call it when a skill fits the request, before you start the work, then follow what it says. A skill adds no tools and changes no approvals.

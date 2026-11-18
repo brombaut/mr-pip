@@ -16,6 +16,7 @@ use mr_pip::{
     render::{Style, banner, short_path},
     responses::ResponsesClient,
     session::{self, Session},
+    skills::register_skill,
     terminal::{ChatOptions, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
     web_fetch::register_web_fetch,
@@ -71,7 +72,7 @@ By default every bash command, file edit and web fetch is shown and happens only
 --help, -h: print this help and exit.
 --version, -V: print the version and exit.
 A flag's value may also be written --flag=value.
-In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /memory, /compact, /exit).";
+In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /memory, /skill, /compact, /exit).";
 
 #[derive(Debug, Default, PartialEq)]
 struct Options {
@@ -187,6 +188,11 @@ fn registry<'a>(
                 register_remember(&mut registry, std::env::var_os("HOME").map(Into::into))?
             }
             "delegate" => register_delegate(&mut registry)?,
+            "skill" => register_skill(
+                &mut registry,
+                workspace,
+                std::env::var_os("HOME").map(Into::into),
+            )?,
             _ => return Err("unknown tool name"),
         }
     }
@@ -233,13 +239,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Without tools there is nothing to approve.
         let approve = options.approve.unwrap_or("ask");
         let search = (web_search == "local").then_some("web_search");
+        // Only with a skill to load (#83); its list is in the system prompt.
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let skill =
+            (!mr_pip::skills::names(&workspace, home.as_deref()).is_empty()).then_some("skill");
         let registry = registry(
             &workspace,
             READ_ONLY
                 .iter()
                 .chain(&["bash", "edit_file", "remember", "delegate"])
                 .copied()
-                .chain(search),
+                .chain(search)
+                .chain(skill),
         )?;
         Some((
             registry,
@@ -345,7 +356,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     workspace,
                     home.as_deref().map(std::path::Path::new),
                 );
-                prompt = prompt + &environment + &instructions;
+                let skills = mr_pip::skills::prompt_section(
+                    workspace,
+                    home.as_deref().map(std::path::Path::new),
+                );
+                prompt = prompt + &environment + &instructions + &skills;
                 // The crew (#76). What each may do is the tools it is given.
                 let search = (settings["web_search"] == "local").then_some("web_search");
                 let read_only = || READ_ONLY.iter().copied().chain(search);

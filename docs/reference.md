@@ -13,7 +13,7 @@ Every session is saved and can be resumed (see [Saved sessions](reference/chat.m
 | Page | Covers |
 | --- | --- |
 | [Setup, flags and settings](reference/setup.md) | Build and install, `~/.mrpip/config` and `MRPIP_*` variables, the flags, `--verbose`. |
-| [Tools](reference/tools.md) | The workspace boundary, tool plumbing, and each tool: `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `web_search`, `remember`, and the crew's `delegate`. |
+| [Tools](reference/tools.md) | The workspace boundary, tool plumbing, and each tool: `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `web_search`, `remember`, `skill` and skills, and the crew's `delegate`. |
 | [Approvals](reference/approvals.md) | The approval prompt, `--purr` and `--dangerously-purr`, and exactly what the `--purr` guard asks about. |
 | [Chat, display and sessions](reference/chat.md) | Terminal behavior, keys, slash commands, `/compact`, streamed replies, tool lines and credential redaction, the session log format and resume. |
 | [How things were verified](reference/verification.md) | Offline tests and the live smoke scripts. |

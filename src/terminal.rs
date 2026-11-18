@@ -11,6 +11,7 @@ use crate::render::{
     short_path, status_bar, width,
 };
 use crate::session::Session;
+use crate::skills;
 use crate::tools::{Approval, Cancellation, ToolEvent};
 use serde_json::Value;
 use std::cell::Cell;
@@ -18,7 +19,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tokio::signal::unix::Signal;
 use tokio::sync::mpsc::{self, Receiver};
@@ -76,7 +77,7 @@ fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [Str
 /// What the status bar suggests under the input box: the commands Tab would
 /// complete (#80), the first being the one it inserts, or the `usual` hint.
 fn box_hint(editor: &Editor, usual: &str) -> String {
-    let names = chat::completions(&editor.text());
+    let names = chat::completions(&editor.text(), &editor.skills);
     if editor.leaving() {
         return LEAVING_HINT.into();
     }
@@ -88,7 +89,8 @@ fn box_hint(editor: &Editor, usual: &str) -> String {
     let shown: Vec<_> = names
         .iter()
         .take(4)
-        .map(|name| format!("/{name}"))
+        // `/model`, or a skill's bare name after `/skill `.
+        .map(|name| name.rsplit(' ').next().unwrap_or(name))
         .collect();
     let more = if names.len() > shown.len() {
         " …"
@@ -102,9 +104,9 @@ fn box_hint(editor: &Editor, usual: &str) -> String {
 /// a space after it ready for arguments; with no suggestion it does nothing.
 fn edit(editor: &mut Editor, key: Key) -> Edit {
     if key == Key::Tab
-        && let Some(name) = chat::completions(&editor.text()).first()
+        && let Some(line) = chat::completions(&editor.text(), &editor.skills).first()
     {
-        editor.set(&format!("/{name} "));
+        editor.set(&format!("{line} "));
     }
     editor.key(key)
 }
@@ -123,8 +125,8 @@ fn draw_box(
     let (width, mut rule) = (width(), rule(style, width()));
     // The rest of the first command Tab would insert, dim after the cursor (#89).
     let text = editor.text();
-    let ghost = match chat::completions(&text).first() {
-        Some(name) if style.color => name[text.len() - 1..].to_owned(),
+    let ghost = match chat::completions(&text, &editor.skills).first() {
+        Some(line) if style.color => line[text.len()..].to_owned(),
         _ => String::new(),
     };
     editor.ghost = (ghost, style.paint(DIM), style.paint(RESET));
@@ -220,6 +222,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
     };
     // Keystrokes (a terminal) are edited here; whole lines (pipes) pass through.
     let mut editor = Editor::default();
+    let workspace = options.settings["workspace"].as_str().map(PathBuf::from);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
     // Messages entered while a turn ran (#82), oldest first. Each starts by
     // itself when the turn before it ends. Approval prompts never read it.
     let mut queue: VecDeque<String> = VecDeque::new();
@@ -234,6 +238,10 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 writeln!(output)?;
             }
             editor.forget_screen();
+            // Read fresh, so a skill added mid-session completes too.
+            if let Some(workspace) = &workspace {
+                editor.skills = skills::names(workspace, home.as_deref());
+            }
             match &queued {
                 // No box: the queued message is shown as if just entered.
                 Some(line) => echo(&editor, output, &prompt, line)?,
@@ -319,8 +327,28 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 writeln!(errors, "{}", display_text(&note))?;
             }
         }
+        let skill_message;
         let ask = match chat::parse(&line) {
             Line::Message(text) => Ask::Message(text),
+            Line::Skill(name, task) => {
+                let found = match &workspace {
+                    Some(workspace) => skills::find(workspace, home.as_deref(), name),
+                    None => Err(
+                        "skills need tools (they live in the workspace and ~/.mrpip/skills)".into(),
+                    ),
+                };
+                match found {
+                    Ok(skill) => {
+                        skill_message = skills::message(&skill, task);
+                        Ask::Message(&skill_message)
+                    }
+                    Err(error) => {
+                        writeln!(errors, "error: {}", display_text(&error))?;
+                        errors.flush()?;
+                        continue;
+                    }
+                }
+            }
             Line::Compact => Ask::Compact,
             Line::Exit => {
                 // A terminal already ended the line on Enter, as after EOF.

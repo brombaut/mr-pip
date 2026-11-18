@@ -1058,6 +1058,8 @@ pub enum Line<'a> {
     Command(Command<'a>),
     /// Summarize history in its place (#46); runs like a turn.
     Compact,
+    /// `/skill <name> [task]` (#83): send the skill's instructions and the task.
+    Skill(&'a str, &'a str),
     Exit,
     /// Unknown command or wrong arguments: show it, send nothing.
     Invalid(String),
@@ -1074,6 +1076,8 @@ pub enum Command<'a> {
     Usage,
     Tools,
     Memory,
+    /// `/skill` alone: list the skills found.
+    Skills,
 }
 
 const HELP: &str = "\
@@ -1086,14 +1090,15 @@ const HELP: &str = "\
 /usage             show this session's token use and cost
 /tools             show the tools, their limits and this session's calls
 /memory            show the instruction files loaded as memory, with their scope
+/skill [name] [task]  list skills, or send one's instructions with a task
 /compact           replace the history with a summary of it, to free context
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.";
 
 /// Every command name, aliases too, in `/help` order.
-pub const COMMANDS: [&str; 13] = [
+pub const COMMANDS: [&str; 14] = [
     "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "tools", "memory",
-    "compact", "exit", "quit",
+    "skill", "compact", "exit", "quit",
 ];
 
 /// How many leading characters of `line` are a known `/command` (#81), for the
@@ -1111,18 +1116,31 @@ pub fn command_len(line: &str) -> usize {
     }
 }
 
-/// The commands that would finish what is typed (#80), in `/help` order:
-/// `line` is a `/` and the start of a name, nothing more. Empty for ordinary
-/// text, `//`, a name already complete, or anything after the name.
-pub fn completions(line: &str) -> Vec<&'static str> {
+/// The lines Tab could make of what is typed (#80): a `/` and the start of
+/// a command name, in `/help` order, or `/skill ` and the start of one of
+/// `skills` (#83). Empty for ordinary text, `//`, a name already complete, or
+/// anything after the name.
+pub fn completions(line: &str, skills: &[String]) -> Vec<String> {
     let unfinished = |start: &str| !start.contains(|c: char| c == '/' || c.is_whitespace());
-    match line.strip_prefix('/') {
-        Some(start) if unfinished(start) => COMMANDS
-            .into_iter()
-            .filter(|name| name.starts_with(start) && *name != start)
-            .collect(),
-        _ => Vec::new(),
+    let Some(start) = line.strip_prefix('/') else {
+        return Vec::new();
+    };
+    let (names, prefix, start) = match start.strip_prefix("skill ") {
+        Some(start) => (
+            skills.iter().map(String::as_str).collect(),
+            "/skill ",
+            start,
+        ),
+        None => (COMMANDS.to_vec(), "/", start),
+    };
+    if !unfinished(start) {
+        return Vec::new();
     }
+    names
+        .into_iter()
+        .filter(|name| name.starts_with(start) && *name != start)
+        .map(|name| format!("{prefix}{name}"))
+        .collect()
 }
 
 pub fn parse(line: &str) -> Line<'_> {
@@ -1131,6 +1149,16 @@ pub fn parse(line: &str) -> Line<'_> {
     };
     if rest.starts_with('/') {
         return Line::Message(rest);
+    }
+    // The task after a skill's name is free text, newlines and all.
+    if let Some(args) = rest.strip_prefix("skill")
+        && (args.is_empty() || args.starts_with(char::is_whitespace))
+    {
+        return match args.trim().split_once(char::is_whitespace) {
+            _ if args.trim().is_empty() => Line::Command(Command::Skills),
+            Some((name, task)) => Line::Skill(name, task.trim()),
+            None => Line::Skill(args.trim(), ""),
+        };
     }
     let mut words = rest.split_whitespace();
     let name = words.next().unwrap_or("");
@@ -1395,6 +1423,13 @@ pub async fn command<C: ModelClient>(
         }
         Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),
         Command::Tools => Ok(stats.tools(agent, settings)),
+        Command::Skills => Ok(match settings["workspace"].as_str() {
+            Some(workspace) => crate::skills::listing(
+                Path::new(workspace),
+                std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+            ),
+            None => "skills need tools (they live in the workspace and ~/.mrpip/skills)".into(),
+        }),
         Command::Memory => {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let files = settings["workspace"]
@@ -1580,10 +1615,19 @@ mod tests {
 
     #[test]
     fn completions_are_only_for_an_unfinished_command_name() {
-        assert_eq!(completions("/co"), ["config", "compact"]);
-        assert_eq!(completions("/").len(), COMMANDS.len());
+        assert_eq!(completions("/co", &[]), ["/config", "/compact"]);
+        assert_eq!(completions("/", &[]).len(), COMMANDS.len());
+        let skills = ["review".to_owned(), "release".to_owned()];
+        assert_eq!(
+            completions("/skill re", &skills),
+            ["/skill review", "/skill release"]
+        );
+        assert_eq!(completions("/skill rev", &skills), ["/skill review"]);
+        for line in ["/skill review", "/skill review x", "/skill  re"] {
+            assert!(completions(line, &skills).is_empty(), "{line:?}");
+        }
         for line in ["/model", "/model m", "//co", " /co", "co", "/zz", ""] {
-            assert!(completions(line).is_empty(), "{line:?}");
+            assert!(completions(line, &[]).is_empty(), "{line:?}");
         }
     }
 
@@ -1604,6 +1648,13 @@ mod tests {
         assert_eq!(parse("/tools"), Line::Command(Command::Tools));
         assert_eq!(parse("/compact"), Line::Compact);
         assert_eq!(parse("/quit"), Line::Exit);
+        assert_eq!(parse("/skill "), Line::Command(Command::Skills));
+        assert_eq!(parse("/skill review"), Line::Skill("review", ""));
+        assert_eq!(
+            parse("/skill review main.rs\nand tests "),
+            Line::Skill("review", "main.rs\nand tests")
+        );
+        assert!(matches!(parse("/skills"), Line::Invalid(_)));
         for (line, start) in [
             ("/help me", "wrong arguments for /help"),
             ("/model a b", "wrong arguments for /model"),

@@ -275,6 +275,8 @@ pub struct Editor {
     /// (#89), then the codes that turn its style on and off. Never part of
     /// the line.
     pub ghost: (String, &'static str, &'static str),
+    /// Skill names Tab completes after `/skill ` (#83).
+    pub skills: Vec<String>,
     /// The last thing that happened was a Ctrl-C: the next one exits (#79).
     leaving: bool,
 }

@@ -14,6 +14,7 @@ pub mod remember;
 pub mod render;
 pub mod responses;
 pub mod session;
+pub mod skills;
 pub mod terminal;
 pub mod tools;
 pub mod web_fetch;

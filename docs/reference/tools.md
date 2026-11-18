@@ -252,6 +252,43 @@ There is no separate memory store: memory is the [project instruction files](#to
 - `/memory` lists each loaded instruction file with its path, scope and
   contents, read fresh from disk.
 
+## Skills: `/skill` and `skill` (#83)
+
+A skill is a set of instructions for one kind of task, kept in a directory
+with a `SKILL.md` (the common Agent Skills format):
+
+```markdown
+---
+name: review
+description: Review the current diff for bugs before a commit
+---
+Run `git diff`, read each changed file in full, then ...
+```
+
+| Where | Scope |
+|---|---|
+| `.mrpip/skills/<name>/SKILL.md` in the workspace | `project`; wins over a user skill of the same name |
+| `~/.mrpip/skills/<name>/SKILL.md` | `user`, every project |
+
+- `name` must match the directory name: lowercase letters, digits and hyphens,
+  at most 64. `description` is one line. Both are required; the rest of the
+  file is the instructions. `SKILL.md` is capped at 64 KiB.
+- A broken skill (no frontmatter, a missing field, a name that doesn't match,
+  a symlink) is reported, never used, and still shadows a user skill of the same
+  name, so `/skill <name>` errors instead of running a different skill.
+  Discovery opens every directory through the pinned workspace boundary and
+  follows no symlinks.
+- The system prompt lists each working skill's name and description, read at
+  startup; the model loads one with the read-only `skill` tool (no approval)
+  when it fits the task. The tool is only offered when a skill exists.
+- `/skill` lists the skills found, broken ones with why. `/skill <name> [task]`
+  sends the skill's instructions with your task as the message, read fresh from
+  disk; it goes into history like any message. Tab completes skill names after
+  `/skill `.
+- A skill is instructions only: it adds no tools and changes no approvals,
+  workspace limits or `--purr` rules. Project instructions (`AGENTS.md`) still
+  apply alongside it. Skills need tools; with `--no-tools` there are none.
+
 ## The crew: `delegate` (#76)
 
 Mr. Pip is the orchestrator: he talks to you and holds the plan. The `delegate`
