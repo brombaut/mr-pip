@@ -270,9 +270,18 @@ Run `git diff`, read each changed file in full, then ...
 | `.agents/skills/<name>/SKILL.md` in the workspace | `project`; wins over a user skill of the same name |
 | `~/.agents/skills/<name>/SKILL.md` | `user`, every project |
 
-- `name` must match the directory name: lowercase letters, digits and hyphens,
-  at most 64. `description` is one line. Both are required; the rest of the
-  file is the instructions. `SKILL.md` is capped at 64 KiB.
+- The format is the [Agent Skills spec](https://agentskills.io/specification),
+  shared with Codex, OpenCode and Claude Code. `name` must match the directory
+  name: 1 to 64 lowercase letters, digits and hyphens, no hyphen at either end
+  or two in a row. `description` is 1 to 1024 characters and may span lines
+  (plain, quoted, `>` or `|`); it is shown on one line. Other fields
+  (`license`, `compatibility`, `metadata`, `allowed-tools`) are ignored. The
+  rest of the file is the instructions. `SKILL.md` is capped at 64 KiB.
+- Files in a skill's folder (`scripts/`, `references/`, `assets/`) load with
+  the `skill` tool's `file` argument, relative to the folder, under the same
+  limits as `read_file` (64 KiB, UTF-8, no symlinks or `..`). That is the only
+  way in for a user skill, which lives outside the workspace. Running a
+  skill's scripts still goes through `bash` and its approvals.
 - A broken skill (no frontmatter, a missing field, a name that doesn't match,
   a symlink) is reported, never used, and still shadows a user skill of the same
   name, so `/skill <name>` errors instead of running a different skill.

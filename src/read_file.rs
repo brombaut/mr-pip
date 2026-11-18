@@ -17,7 +17,7 @@ struct Input {
     path: String,
 }
 
-fn read(root: &File, path: &str) -> ToolOutcome {
+pub(crate) fn read(root: &File, path: &str) -> ToolOutcome {
     if !valid_relative(path) {
         return ToolOutcome::error(
             "path must be a nonempty workspace-relative file path without '.' or '..' segments",

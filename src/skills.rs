@@ -7,8 +7,9 @@
 //! <name>` sends one with your message. A skill is text: it adds no tools and
 //! changes no approvals.
 use crate::{
+    read_file::read,
     tools::{ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{blocking, confined_open, pin, reopen_readable},
+    workspace::{blocking, confined_open, pin, reopen_readable, valid_relative},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -66,13 +67,18 @@ fn read_root(root: &Path) -> Vec<(String, Result<Skill, String>)> {
 
 fn read_skill(root: &std::fs::File, name: &str, path: PathBuf) -> Result<Skill, String> {
     let broken = |why: &str| Err(format!("{}: {why}", path.display()));
-    let valid_name = !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    // The spec's name: 1-64 of a-z, 0-9 and single inner hyphens.
+    let valid_name = name.len() <= 64
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        });
     if !valid_name {
-        return broken("a skill's directory name must be lowercase letters, digits and hyphens");
+        return broken(
+            "a skill's directory name must be lowercase letters, digits and single hyphens, not at either end",
+        );
     }
     let Ok(file) = confined_open(root, &Path::new(name).join("SKILL.md"), false) else {
         return broken("no readable SKILL.md (symlinks are not followed)");
@@ -95,31 +101,109 @@ fn read_skill(root: &std::fs::File, name: &str, path: PathBuf) -> Result<Skill, 
     let Some((front, body)) = frontmatter(&text) else {
         return broken("SKILL.md must start with --- frontmatter holding name and description");
     };
-    let field = |key: &str| {
-        front.lines().find_map(|line| {
-            let value = line.strip_prefix(key)?.strip_prefix(':')?.trim();
-            Some(value.trim_matches(|c| c == '"' || c == '\'').to_owned())
-        })
+    let (found, description) = match (field(front, "name"), field(front, "description")) {
+        (Ok(found), Ok(description)) => (found, description),
+        (Err(why), _) | (_, Err(why)) => return broken(&why),
     };
-    // ponytail: single-line values only; YAML block scalars (`>`, `|`) read as broken.
-    match (field("name"), field("description")) {
+    match (found, description) {
+        (None, _) => broken("frontmatter has no name"),
         (Some(found), _) if found != name => {
             broken(&format!("name is {found:?} but the directory is {name:?}"))
         }
-        (None, _) => broken("frontmatter has no name"),
         (_, None) => broken("frontmatter has no description"),
-        (_, Some(description))
-            if description.is_empty() || description == ">" || description == "|" =>
-        {
-            broken("description must be one nonempty line")
+        (_, Some(description)) if description.is_empty() || description.chars().count() > 1024 => {
+            broken("description must be 1 to 1024 characters")
         }
-        (Some(_), Some(description)) => Ok(Skill {
+        // One line for the listings and the system prompt.
+        (_, Some(description)) => Ok(Skill {
             name: name.to_owned(),
-            description,
+            description: description.split_whitespace().collect::<Vec<_>>().join(" "),
             path,
             body: body.trim().to_owned(),
         }),
     }
+}
+
+/// The top-level string `key` in YAML frontmatter: plain, quoted or a `|`/`>`
+/// block, over several lines. Err on an unclosed quote.
+// ponytail: the scalar forms skills use, not YAML; anchors, tags, flow
+// collections and block chomping are not read. A YAML crate if one bites.
+fn field(front: &str, key: &str) -> Result<Option<String>, String> {
+    let mut lines = front.lines().skip_while(|line| {
+        !line
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.starts_with(':'))
+    });
+    let Some(line) = lines.next() else {
+        return Ok(None);
+    };
+    let first = line[key.len() + 1..].trim();
+    let more: Vec<&str> = lines
+        .take_while(|line| line.trim().is_empty() || line.starts_with([' ', '\t']))
+        .collect();
+    let value = match first.chars().next() {
+        Some(block @ ('|' | '>')) => {
+            let indent = more
+                .iter()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| line.len() - line.trim_start().len())
+                .min()
+                .unwrap_or(0);
+            let body = more.iter().map(|line| line.get(indent..).unwrap_or(""));
+            if block == '|' {
+                body.collect::<Vec<_>>().join("\n").trim().to_owned()
+            } else {
+                fold(body)
+            }
+        }
+        Some(quote @ ('"' | '\'')) => unquote(&fold(std::iter::once(first).chain(more)), quote)
+            .ok_or(format!("{key} has an unclosed {quote}"))?,
+        _ => fold(
+            std::iter::once(first)
+                .chain(more)
+                .map(|line| line.split_once(" #").map_or(line, |(value, _)| value)),
+        ),
+    };
+    Ok(Some(value))
+}
+
+/// YAML line folding: lines join with a space, a blank line is a newline.
+fn fold<'a>(lines: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for line in lines.map(str::trim) {
+        if line.is_empty() {
+            out.push('\n');
+        } else {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push(' ');
+            }
+            out.push_str(line);
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// The text of a quoted scalar: `''` in single quotes, backslash escapes in
+/// double. None when the closing quote is missing.
+fn unquote(text: &str, quote: char) -> Option<String> {
+    let mut chars = text.strip_prefix(quote)?.chars().peekable();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' if quote == '\'' && chars.peek() == Some(&'\'') => {
+                chars.next();
+                out.push('\'');
+            }
+            '\\' if quote == '"' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            },
+            c if c == quote => return Some(out),
+            c => out.push(c),
+        }
+    }
+    None
 }
 
 /// (frontmatter, body) when the text starts with a `---` block.
@@ -189,7 +273,7 @@ pub fn message(skill: &Skill, task: &str) -> String {
         task => task,
     };
     format!(
-        "Use the skill {:?} ({}) for this. Its instructions:\n\n{}\n\nTask: {task}",
+        "Use the skill {:?} ({}) for this. Load files it mentions with the skill tool's `file`. Its instructions:\n\n{}\n\nTask: {task}",
         skill.name,
         skill.path.display(),
         skill.body
@@ -201,6 +285,26 @@ pub fn message(skill: &Skill, task: &str) -> String {
 struct Input {
     /// A skill name from the Skills list in your instructions.
     name: String,
+    /// A file in the skill's folder that its instructions mention, relative
+    /// to that folder (e.g. `references/guide.md`). Omit to load the
+    /// instructions themselves.
+    file: Option<String>,
+}
+
+/// A file inside the skill's folder, through the same checks as `read_file`.
+fn read_resource(skill: &Skill, file: &str) -> ToolOutcome {
+    if !valid_relative(file) {
+        return ToolOutcome::error(
+            "file must be a path inside the skill's folder, without '.' or '..' segments",
+        );
+    }
+    let Some(root) = skill.path.parent().and_then(Path::parent) else {
+        return ToolOutcome::error("cannot find the skill's folder");
+    };
+    match pin(root) {
+        Ok(root) => read(&root, &format!("{}/{file}", skill.name)),
+        Err(error) => ToolOutcome::error(error),
+    }
 }
 
 /// Read-only: loads a skill's instructions, fresh from disk.
@@ -216,11 +320,14 @@ pub fn register_skill(
         move |input, context: ToolContext| {
             let (workspace, home) = (workspace.clone(), home.clone());
             async move {
-                blocking(&context, move || match find(&workspace, home.as_deref(), &input.name) {
-                    Ok(skill) => ToolOutcome::Success {
-                        output: json!({"name": skill.name, "path": skill.path, "instructions": skill.body}),
-                    },
-                    Err(error) => ToolOutcome::error(error),
+                blocking(&context, move || {
+                    match (find(&workspace, home.as_deref(), &input.name), input.file) {
+                        (Ok(skill), Some(file)) => read_resource(&skill, &file),
+                        (Ok(skill), None) => ToolOutcome::Success {
+                            output: json!({"name": skill.name, "path": skill.path, "instructions": skill.body}),
+                        },
+                        (Err(error), _) => ToolOutcome::error(error),
+                    }
                 })
                 .await
             }
@@ -321,6 +428,74 @@ mod tests {
         let message = message(&find(&repo, Some(&home), "review").unwrap(), " main.rs ");
         assert!(message.starts_with("Use the skill \"review\" ("));
         assert!(message.ends_with("Read the diff.\n\nTask: main.rs"));
+
+        // Files in the skill's folder load through the tool; nothing outside it.
+        let review = find(&repo, Some(&home), "review").unwrap();
+        create_dir_all(repo.join(".agents/skills/review/references")).unwrap();
+        write(
+            repo.join(".agents/skills/review/references/guide.md"),
+            "be kind",
+        )
+        .unwrap();
+        write(repo.join(".agents/skills/secret.txt"), "no").unwrap();
+        let content = |outcome: ToolOutcome| match outcome {
+            ToolOutcome::Success { output } => Ok(output["content"].as_str().unwrap().to_owned()),
+            _ => Err(()),
+        };
+        assert_eq!(
+            content(read_resource(&review, "references/guide.md")),
+            Ok("be kind".into())
+        );
+        assert!(content(read_resource(&review, "../secret.txt")).is_err());
+        assert!(content(read_resource(&review, "/etc/passwd")).is_err());
+        assert!(content(read_resource(&review, "missing.md")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_the_frontmatter_forms_skills_use() {
+        let front = "name: x\ndescription: >\n  Folded over\n  two lines.\n\n  Then a paragraph.\nliteral: |\n  a\n   b\nplain: one\n  two # comment\ndouble: \"say \\\"hi\\\"\n  there\"\nsingle: 'it''s'\nopen: \"oops\nmetadata:\n  description: nested\n";
+        let get = |key| field(front, key);
+        assert_eq!(
+            get("description"),
+            Ok(Some("Folded over two lines.\nThen a paragraph.".into()))
+        );
+        assert_eq!(get("literal"), Ok(Some("a\n b".into())));
+        assert_eq!(get("plain"), Ok(Some("one two".into())));
+        assert_eq!(get("double"), Ok(Some("say \"hi\" there".into())));
+        assert_eq!(get("single"), Ok(Some("it's".into())));
+        assert!(get("open").is_err());
+        assert_eq!(get("missing"), Ok(None));
+        // `names:` is not `name:`, and an indented key belongs to its parent.
+        assert_eq!(field("names: a\n  name: b", "name"), Ok(None));
+    }
+
+    #[test]
+    fn checks_names_and_descriptions_against_the_spec() {
+        let dir = std::env::temp_dir().join(format!("mrpip-skill-spec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let long = "x".repeat(1025);
+        for (name, description) in [
+            ("ok", "fine"),
+            ("-lead", "x"),
+            ("trail-", "x"),
+            ("dou--ble", "x"),
+            ("long", &*long),
+            ("empty", "''"),
+        ] {
+            skill(
+                &dir,
+                name,
+                &format!("---\nname: {name}\ndescription: {description}\n---\n"),
+            );
+        }
+        let found = discover(&dir, None);
+        let broken: Vec<&str> = found
+            .iter()
+            .filter(|(_, s)| s.is_err())
+            .map(|(n, _)| &**n)
+            .collect();
+        assert_eq!(broken, ["-lead", "dou--ble", "empty", "long", "trail-"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
