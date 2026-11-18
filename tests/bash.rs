@@ -352,6 +352,13 @@ async fn keystroke_input_approves_only_keys_typed_after_the_prompt() {
     let dir = workspace("keys-approve");
     let (_, errors) = session_in(&dir, "touch ran", &[], Answer::Line("y"), true).await;
     assert!(errors.contains("[y/N] y\x1b[K\n"), "{errors:?}");
+    // One header per action (#94): the approval block replaces the tool line.
+    assert!(
+        errors.contains("Approval needed · bash\n  | bash in "),
+        "{errors:?}"
+    );
+    assert!(!errors.contains("tool: bash"), "{errors:?}");
+    assert!(!errors.contains("confirm:"), "{errors:?}");
     assert!(dir.join("ran").exists());
     let dir = workspace("keys-deny");
     session_in(&dir, "touch ran", &[], Answer::Line("yy"), true).await;

@@ -6,9 +6,9 @@ use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::guard::guard;
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    ASK, CLEAR_LIVE, COMMAND, DIM, PLAIN, RESET, ReplyStream, SPINNER, Style, USER, approval_rule,
-    display_event, display_text, help_text, live_prompt, prompt_text, rule, running_label,
-    short_path, status_bar, width,
+    ASK, CLEAR_LIVE, CLEAR_SCREEN, COMMAND, DIM, PLAIN, RESET, ReplyStream, SPINNER, Style, USER,
+    approval_heading, banner, display_event, display_text, help_text, live_prompt, prompt_text,
+    rule, running_label, short_path, status_bar, width,
 };
 use crate::session::Session;
 use crate::skills;
@@ -40,6 +40,39 @@ pub struct ChatOptions {
     pub interrupts: Option<Signal>,
     /// Rereads `~/.mrpip/config` between turns when it changes (#87).
     pub reload: Option<chat::Reload>,
+    /// The start screen's info lines; when set, `/new` clears the screen and
+    /// redraws it with the new session (#95). Empty off a terminal.
+    pub banner: Vec<String>,
+}
+
+/// The start screen's info after `/new`: the session line names the new
+/// session (a resumed one included); the other lines are as at startup.
+fn fresh_banner(info: &[String], session: Option<&str>) -> Vec<String> {
+    let line = |line: &String| match session {
+        Some(id) if line.starts_with("session ") || line.starts_with("resumed ") => {
+            format!("session    {id}")
+        }
+        _ => line.clone(),
+    };
+    info.iter().map(line).collect()
+}
+
+/// How long a tool's line is held back (#94) before it prints anyway.
+const HOLD: Duration = Duration::from_millis(300);
+
+/// A tool's `tool:` line, held back on a terminal (#94): an approval prompt
+/// that follows shows the same action, so it replaces the line. Anything else
+/// printed first lets it out, as does the tool running past `HOLD`.
+type Held = RefCell<Option<(Instant, Vec<u8>)>>;
+
+fn release(held: &Held, errors: &mut impl Write) -> io::Result<()> {
+    match held.take() {
+        Some((_, line)) => {
+            errors.write_all(&line)?;
+            errors.flush()
+        }
+        None => Ok(()),
+    }
 }
 
 /// Status bar hints (#53), by what keys do right now.
@@ -375,12 +408,21 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     ..
                 } = options;
                 let help = matches!(command, chat::Command::Help);
-                let shown =
-                    match chat::command(agent, session, stats, settings, &line, command).await? {
-                        Ok(text) if help => help_text(style, &text),
-                        Ok(text) => display_text(&text),
-                        Err(error) => display_text(&format!("error: {error}")),
-                    };
+                let new = matches!(command, chat::Command::New);
+                let shown = match chat::command(agent, session, stats, settings, &line, command)
+                    .await?
+                {
+                    // A fresh start looks like one (#95): the banner, with
+                    // the new session, at the top of a cleared screen.
+                    Ok(_) if new && !options.banner.is_empty() => {
+                        let info =
+                            fresh_banner(&options.banner, session.as_ref().map(|s| s.id.as_str()));
+                        format!("{CLEAR_SCREEN}{}", banner(style.color, &info).trim_end())
+                    }
+                    Ok(text) if help => help_text(style, &text),
+                    Ok(text) => display_text(&text),
+                    Err(error) => display_text(&format!("error: {error}")),
+                };
                 writeln!(errors, "{shown}")?;
                 errors.flush()?;
                 continue;
@@ -413,6 +455,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         let mut ending = Ending::Normal;
         // The reply being received, drawn as it arrives (#62).
         let stream = RefCell::new(ReplyStream::default());
+        let held = Held::default();
         let turn = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
@@ -439,6 +482,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             spinner.set((false, spinner.get().1));
                             write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                         }
+                        release(&held, errors)?;
                         write!(output, "{text}")?;
                         output.flush()?;
                     }
@@ -462,6 +506,16 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 if shown && !quiet {
                     spinner.set((false, spinner.get().1));
                     write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
+                }
+                if quiet {
+                    return display_event(event, style, *output, *errors);
+                }
+                release(&held, errors)?;
+                if style.tty && matches!(event, AgentEvent::Tool(ToolEvent::Requested(_))) {
+                    let mut line = Vec::new();
+                    display_event(event, style, *output, &mut line)?;
+                    *held.borrow_mut() = Some((Instant::now(), line));
+                    return Ok(());
                 }
                 display_event(event, style, *output, *errors)
             };
@@ -537,6 +591,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                     spinner.set((false, spinner.get().1));
                                     write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                                 }
+                                release(&held, errors)?;
                                 let text = display_text(&line).replace('\n', "\n          ");
                                 writeln!(errors, "{}  queued: {text}{}", style.paint(DIM), style.paint(RESET))?;
                                 queue.push_back(line);
@@ -556,12 +611,23 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     _ = ticker.tick(), if style.tty && !interrupted => {
                         let (_, errors) = &mut *terminal.borrow_mut();
                         frame += 1;
+                        // A tool running a while shows what it is running.
+                        if held.borrow().as_ref().is_some_and(|(at, _)| at.elapsed() > HOLD) {
+                            if spinner.get().0 {
+                                spinner.set((false, spinner.get().1));
+                                write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
+                            }
+                            release(&held, errors)?;
+                        }
                         draw_live(&mut editor, errors, frame, queue.len())?;
                     }
                     Some(mut prompt) = prompts.recv() => {
                         if interrupted || prompt.is_closed() {
                             continue;
                         }
+                        // Tools run one at a time, so this asks about the held
+                        // line's action: the block below shows it instead (#94).
+                        held.take();
                         // --purr (#69): the guard's reason to ask about a bash command.
                         let flagged = match (auto, bash_command(&prompt.action)) {
                             (Some("--purr"), Some(command)) => guard(command),
@@ -603,11 +669,13 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             match text.rsplit_once('\n') {
-                                // The question line gets the bar under it, like the chat prompt.
+                                // The heading replaces `confirm:`; the question line gets the
+                                // bar under it, like the chat prompt.
                                 Some((head, question)) if style.tty => write!(
                                     errors,
-                                    "{}\n{head}\n{}",
-                                    approval_rule(style, width()),
+                                    "{}\n{}\n{}",
+                                    approval_heading(style, &prompt.action),
+                                    head.split_once('\n').map_or(head, |(_, action)| action),
                                     live_prompt("", question, &status_bar(style, &items, APPROVAL_HINT, width()))
                                 )?,
                                 _ => write!(errors, "{text}")?,
@@ -683,6 +751,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         if spinner.get().0 {
             write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
         }
+        release(&held, errors)?;
         let response = match outcome {
             Outcome::Cancelled { kept } => {
                 // The message goes back in the input line, replacing anything typed meanwhile.
@@ -766,6 +835,19 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clear_redraws_the_banner_with_the_new_session() {
+        let info: Vec<String> = ["Mr. Pip v1", "model      m", "resumed    old (3 items)"]
+            .map(String::from)
+            .into();
+        assert_eq!(
+            super::fresh_banner(&info, Some("new"))[1..],
+            ["model      m", "session    new"]
+        );
+        let off = ["session    not saved".to_string()];
+        assert_eq!(super::fresh_banner(&off, None), off);
+    }
+
     use super::*;
     use crate::api::{ApiError, Request, Response};
     use std::cell::{Cell, RefCell};

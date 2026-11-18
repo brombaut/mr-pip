@@ -23,7 +23,8 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   `context_window` set, how full the context is on the second, plus a hint for the keys that work right now. It's redrawn in place (and on resize) rather than printed, so
   scrollback only holds the conversation (#53). `NO_COLOR` (or `TERM=dumb`)
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output
-  is the plain text shown above, with no banner, spinner or footer (#39). The
+  is the plain text shown above, with no banner, spinner or footer (#39). On a
+  terminal the banner starts at the top of a cleared screen; scrollback is kept (#95). The
   approval prompt is only styled by tinting edit diff lines red and green.
 - On a terminal the input line is editable: Left/Right (Ctrl-B/F), Home/End
   (Ctrl-A/E), Backspace/Delete, Ctrl-U to clear, Up/Down (Ctrl-P/N) for this
@@ -74,7 +75,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | Command | Does |
   |---|---|
   | `/help` | list the commands |
-  | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on) |
+  | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on); on a terminal it clears the screen and redraws the banner |
   | `/resume [id\|last]` | switch to a saved session, with the same checks as `--resume` |
   | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
   | `/model [id]` | show the model and the provider's model list (`*` marks the current one), or switch it from the next request on. The list comes from `GET {base_url}/models` each time; it's what the provider offers, not necessarily what your account can use (Zen lists models that answer 403 when your workspace hasn't enabled them). If the provider has no list, you get the model and a note. `/model <id>` doesn't check the ID against the list. With the [router](setup.md#the-strongweak-router-85) on, `/model` also shows its last pick, and takes `auto`, `strong` or `weak` |

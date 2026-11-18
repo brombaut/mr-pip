@@ -18,9 +18,10 @@ payload can't hide behind a run of blank lines or padding. Tabs, control
 characters and invisible or direction-changing Unicode (zero-width and bidi
 controls) are shown as `�` (U+FFFD), and the prompt says so (#36).
 
-On a terminal the prompt opens with a full-width `── approval needed ──` line,
-and with color that line, `confirm:` and the question are bold gold, a color
-nothing else uses (#78). Also with color, the `  | ` gutter is dim, the tool's
+On a terminal a short `Approval needed · bash` heading (the tool's name)
+takes the place of `confirm:`, and the block replaces the tool's `tool:` line,
+so each action is shown once (#94). With color the heading (or `confirm:`) and
+the question are bold gold, a color nothing else uses (#78). Also with color, the `  | ` gutter is dim, the tool's
 name on the first line is orange and bash's fixed ` in <workspace>:` is dim, so
 the command, URL, path or diff is the brightest thing in the block. The same
 goes for an `auto-approved` block, whose header is dim, and on `tool:` lines

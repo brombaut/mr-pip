@@ -13,7 +13,7 @@ use mr_pip::{
     list_files::register_list_files,
     read_file::register_read_file,
     remember::register_remember,
-    render::{Style, banner, short_path},
+    render::{CLEAR_SCREEN, Style, banner, short_path},
     responses::ResponsesClient,
     session::{self, Session},
     skills::register_skill,
@@ -304,11 +304,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         (None, false) => None,
     };
     let style = Style::detect(options.verbose);
+    // The start screen, also redrawn by `/clear` (#95). Only on a terminal.
+    let mut info = Vec::new();
     if style.tty {
         let workspace = tools
             .as_ref()
             .map(|(_, context, _)| short_path(&context.workspace));
-        let mut info = vec![
+        info = vec![
             format!("Mr. Pip v{}", env!("CARGO_PKG_VERSION")),
             format!("model      {} ({api_name})", config.default_model),
             match workspace {
@@ -331,7 +333,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ => {}
         }
-        eprintln!("{}", banner(style.color, &info));
+        eprintln!("{CLEAR_SCREEN}{}", banner(style.color, &info));
     }
     match (config.api, tools) {
         (Api::Anthropic, _) => {
@@ -339,7 +341,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut agent = Agent::new(client, config.default_model, max_tokens);
             agent.set_instructions(chat::system_prompt(None, &session::today()));
             agent.set_history(history);
-            run_chat(agent, &mut prompts, style, session, settings, stats, file).await
+            run_chat(
+                agent,
+                &mut prompts,
+                style,
+                session,
+                settings,
+                stats,
+                file,
+                info,
+            )
+            .await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?
@@ -405,11 +417,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             agent.set_router(router);
             agent.set_instructions(prompt);
             agent.set_history(history);
-            run_chat(agent, &mut prompts, style, session, settings, stats, file).await
+            run_chat(
+                agent,
+                &mut prompts,
+                style,
+                session,
+                settings,
+                stats,
+                file,
+                info,
+            )
+            .await
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)] // the chat's pieces, each built in main
 async fn run_chat<C: ModelClient>(
     mut agent: Agent<C>,
     prompts: &mut Receiver<Prompt>,
@@ -418,6 +441,7 @@ async fn run_chat<C: ModelClient>(
     settings: serde_json::Value,
     stats: Stats,
     file: ConfigFile,
+    banner: Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
@@ -451,6 +475,7 @@ async fn run_chat<C: ModelClient>(
         stats,
         interrupts,
         reload: Some(chat::Reload::new(file)),
+        banner,
     };
     run_chat_with_prompts(
         &mut agent,

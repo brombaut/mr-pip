@@ -43,6 +43,9 @@ const WARN: &str = "38;5;211";
 /// top row of the live region (spinner or prompt, then the status bar), this
 /// removes the whole region so normal output can print in its place (#53).
 pub(crate) const CLEAR_LIVE: &str = "\r\x1b[J";
+/// Cursor to the top-left and erase the visible screen, leaving scrollback
+/// alone (no `3J`): the start screen draws from the first row (#95).
+pub const CLEAR_SCREEN: &str = "\x1b[H\x1b[2J";
 pub(crate) const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 impl Style {
@@ -197,16 +200,16 @@ pub(crate) fn rule(style: Style, width: usize) -> String {
     )
 }
 
-/// The line that opens an approval prompt on a terminal (#78): full width and
-/// labelled, so the prompt stands out without color too.
-pub(crate) fn approval_rule(style: Style, width: usize) -> String {
-    let label = "── approval needed ";
-    format!(
-        "{}{label}{}{}",
-        style.paint(ASK),
-        "─".repeat(width.saturating_sub(label.chars().count())),
-        style.paint(RESET)
-    )
+/// The line that opens an approval prompt on a terminal (#78, #94): labelled,
+/// so it stands out without color too, and short, so it never wraps. Only an
+/// allowlisted tool name is echoed.
+pub(crate) fn approval_heading(style: Style, action: &str) -> String {
+    let name = action.split([' ', ':']).next().unwrap_or_default();
+    let heading = match TOOLS.iter().any(|(tool, _)| *tool == name) {
+        true => format!("Approval needed · {name}"),
+        false => "Approval needed".into(),
+    };
+    format!("{}{heading}{}", style.paint(ASK), style.paint(RESET))
 }
 
 /// Draws a live region and leaves the cursor after `prompt`: `above` (empty,
@@ -955,8 +958,12 @@ mod tests {
         // An edit's path is part of the request, so it is not dimmed.
         assert!(colored.contains("\x1b[38;5;208medit_file\x1b[39m a.rs:\x1b[0m\n"));
         assert_eq!(
-            approval_rule(Style::default(), 24),
-            "── approval needed ─────"
+            approval_heading(Style::default(), "bash in /w:\nls"),
+            "Approval needed · bash"
+        );
+        assert_eq!(
+            approval_heading(Style::default(), "evil\u{1b}[2J:\nx"),
+            "Approval needed"
         );
     }
 
