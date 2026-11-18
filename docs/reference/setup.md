@@ -43,8 +43,8 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    name of an env var that already holds it (e.g. `api_key_env = ANTHROPIC_API_KEY`).
    Setting both is an error. `MRPIP_API_KEY` still wins over either.
    `base_url`, `api_key` (or `api_key_env`) and `model` are required; a missing or blank one is named
-   in a clear error with a nonzero exit. To use the local OpenCode router, set
-   `base_url = "http://127.0.0.1:8787/v1"` and `model = "auto"`.
+   in a clear error with a nonzero exit. For OpenCode Zen, set
+   `base_url = "https://opencode.ai/zen/v1"` and a Zen model ID such as `model = "gpt-5.5"`.
 5. Run `mrpip` from any directory.
 
 Each setting can also come from an env var, which wins over the file:
