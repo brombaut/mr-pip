@@ -13,6 +13,7 @@ pub mod redact;
 pub mod remember;
 pub mod render;
 pub mod responses;
+pub mod router;
 pub mod session;
 pub mod skills;
 pub mod terminal;

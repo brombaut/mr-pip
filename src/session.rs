@@ -166,6 +166,14 @@ impl Session {
             AgentEvent::Crew(name, inner) => return self.record_as(name, inner, cost),
             // A crew member's whole history: it is in no `turn` line.
             AgentEvent::Transcript(items) => ("transcript", json!({"items": items})),
+            AgentEvent::Route {
+                tier,
+                model,
+                reason,
+            } => (
+                "route",
+                json!({"tier": tier, "model": model, "reason": reason}),
+            ),
         };
         fields["agent"] = agent.into();
         self.record(kind, fields)

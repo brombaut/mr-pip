@@ -610,6 +610,11 @@ pub(crate) fn display_event(
                 "tool output {}",
                 json!({"call_id": call.call_id, "outcome": outcome})
             )),
+            AgentEvent::Route {
+                tier,
+                model,
+                reason,
+            } => Some(format!("route {tier} {model} ({reason})")),
             AgentEvent::Crew(..) | AgentEvent::Transcript(_) => None,
         };
         if let Some(line) = line {
@@ -621,7 +626,8 @@ pub(crate) fn display_event(
         AgentEvent::Request(_)
         | AgentEvent::Response(_)
         | AgentEvent::TextDelta(_)
-        | AgentEvent::Transcript(_) => Ok(()),
+        | AgentEvent::Transcript(_)
+        | AgentEvent::Route { .. } => Ok(()),
         // Of what a crew member does (#76), only its tool lines show, nested
         // under the delegation and named: `socks: read_file path="…"`.
         AgentEvent::Crew(name, inner) => {

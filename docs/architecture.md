@@ -124,7 +124,7 @@ The pieces of that, in order:
 | Stage | What happens |
 | --- | --- |
 | **Input** | The line is classified. A slash command runs locally between turns and never reaches the model; anything else is a message. `/compact` is the exception that behaves like a turn: it asks the model for a summary and replaces history with it. |
-| **Staging** | The agent does not touch history when a turn starts. It works on a staged copy with the user's message appended. |
+| **Staging** | The agent does not touch history when a turn starts. It works on a staged copy with the user's message appended. With the optional router (#85, `src/router.rs`), the agent first picks the turn's model from the message (and strips a `!strong`/`!weak` override); after each tool round it may move a weak turn to strong. The crew builds its own requests, so the router never touches them. |
 | **Inference** | One request, one reply, no automatic retry. The request carries the system prompt, the full staged history, and the declaration of every registered tool. |
 | **Reading the reply** | The reply is a list of items. If none is a tool call, the reply is the answer: the staged history plus the reply becomes the history, and the turn is over. If any is, the agent enters a tool round. |
 | **Tool round** | Text that came with the calls is shown immediately. The registry runs the calls one at a time, in the order the model gave them. When every call has a result, the model's reply and all the results are committed to history together, and the loop sends the next request. |

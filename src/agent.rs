@@ -1,6 +1,7 @@
 use crate::api::{AnthropicClient, ApiError, Item, Request, Response, output_text, user_message};
 use crate::{
     responses::{self, ResponsesClient},
+    router::{self, Router},
     tools::{
         Cancellation, ToolCall, ToolContext, ToolDefinition, ToolEvent, ToolOutcome, ToolRegistry,
         ToolResult,
@@ -79,6 +80,13 @@ pub enum AgentEvent<'a> {
     Crew(&'a str, &'a AgentEvent<'a>),
     /// A crew member's whole history when it stops. Logged, never shown.
     Transcript(&'a [Item]),
+    /// The router (#85) picked the orchestrator's model for this turn, or
+    /// escalated it mid-turn. Logged, never shown.
+    Route {
+        tier: &'a str,
+        model: &'a str,
+        reason: &'a str,
+    },
 }
 
 pub struct Agent<C> {
@@ -88,6 +96,8 @@ pub struct Agent<C> {
     crew: Vec<Role>,
     /// The model for `/compact`, if not the session's.
     summarize: Option<String>,
+    /// Picks the orchestrator's model each turn (#85); `None`: `model` always.
+    router: Option<Router>,
 }
 
 impl Agent<ResponsesClient> {
@@ -125,7 +135,24 @@ impl<C: ModelClient> Agent<C> {
             tools: None,
             crew: Vec::new(),
             summarize: None,
+            router: None,
         }
+    }
+
+    pub fn set_router(&mut self, router: Option<Router>) {
+        self.router = router;
+    }
+
+    pub fn router(&self) -> Option<&Router> {
+        self.router.as_ref()
+    }
+
+    /// `/model auto` (#85): route again from the next turn. False without a router.
+    pub fn route_again(&mut self) -> bool {
+        self.router
+            .as_mut()
+            .map(|router| router.auto = true)
+            .is_some()
     }
 
     /// Who `delegate` can hand work to (#76). Empty: no delegation.
@@ -182,9 +209,13 @@ impl<C: ModelClient> Agent<C> {
         self.client.models().await
     }
 
-    /// Used from the next request on (#44).
+    /// Used from the next request on (#44). Pins it: the router (#85), if
+    /// any, stops choosing until `route_again`.
     pub fn set_model(&mut self, model: impl Into<String>) {
         self.request.model = model.into();
+        if let Some(router) = &mut self.router {
+            router.auto = false;
+        }
     }
 
     /// Replace history with the model's summary of it (#46): one request with
@@ -253,21 +284,49 @@ impl<C: ModelClient> Agent<C> {
         cancellation: Cancellation,
         events: &mut impl FnMut(AgentEvent<'_>),
     ) -> Result<Response, ApiError> {
+        let mut text = text.into();
+        // The router picks this turn's model; only a heuristic `weak` may
+        // escalate (an explicit `!weak` stays weak, as in the router).
+        let mut escalate = None;
+        if let Some(router) = self.router.as_mut().filter(|router| router.auto) {
+            let (forced, rest) = router::strip_override(&text);
+            text = rest;
+            let (tier, reason) = match forced {
+                Some(tier) => (tier, format!("override:!{tier}")),
+                None => router::score(&text),
+            };
+            if forced.is_none() && tier == "weak" {
+                escalate = Some(router.strong.clone());
+            }
+            self.request.model = router.model(tier).to_owned();
+            events(AgentEvent::Route {
+                tier,
+                model: &self.request.model,
+                reason: &reason,
+            });
+            router.last = Some((tier, reason));
+        }
         let tools = self
             .tools
             .as_ref()
             .map(|(registry, context)| (registry, context));
-        rounds(
+        let mut escalated = None;
+        let reply = rounds(
             &self.client,
             &mut self.request,
-            text.into(),
+            text,
             tools,
             &self.crew,
             usize::MAX,
             &cancellation,
             events,
+            escalate.as_deref().map(|strong| (strong, &mut escalated)),
         )
-        .await
+        .await;
+        if let (Some(router), Some(reason)) = (&mut self.router, escalated) {
+            router.last = Some(("strong", reason));
+        }
+        reply
     }
 }
 
@@ -289,7 +348,9 @@ async fn infer<C: ModelClient>(
 
 /// The tool loop, shared by the orchestrator and its crew. `request` is the
 /// committed state: it only ever gains valid text or complete call/output
-/// rounds. `cap` is the most inference requests allowed.
+/// rounds. `cap` is the most inference requests allowed. `escalate`: the
+/// strong model to move to once the turn looks stuck (#85), and where to put
+/// why; one-way.
 #[allow(clippy::too_many_arguments)]
 async fn rounds<C: ModelClient>(
     client: &C,
@@ -300,6 +361,7 @@ async fn rounds<C: ModelClient>(
     cap: usize,
     cancellation: &Cancellation,
     events: &mut dyn FnMut(AgentEvent<'_>),
+    mut escalate: Option<(&str, &mut Option<String>)>,
 ) -> Result<Response, ApiError> {
     if text.trim().is_empty() {
         return Err(ApiError::InvalidInput("message must not be blank"));
@@ -310,6 +372,7 @@ async fn rounds<C: ModelClient>(
         ));
     }
     let mut pending = request.clone();
+    let start = pending.input.len();
     pending.input.push(user_message(text));
     let mut seen: HashSet<String> = responses::tool_calls(&request.input)?
         .into_iter()
@@ -373,6 +436,18 @@ async fn rounds<C: ModelClient>(
         // No await between finalization and the complete-round commit.
         pending.input.extend(reply.output);
         pending.input.extend(responses::tool_outputs(results));
+        if let Some((strong, why)) = &mut escalate
+            && let Some(reason) = router::escalation(&pending.input[start..])
+        {
+            pending.model = (*strong).to_owned();
+            events(AgentEvent::Route {
+                tier: "strong",
+                model: strong,
+                reason: &reason,
+            });
+            **why = Some(reason);
+            escalate = None;
+        }
         *request = pending.clone();
         if cancellation.is_cancelled() {
             return Err(ApiError::Cancelled);
@@ -544,6 +619,7 @@ async fn delegate<C: ModelClient>(
         MAX_CREW_ROUNDS,
         &context.cancellation,
         &mut tagged,
+        None,
     ))
     .await;
     tagged(AgentEvent::Transcript(&request.input));
@@ -854,5 +930,93 @@ mod crew_tests {
                 "cheshire transcript 2"
             ]
         );
+    }
+    /// The router (#85) picks each turn's model, strips an override before
+    /// it reaches history, escalates a stuck weak turn to strong, never
+    /// touches a crew member's own model, and stops when a model is pinned.
+    #[tokio::test]
+    async fn the_router_picks_escalates_and_leaves_the_crew_alone() {
+        let brief = json!({"agent":"socks", "goal":"g", "context":"c", "done":"d", "report":"r"});
+        let client = Scripted(
+            move |request: &Request| {
+                let calls = request
+                    .input
+                    .iter()
+                    .filter(|item| item["type"] == "function_call")
+                    .count();
+                reply(match (request.model.as_str(), calls) {
+                    ("small", 0) => json!([
+                        call("d", "delegate", brief.clone()),
+                        call("r1", "read_file", json!({}))
+                    ]),
+                    ("small", n) => json!([call(&format!("r{n}"), "read_file", json!({}))]),
+                    (model, _) => text(model),
+                })
+            },
+            RefCell::new(Vec::new()),
+        );
+        let mut agent = Agent::new(client, "start", 256);
+        agent.tools = Some((
+            registry(&["read_file", "delegate"]),
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        agent.set_crew(vec![Role {
+            name: "socks",
+            instructions: "socks rules".into(),
+            model: Some("cheap".into()),
+            registry: None,
+        }]);
+        agent.set_router(Some(Router::new("big".into(), "small".into())));
+        let mut routes = Vec::new();
+        let mut send = async |agent: &mut Agent<_>, text: &str| {
+            agent
+                .send_message_with_events(text, Cancellation::default(), &mut |event| {
+                    if let AgentEvent::Route {
+                        tier,
+                        model,
+                        reason,
+                    } = event
+                    {
+                        routes.push(format!("{tier} {model} {reason}"));
+                    }
+                })
+                .await
+                .unwrap()
+        };
+        send(&mut agent, "!strong rename x").await;
+        assert_eq!(agent.history()[0]["content"][0]["text"], "rename x");
+        send(&mut agent, "rename y").await;
+        assert_eq!(agent.model(), "big");
+        agent.set_model("pinned");
+        send(&mut agent, "why?").await;
+        drop(send);
+        assert_eq!(
+            routes,
+            [
+                "strong big override:!strong",
+                "weak small heuristic:score=-1[weak:rename]",
+                "strong big escalate:repeat_call=read_file x3",
+            ]
+        );
+        let models: Vec<String> = agent
+            .client
+            .1
+            .borrow()
+            .iter()
+            .map(|(m, _)| m.clone())
+            .collect();
+        assert_eq!(
+            models,
+            ["big", "small", "cheap", "small", "small", "big", "pinned"]
+        );
+        assert_eq!(
+            agent.router().unwrap().last,
+            Some(("strong", "escalate:repeat_call=read_file x3".into()))
+        );
+        assert!(agent.route_again() && agent.router().unwrap().auto);
     }
 }

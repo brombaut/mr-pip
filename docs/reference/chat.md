@@ -77,7 +77,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on) |
   | `/resume [id\|last]` | switch to a saved session, with the same checks as `--resume` |
   | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
-  | `/model [id]` | show the model and the provider's model list (`*` marks the current one), or switch it from the next request on. The list comes from `GET {base_url}/models` each time; it's what the provider offers, not necessarily what your account can use (Zen lists models that answer 403 when your workspace hasn't enabled them). If the provider has no list, you get the model and a note. `/model <id>` doesn't check the ID against the list |
+  | `/model [id]` | show the model and the provider's model list (`*` marks the current one), or switch it from the next request on. The list comes from `GET {base_url}/models` each time; it's what the provider offers, not necessarily what your account can use (Zen lists models that answer 403 when your workspace hasn't enabled them). If the provider has no list, you get the model and a note. `/model <id>` doesn't check the ID against the list. With the [router](setup.md#the-strongweak-router-85) on, `/model` also shows its last pick, and takes `auto`, `strong` or `weak` |
   | `/config` | show the active settings and session id; the key is never among them |
   | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history; each model's cost and the session's in USD, split into provider-reported and estimated amounts (see [session cost](#session-cost-84)) |
   | `/tools` | each tool with a one-line description, whether it asks first, its limits and this session's calls (ok, failed, denied, interrupted); or why tools are off |
@@ -257,7 +257,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 
 | `type` | Fields |
 |---|---|
-| `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`) |
+| `session_start`, `resume` | `version`, `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`), `router` (`off` or `auto`), `model.strong`, `model.weak` |
 | `user` | `text` |
 | `request` | `history_items` (pair with the next `response` for latency) |
 | `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items; `cost`: `{"usd", "exact"}` for that request, or `null` when unknown |
@@ -270,6 +270,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `items`: the history this turn committed, as Responses items |
 | `compact` | `items`: the complete replacement history after successful `/compact` |
 | `transcript` | `items`: a crew member's whole history when its delegation ends (#76) |
+| `route` | `tier` (`strong` or `weak`), `model`, `reason` (`heuristic:score=4[keyword:debug,keyword:why]`, `override:!weak`, `escalate:tool_errors=3`, `escalate:repeat_call=bash x3`): the router's pick for a turn, or an escalation within it (#85) |
 
 `request`, `response`, `assistant_text`, `tool_call`, `tool_result` and `transcript` lines also carry `agent`: `mrpip` or a crew member's name (#76).
 

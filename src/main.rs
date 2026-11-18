@@ -37,7 +37,10 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   api_key_env MRPIP_API_KEY_ENV  instead of api_key: the env var holding the key, e.g. ANTHROPIC_API_KEY
   model       MRPIP_MODEL     model ID
   model.socks, model.mittens, model.garfield, model.cheshire, model.summarize  (MRPIP_MODEL_SOCKS, ...)
-              the model for one crew member or for /compact; unset uses model
+              the model for one crew member or for /compact; unset uses model; strong or weak names a router tier
+  router      MRPIP_ROUTER    auto picks model.strong or model.weak for each turn from your message (responses API);
+              !strong or !weak at the start of a message forces one turn; /model auto|strong|weak; off (default)
+  model.strong, model.weak  (MRPIP_MODEL_STRONG, MRPIP_MODEL_WEAK)  the router's two models
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
   sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off
   context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)
@@ -234,6 +237,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (confirmation, mut prompts) = Approvals::new();
     // Tools are on by default, in the startup directory; the anthropic API is text-only.
     let api = config::api(&file)?;
+    let router = config::router(&file)?;
     let tools = if !options.no_tools && api == Api::Responses {
         let workspace = std::env::current_dir().map_err(|_| "cannot resolve startup workspace")?;
         // Without tools there is nothing to approve.
@@ -283,6 +287,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "workspace": tools.as_ref().map(|(_, context, _)| &context.workspace),
         // "ask", "guarded" (--purr) or "all" (--dangerously-purr). This run's flag only: never read back on resume.
         "approve": tools.as_ref().map_or("ask", |(.., approve)| approve),
+        // The strong/weak router (#85).
+        "router": if router.is_some() { "auto" } else { "off" },
+        "model.strong": router.as_ref().map(|router| &router.strong),
+        "model.weak": router.as_ref().map(|router| &router.weak),
     });
     let (mut history, mut stats) = (Vec::new(), Stats::new(file.prices().clone()));
     let session = match (&options.resume, save) {
@@ -391,7 +399,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 agent.set_crew(crew);
             }
-            agent.set_summarize_model(role_model(&file, "summarize"));
+            // With the router, /compact re-reads everything uncached: strong.
+            let strong = router.as_ref().map(|router| router.strong.clone());
+            agent.set_summarize_model(role_model(&file, "summarize").or(strong));
+            agent.set_router(router);
             agent.set_instructions(prompt);
             agent.set_history(history);
             run_chat(agent, &mut prompts, style, session, settings, stats, file).await

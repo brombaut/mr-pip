@@ -1086,6 +1086,7 @@ const HELP: &str = "\
 /resume [id|last]  switch to a saved session (default: last)
 /sessions          list recent saved sessions
 /model [id]        show the model and the provider's list, or switch from the next turn on
+                   (with the router: auto, strong or weak; any other pins a model)
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
 /tools             show the tools, their limits and this session's calls
@@ -1197,7 +1198,10 @@ pub struct Reload {
 
 /// What a reload can change live: the models and prices. The rest is fixed
 /// for the run (the client, tools, sessions), so a change there is only noted.
-const RESTART_ONLY: [&str; 8] = [
+const RESTART_ONLY: [&str; 11] = [
+    "router",
+    "model.strong",
+    "model.weak",
     "api",
     "base_url",
     "api_key",
@@ -1398,12 +1402,36 @@ pub async fn command<C: ModelClient>(
                     .collect(),
                 Err(error) => format!("\ncouldn't list models: {error}"),
             };
-            Ok(format!("model {current}{list}"))
+            // The router's state first (#85).
+            let route = match agent.router() {
+                Some(router) if router.auto => match &router.last {
+                    Some((tier, reason)) => format!("auto → {tier} ({reason})\n"),
+                    None => "auto: the router picks strong or weak from your next message\n".into(),
+                },
+                Some(_) => "pinned: the router is off until /model auto\n".into(),
+                None => String::new(),
+            };
+            Ok(format!("{route}model {current}{list}"))
+        }
+        Command::Model(Some("auto")) if agent.route_again() => {
+            Ok("model: auto (the router picks strong or weak from each message)".into())
         }
         Command::Model(Some(model)) => {
-            agent.set_model(model);
-            settings["model"] = model.into();
-            Ok(format!("model is now {model}"))
+            // A tier name pins that tier's model.
+            let (model, tier) = match agent.router() {
+                Some(router) if matches!(model, "strong" | "weak") => {
+                    (router.model(model).to_owned(), format!(" ({model})"))
+                }
+                _ => (model.to_owned(), String::new()),
+            };
+            let again = if agent.router().is_some() {
+                "; /model auto routes again"
+            } else {
+                ""
+            };
+            agent.set_model(&model);
+            settings["model"] = model.clone().into();
+            Ok(format!("model is now {model}{tier}{again}"))
         }
         Command::Config => {
             let mut lines: Vec<_> = settings

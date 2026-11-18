@@ -60,7 +60,15 @@ fn bash_command(action: &str) -> Option<&str> {
 
 fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [String; 2] {
     let settings = &options.settings;
-    let mut place = vec![agent.model().to_owned()];
+    // With the router routing, its tier too (#85): `weak gpt-6-luna`.
+    let tier = agent
+        .router()
+        .filter(|router| router.auto)
+        .map(|router| router.last.as_ref().map_or("auto", |(tier, _)| *tier));
+    let mut place = vec![match tier {
+        Some(tier) => format!("{tier} {}", agent.model()),
+        None => agent.model().to_owned(),
+    }];
     match settings["workspace"].as_str() {
         Some(path) if settings["tools"] == true => place.push(short_path(Path::new(path))),
         _ => place.push("tools off".into()),
