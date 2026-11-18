@@ -172,7 +172,8 @@ fn draw_box(
     };
     editor.ghost = (ghost, style.paint(DIM), style.paint(RESET));
     let bar = status_bar(style, items, &box_hint(editor, hint), width);
-    let bottom = format!("{rule}\n{bar}");
+    // The empty last row is the bottom margin.
+    let bottom = format!("{rule}\n{bar}\n");
     if !above.is_empty() {
         rule = format!("{above}\n{rule}");
     }
@@ -676,7 +677,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                     "{}\n{}\n{}",
                                     approval_heading(style, &prompt.action),
                                     head.split_once('\n').map_or(head, |(_, action)| action),
-                                    live_prompt("", question, &status_bar(style, &items, APPROVAL_HINT, width()))
+                                    live_prompt("", question, &(status_bar(style, &items, APPROVAL_HINT, width()) + "\n"))
                                 )?,
                                 _ => write!(errors, "{text}")?,
                             }

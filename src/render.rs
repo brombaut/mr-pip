@@ -44,8 +44,100 @@ const WARN: &str = "38;5;211";
 /// removes the whole region so normal output can print in its place (#53).
 pub(crate) const CLEAR_LIVE: &str = "\r\x1b[J";
 /// Cursor to the top-left and erase the visible screen, leaving scrollback
-/// alone (no `3J`): the start screen draws from the first row (#95).
-pub const CLEAR_SCREEN: &str = "\x1b[H\x1b[2J";
+/// alone (no `3J`), then one blank row of top margin: the start screen draws
+/// from the top (#95).
+pub const CLEAR_SCREEN: &str = "\x1b[H\x1b[2J\r\n";
+
+/// Blank columns on each side of the chat on a terminal.
+const MARGIN: usize = 2;
+
+/// The margins around the chat on a terminal: `MARGIN` spaces after every
+/// `\r` and `\n` written, and a line longer than `width()` continues on a new
+/// row inside the margins instead of running to the edge. Every cursor move is
+/// relative or starts from `\r`, so the whole screen shifts together. Off
+/// (`pad` false) it writes through unchanged.
+/// ponytail: one char = one column, and long lines break mid-word; track
+/// display width or wrap at spaces if either shows.
+pub struct Padded<W> {
+    pub inner: W,
+    pub pad: bool,
+    /// The column inside the margin, and how far into an escape sequence.
+    column: usize,
+    escape: Escape,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Escape {
+    #[default]
+    None,
+    Started,
+    /// A CSI sequence and its number so far (`\x1b[12C`).
+    Csi(usize),
+}
+
+impl<W> Padded<W> {
+    pub fn new(inner: W, pad: bool) -> Self {
+        Self {
+            inner,
+            pad,
+            column: 0,
+            escape: Escape::None,
+        }
+    }
+}
+
+impl<W: Write> Write for Padded<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !self.pad {
+            return self.inner.write(buf);
+        }
+        let limit = width();
+        let mut out = Vec::with_capacity(buf.len() + 16);
+        for &byte in buf {
+            match (self.escape, byte) {
+                (Escape::None, b'\r' | b'\n') => {
+                    out.push(byte);
+                    out.extend([b' '; MARGIN]);
+                    self.column = 0;
+                    continue;
+                }
+                (Escape::None, 0x1b) => self.escape = Escape::Started,
+                (Escape::Started, b'[') => self.escape = Escape::Csi(0),
+                (Escape::Started, _) => self.escape = Escape::None,
+                (Escape::Csi(n), b'0'..=b'9') => {
+                    self.escape = Escape::Csi(n * 10 + usize::from(byte - b'0'))
+                }
+                // Parameters and intermediates (`;`, `?`, `>`) end nothing.
+                (Escape::Csi(_), 0x20..=0x3f) => {}
+                (Escape::Csi(n), _) => {
+                    self.escape = Escape::None;
+                    match byte {
+                        b'C' => self.column += n.max(1),
+                        b'D' => self.column = self.column.saturating_sub(n.max(1)),
+                        _ => {}
+                    }
+                }
+                // UTF-8 continuation bytes are part of the character before.
+                (Escape::None, 0x80..=0xbf) => {}
+                (Escape::None, _) => {
+                    if self.column >= limit {
+                        out.push(b'\n');
+                        out.extend([b' '; MARGIN]);
+                        self.column = 0;
+                    }
+                    self.column += 1;
+                }
+            }
+            out.push(byte);
+        }
+        self.inner.write_all(&out)?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
 pub(crate) const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 impl Style {
@@ -315,9 +407,12 @@ pub(crate) fn help_text(style: Style, text: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// Terminal columns, read fresh for every draw so resizes are picked up.
+/// Terminal columns inside the side margins, read fresh for every draw so
+/// resizes are picked up.
 pub(crate) fn width() -> usize {
-    rustix::termios::tcgetwinsize(io::stderr()).map_or(80, |size| size.ws_col.max(1).into())
+    rustix::termios::tcgetwinsize(io::stderr()).map_or(80, |size| {
+        usize::from(size.ws_col).saturating_sub(2 * MARGIN).max(1)
+    })
 }
 
 const CODE: &str = "\x1b[38;5;180m";
@@ -915,6 +1010,22 @@ mod tests {
             assert!(prompt.contains('\u{fffd}'), "{sneaky:?}");
             assert!(prompt.contains("shown as \u{fffd}"));
         }
+    }
+
+    #[test]
+    fn padded_insets_every_row_and_only_when_on() {
+        let write = |pad, text: &str| {
+            let mut padded = Padded::new(Vec::new(), pad);
+            padded.write_all(text.as_bytes()).unwrap();
+            String::from_utf8(padded.inner).unwrap()
+        };
+        assert_eq!(write(true, "a\nb\r\x1b[J"), "a\n  b\r  \x1b[J");
+        assert_eq!(write(false, "a\nb\r"), "a\nb\r");
+        // Off a terminal `width()` is 80: the 81st character starts a padded
+        // row. Escapes, the bytes after a UTF-8 lead and moves are not text.
+        let long = format!("\x1b[1;38;5;208m{}é\x1b[0mx", "a".repeat(79));
+        assert_eq!(write(true, &long), long.replace("\x1b[0mx", "\x1b[0m\n  x"));
+        assert!(!write(true, &format!("\x1b[5C{}\x1b[9Dx", "a".repeat(75))).contains('\n'));
     }
 
     #[test]

@@ -13,7 +13,7 @@ use mr_pip::{
     list_files::register_list_files,
     read_file::register_read_file,
     remember::register_remember,
-    render::{CLEAR_SCREEN, Style, banner, short_path},
+    render::{CLEAR_SCREEN, Padded, Style, banner, short_path},
     responses::ResponsesClient,
     session::{self, Session},
     skills::register_skill,
@@ -23,7 +23,12 @@ use mr_pip::{
     web_search::register_web_search,
 };
 use serde_json::json;
-use std::{ffi::OsString, io, process::ExitCode, sync::Arc};
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    process::ExitCode,
+    sync::Arc,
+};
 use tokio::sync::mpsc::Receiver;
 
 const SYNOPSIS: &str = "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]";
@@ -333,7 +338,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ => {}
         }
-        eprintln!("{CLEAR_SCREEN}{}", banner(style.color, &info));
+        let mut screen = Padded::new(io::stderr(), true);
+        writeln!(screen, "{CLEAR_SCREEN}{}", banner(style.color, &info))?;
     }
     match (config.api, tools) {
         (Api::Anthropic, _) => {
@@ -481,12 +487,17 @@ async fn run_chat<C: ModelClient>(
         &mut agent,
         &mut input,
         prompts,
-        &mut io::stdout(),
-        &mut io::stderr(),
+        // The margin around the chat on a terminal.
+        &mut Padded::new(io::stdout(), style.tty),
+        &mut Padded::new(io::stderr(), style.tty),
         shutdown,
         &mut options,
     )
     .await?;
+    // The margin left the cursor two columns in; the shell starts at column 0.
+    if style.tty {
+        eprint!("\r");
+    }
     // Commands may have switched sessions (#44); name the current one.
     if let Some(session) = options.session {
         eprintln!("session saved: mrpip --resume {}", session.id);
