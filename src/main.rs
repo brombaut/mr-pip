@@ -338,7 +338,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             _ => {}
         }
-        let mut screen = Padded::new(io::stderr(), true);
+        let mut screen = Padded::new(io::stderr(), true, style.color);
         writeln!(screen, "{CLEAR_SCREEN}{}", banner(style.color, &info))?;
     }
     match (config.api, tools) {
@@ -488,8 +488,8 @@ async fn run_chat<C: ModelClient>(
         &mut input,
         prompts,
         // The margin around the chat on a terminal.
-        &mut Padded::new(io::stdout(), style.tty),
-        &mut Padded::new(io::stderr(), style.tty),
+        &mut Padded::new(io::stdout(), style.tty, style.color),
+        &mut Padded::new(io::stderr(), style.tty, style.color),
         shutdown,
         &mut options,
     )

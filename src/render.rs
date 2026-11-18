@@ -48,21 +48,26 @@ pub(crate) const CLEAR_LIVE: &str = "\r\x1b[J";
 /// from the top (#95).
 pub const CLEAR_SCREEN: &str = "\x1b[H\x1b[2J\r\n";
 
-/// Blank columns on each side of the chat on a terminal.
+/// Columns on each side of the chat on a terminal: with color, the outer one
+/// is an orange bar, a background-colored space so copied text stays clean.
 const MARGIN: usize = 2;
+const BAR: &str = "\x1b[48;5;208m \x1b[49m";
 
-/// The margins around the chat on a terminal: `MARGIN` spaces after every
-/// `\r` and `\n` written, and a line longer than `width()` continues on a new
-/// row inside the margins instead of running to the edge. Every cursor move is
-/// relative or starts from `\r`, so the whole screen shifts together. Off
-/// (`pad` false) it writes through unchanged.
-/// ponytail: one char = one column, and long lines break mid-word; track
-/// display width or wrap at spaces if either shows.
+/// The margins around the chat on a terminal: the left one after every `\r`
+/// and `\n` written, the right bar before every `\n`, and a line longer than
+/// `width()` continues on a new row, under the line's indent, inside the
+/// margins. Every cursor move is relative or starts from `\r`, so the whole
+/// screen shifts together. Off (`pad` false) it writes through unchanged.
+/// ponytail: one char = one column; track display width if wide text shows.
 pub struct Padded<W> {
     pub inner: W,
-    pub pad: bool,
-    /// The column inside the margin, and how far into an escape sequence.
+    pad: bool,
+    color: bool,
+    /// The column inside the margin, the row's leading spaces (still counting
+    /// while `leading`) and how far into an escape sequence.
     column: usize,
+    lead: usize,
+    leading: bool,
     escape: Escape,
 }
 
@@ -71,17 +76,41 @@ enum Escape {
     #[default]
     None,
     Started,
-    /// A CSI sequence and its number so far (`\x1b[12C`).
+    /// A CSI sequence and its last number so far (`\x1b[12C`).
     Csi(usize),
 }
 
 impl<W> Padded<W> {
-    pub fn new(inner: W, pad: bool) -> Self {
+    pub fn new(inner: W, pad: bool, color: bool) -> Self {
         Self {
             inner,
             pad,
+            color,
             column: 0,
+            lead: 0,
+            leading: true,
             escape: Escape::None,
+        }
+    }
+
+    /// The margins, starting a row: with color both bars, so a row nothing
+    /// ends (the blank one under the status bar) has its right bar too.
+    fn margin(&mut self, out: &mut Vec<u8>) {
+        match self.color {
+            true => {
+                self.end(out);
+                out.extend(format!("\r{BAR}\x1b[{}G", MARGIN + 1).bytes());
+            }
+            false => out.extend([b' '; MARGIN]),
+        }
+        (self.column, self.lead, self.leading) = (0, 0, true);
+    }
+
+    /// The right bar, in the last column: ending a row, since erasing
+    /// (`\x1b[K`, `\x1b[J`) may have taken it.
+    fn end(&self, out: &mut Vec<u8>) {
+        if self.color {
+            out.extend(format!("\x1b[{}G{BAR}", width() + 2 * MARGIN).bytes());
         }
     }
 }
@@ -96,18 +125,21 @@ impl<W: Write> Write for Padded<W> {
         for &byte in buf {
             match (self.escape, byte) {
                 (Escape::None, b'\r' | b'\n') => {
+                    if byte == b'\n' {
+                        self.end(&mut out);
+                    }
                     out.push(byte);
-                    out.extend([b' '; MARGIN]);
-                    self.column = 0;
+                    self.margin(&mut out);
                     continue;
                 }
                 (Escape::None, 0x1b) => self.escape = Escape::Started,
                 (Escape::Started, b'[') => self.escape = Escape::Csi(0),
                 (Escape::Started, _) => self.escape = Escape::None,
                 (Escape::Csi(n), b'0'..=b'9') => {
-                    self.escape = Escape::Csi(n * 10 + usize::from(byte - b'0'))
+                    self.escape = Escape::Csi(n.saturating_mul(10) + usize::from(byte - b'0'))
                 }
-                // Parameters and intermediates (`;`, `?`, `>`) end nothing.
+                (Escape::Csi(_), b';') => self.escape = Escape::Csi(0),
+                // Other parameters and intermediates (`?`, `>`) end nothing.
                 (Escape::Csi(_), 0x20..=0x3f) => {}
                 (Escape::Csi(n), _) => {
                     self.escape = Escape::None;
@@ -121,10 +153,16 @@ impl<W: Write> Write for Padded<W> {
                 (Escape::None, 0x80..=0xbf) => {}
                 (Escape::None, _) => {
                     if self.column >= limit {
+                        // Under the row's indent, if that leaves room.
+                        let lead = self.lead.min(limit / 2);
+                        self.end(&mut out);
                         out.push(b'\n');
-                        out.extend([b' '; MARGIN]);
-                        self.column = 0;
+                        self.margin(&mut out);
+                        out.extend(" ".repeat(lead).bytes());
+                        (self.column, self.leading) = (lead, false);
                     }
+                    self.leading &= byte == b' ';
+                    self.lead += usize::from(self.leading);
                     self.column += 1;
                 }
             }
@@ -334,7 +372,9 @@ pub(crate) fn reply_block(style: Style, text: &str) -> String {
         return format!("{label} {text}\n");
     }
     let mut block = String::from("\n");
-    for (index, line) in text.split('\n').enumerate() {
+    let room = width().saturating_sub(2);
+    let text: Vec<String> = text.split('\n').map(|line| wrap(line, room)).collect();
+    for (index, line) in text.join("\n").split('\n').enumerate() {
         match (index, line.is_empty()) {
             (0, _) => block += &format!("{bullet} {line}"),
             (_, true) => {}
@@ -343,6 +383,75 @@ pub(crate) fn reply_block(style: Style, text: &str) -> String {
         block += "\n";
     }
     block
+}
+
+/// One reply line laid out in `width` columns: broken at spaces, later rows
+/// hanging under the text after the line's indent and list or quote marker
+/// (`• `, `│ `, `1. `). A word wider than a row stays whole; the margin writer
+/// breaks it. Styling codes take no columns and stay where they were.
+/// ponytail: a style open across a break (a link's underline) also covers
+/// the hang's spaces; close and reopen it per row if that shows.
+fn wrap(line: &str, width: usize) -> String {
+    if visible_width(line) <= width {
+        return line.to_owned();
+    }
+    let plain = visible(line);
+    let rest = plain.trim_start_matches(' ');
+    let marker = rest.split_once(' ').map_or("", |(marker, _)| marker);
+    let numbered = marker.len() > 1
+        && marker.ends_with('.')
+        && marker[..marker.len() - 1]
+            .bytes()
+            .all(|b| b.is_ascii_digit());
+    let marked = numbered || ["•", "◦", "▪", "│", "-", "*", "+"].contains(&marker);
+    let hang = plain.len() - rest.len()
+        + if marked {
+            marker.chars().count() + 1
+        } else {
+            0
+        };
+    let hang = hang.min(width / 2);
+    // The styled line splits where `hang` visible columns end.
+    let (mut seen, mut escape, mut split) = (0, false, line.len());
+    for (at, c) in line.char_indices() {
+        if !escape && c != '\x1b' {
+            if seen == hang {
+                split = at;
+                break;
+            }
+            seen += 1;
+        }
+        escape = (escape || c == '\x1b') && c != 'm';
+    }
+    let (mut out, mut column, mut fresh) = (line[..split].to_owned(), hang, true);
+    // Spaces beyond a clamped hang go.
+    for word in line[split..].trim_start_matches(' ').split(' ') {
+        let size = visible_width(word);
+        if !fresh && column + 1 + size > width {
+            out += &format!("\n{}", " ".repeat(hang));
+            (column, fresh) = (hang, true);
+        }
+        if !fresh {
+            out.push(' ');
+            column += 1;
+        }
+        out += word;
+        column += size;
+        fresh = false;
+    }
+    out
+}
+
+/// The text of a styled line, without its codes.
+fn visible(text: &str) -> String {
+    let mut escape = false;
+    text.chars()
+        .filter(|&c| {
+            let hidden = escape || c == '\x1b';
+            escape = hidden && c != 'm';
+            !hidden
+        })
+        .collect()
 }
 
 /// One reply shown while it arrives (#62). Text is drawn a paragraph at a
@@ -575,14 +684,7 @@ fn is_delimiter(row: &str) -> bool {
 /// Columns on screen: our SGR codes take none.
 /// ponytail: one char = one column; wide characters misalign a table.
 fn visible_width(text: &str) -> usize {
-    let mut escape = false;
-    text.chars()
-        .filter(|&c| {
-            let hidden = escape || c == '\x1b';
-            escape = hidden && c != 'm';
-            !hidden
-        })
-        .count()
+    visible(text).chars().count()
 }
 
 /// Aligned columns under a bold header (`--:` columns right-aligned). A table
@@ -1015,7 +1117,7 @@ mod tests {
     #[test]
     fn padded_insets_every_row_and_only_when_on() {
         let write = |pad, text: &str| {
-            let mut padded = Padded::new(Vec::new(), pad);
+            let mut padded = Padded::new(Vec::new(), pad, false);
             padded.write_all(text.as_bytes()).unwrap();
             String::from_utf8(padded.inner).unwrap()
         };
@@ -1026,6 +1128,40 @@ mod tests {
         let long = format!("\x1b[1;38;5;208m{}é\x1b[0mx", "a".repeat(79));
         assert_eq!(write(true, &long), long.replace("\x1b[0mx", "\x1b[0m\n  x"));
         assert!(!write(true, &format!("\x1b[5C{}\x1b[9Dx", "a".repeat(75))).contains('\n'));
+        // A broken row keeps the row's indent.
+        let indented = format!("    {}", "b".repeat(80));
+        assert!(write(true, &indented).ends_with("b\n      bbbb"));
+        // With color the outer columns are orange bars, the right one before `\n`.
+        let mut colored = Padded::new(Vec::new(), true, true);
+        colored.write_all(b"a\nb").unwrap();
+        assert_eq!(
+            String::from_utf8(colored.inner).unwrap(),
+            format!("a\x1b[84G{BAR}\n\x1b[84G{BAR}\r{BAR}\x1b[3Gb")
+        );
+    }
+
+    #[test]
+    fn reply_lines_wrap_at_spaces_under_their_marker() {
+        assert_eq!(wrap("short line", 20), "short line");
+        assert_eq!(
+            wrap("one two three four five", 10),
+            "one two\nthree four\nfive"
+        );
+        assert_eq!(
+            wrap("  • alpha beta gamma", 12),
+            "  • alpha\n    beta\n    gamma"
+        );
+        assert_eq!(
+            wrap("12. alpha beta gamma", 12),
+            "12. alpha\n    beta\n    gamma"
+        );
+        // Codes take no columns and stay put; an over-long word stays whole.
+        assert_eq!(
+            wrap("\x1b[1mbold\x1b[22m word extraordinarily", 10),
+            "\x1b[1mbold\x1b[22m word\nextraordinarily"
+        );
+        // The hang never takes more than half the row.
+        assert_eq!(wrap("        a b c d e f", 8), "    a b\n    c d\n    e f");
     }
 
     #[test]

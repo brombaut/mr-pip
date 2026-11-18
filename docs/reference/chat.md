@@ -25,8 +25,11 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output
   is the plain text shown above, with no banner, spinner or footer (#39). On a
   terminal the banner starts at the top of a cleared screen; scrollback is kept (#95).
-  Everything sits inside a margin: two blank columns on each side (long lines
-  wrap inside them), a blank row above the banner and one under the status bar. The
+  Everything sits inside a margin: two columns on each side, the outer one a
+  Pip-orange bar with color (a colored space, so copied text stays clean), a
+  blank row above the banner and one under the status bar. Replies wrap at
+  spaces inside it, list items and quotes hanging under their text; other long
+  lines break at the margin under their indent. The
   approval prompt is only styled by tinting edit diff lines red and green.
 - On a terminal the input line is editable: Left/Right (Ctrl-B/F), Home/End
   (Ctrl-A/E), Backspace/Delete, Ctrl-U to clear, Up/Down (Ctrl-P/N) for this
