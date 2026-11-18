@@ -15,6 +15,9 @@ use tokio::sync::mpsc::{self, Receiver};
 pub enum Input {
     Line(String),
     Key(Key),
+    /// Text pasted into a terminal with bracketed paste on (#91): newlines in
+    /// it are part of the message, never Enter.
+    Paste(String),
 }
 
 impl From<&str> for Input {
@@ -68,15 +71,16 @@ impl RawMode {
         termios::tcsetattr(stdin.as_fd(), OptionalActions::Now, &raw)?;
         // xterm modifyOtherKeys level 1: keys with no plain encoding, like
         // Shift+Enter, arrive as escape sequences; Ctrl-C and the rest stay as
-        // they are. Terminals without it ignore the request.
-        let _ = write!(io::stdout(), "\x1b[>4;1m").and_then(|()| io::stdout().flush());
+        // they are. Bracketed paste (#91) marks pasted text so its newlines
+        // don't send it. Terminals without either ignore the request.
+        let _ = write!(io::stdout(), "\x1b[>4;1m\x1b[?2004h").and_then(|()| io::stdout().flush());
         Ok(Self(original))
     }
 }
 
 impl Drop for RawMode {
     fn drop(&mut self) {
-        let _ = write!(io::stdout(), "\x1b[>4m").and_then(|()| io::stdout().flush());
+        let _ = write!(io::stdout(), "\x1b[>4m\x1b[?2004l").and_then(|()| io::stdout().flush());
         let _ = termios::tcsetattr(io::stdin().as_fd(), OptionalActions::Now, &self.0);
     }
 }
@@ -111,7 +115,7 @@ pub fn spawn_keys() -> io::Result<Receiver<io::Result<Input>>> {
             };
             loop {
                 let key = match decode(&byte, &pending) {
-                    Ok(Some(Some(key))) => Ok(Input::Key(key)),
+                    Ok(Some(Some(input))) => Ok(input),
                     Ok(Some(None)) => continue,
                     Ok(None) => break,
                     Err(error) => Err(error),
@@ -129,7 +133,7 @@ pub fn spawn_keys() -> io::Result<Receiver<io::Result<Input>>> {
 fn decode(
     byte: &impl Fn() -> io::Result<Option<u8>>,
     pending: &impl Fn() -> bool,
-) -> io::Result<Option<Option<Key>>> {
+) -> io::Result<Option<Option<Input>>> {
     let Some(first) = byte()? else {
         return Ok(None);
     };
@@ -149,7 +153,7 @@ fn decode(
         0x1b => {
             let Some(kind) = byte()? else { return Ok(None) };
             if kind == b'\r' || kind == b'\n' {
-                return Ok(Some(Some(Key::Newline))); // Alt+Enter
+                return Ok(Some(Some(Input::Key(Key::Newline)))); // Alt+Enter
             }
             if kind != b'[' && kind != b'O' {
                 return Ok(Some(None)); // Alt+key: ignored
@@ -172,6 +176,9 @@ fn decode(
                 b"3~" => Key::Delete,
                 // Enter with a modifier: xterm's `27;<mod>;13~` or the CSI u `13;<mod>u`.
                 sequence if is_modified_enter(sequence) => Key::Newline,
+                b"200~" => {
+                    return paste(byte).map(|text| text.map(|text| Some(Input::Paste(text))));
+                }
                 _ => return Ok(Some(None)),
             }
         }
@@ -200,7 +207,30 @@ fn decode(
             }
         }
     };
-    Ok(Some(Some(key)))
+    Ok(Some(Some(Input::Key(key))))
+}
+
+/// The rest of a bracketed paste, up to its `ESC [ 201 ~`: line endings become
+/// `\n`, and other control bytes (Esc among them) are dropped, so nothing
+/// pasted can drive the editor or the terminal. `None` at end of input.
+fn paste(byte: &impl Fn() -> io::Result<Option<u8>>) -> io::Result<Option<String>> {
+    const END: &[u8] = b"\x1b[201~";
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(END) {
+        match byte()? {
+            Some(next) => bytes.push(next),
+            None => return Ok(None),
+        }
+    }
+    bytes.truncate(bytes.len() - END.len());
+    let text = String::from_utf8_lossy(&bytes)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    Ok(Some(
+        text.chars()
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .collect(),
+    ))
 }
 
 fn is_modified_enter(sequence: &[u8]) -> bool {
@@ -325,6 +355,14 @@ impl Editor {
         Edit::Continue
     }
 
+    /// Pasted text goes in at the cursor as typed, newlines and all (#91).
+    pub fn paste(&mut self, text: &str) {
+        self.leaving = false;
+        let at = self.cursor;
+        self.line.splice(at..at, text.chars());
+        self.cursor += text.chars().count();
+    }
+
     /// Replace the line (cursor at the end), e.g. to give back a cancelled message.
     pub fn set(&mut self, text: &str) {
         self.line = text.chars().collect();
@@ -422,7 +460,8 @@ impl Editor {
                 rows.push(column);
                 column = 0;
             } else {
-                write!(out, "{c}")?;
+                // A tab (pasted) takes one cell like any character.
+                write!(out, "{}", if *c == '\t' { ' ' } else { *c })?;
                 column += 1;
             }
             if index + 1 == mark.0 {
@@ -597,16 +636,56 @@ mod tests {
         assert!(input.recv().await.is_none());
     }
 
-    fn keys(bytes: &[u8]) -> Vec<Key> {
+    fn inputs(bytes: &[u8]) -> Vec<Input> {
         let bytes = RefCell::new(bytes.iter().copied());
         let byte = || Ok(bytes.borrow_mut().next());
-        let mut keys = Vec::new();
+        let mut inputs = Vec::new();
         // In a test every byte is already "pending", except after the last one.
         let pending = || bytes.borrow().len() > 0;
-        while let Some(key) = decode(&byte, &pending).unwrap() {
-            keys.extend(key);
+        while let Some(input) = decode(&byte, &pending).unwrap() {
+            inputs.extend(input);
         }
-        keys
+        inputs
+    }
+
+    fn keys(bytes: &[u8]) -> Vec<Key> {
+        inputs(bytes)
+            .into_iter()
+            .map(|input| match input {
+                Input::Key(key) => key,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_bracketed_paste_is_one_input_with_its_newlines_and_no_escapes() {
+        // The decoder reads a byte at a time, so a paste split across reads
+        // decodes the same as one read.
+        assert_eq!(
+            inputs(b"x\x1b[200~a\r\nb\rc\n\td\x1b[31m\x07e\x1b[201~\r"),
+            [
+                Input::Key(Key::Char('x')),
+                Input::Paste("a\nb\nc\n\td[31me".into()),
+                Input::Key(Key::Enter),
+            ]
+        );
+        // Cut off before its end marker: end of input, nothing half-pasted.
+        assert_eq!(inputs(b"\x1b[200~abc"), []);
+        let mut editor = Editor::default();
+        typed(&mut editor, "<>");
+        editor.key(Key::Left);
+        editor.paste("a\nb\nc");
+        let mut screen = Vec::new();
+        editor.draw_box(&mut screen, "T", "> ", 2, 80, "B").unwrap();
+        assert_eq!(
+            String::from_utf8(screen).unwrap(),
+            "\r\x1b[JT\n> <a\nb\nc>\nB\x1b[1A\r\x1b[1C"
+        );
+        let Edit::Submit(line) = editor.key(Key::Enter) else {
+            panic!()
+        };
+        assert_eq!(line, "<a\nb\nc>");
     }
 
     #[test]

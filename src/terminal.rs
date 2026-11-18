@@ -265,12 +265,16 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     }
                     item = input.recv() => item,
                 };
-                let key = match item.transpose()? {
+                let edited = match item.transpose()? {
                     Some(Input::Line(line)) => break Some(line),
-                    Some(Input::Key(key)) => key,
+                    Some(Input::Key(key)) => edit(&mut editor, key),
+                    Some(Input::Paste(text)) => {
+                        editor.paste(&text);
+                        Edit::Continue
+                    }
                     None => break None,
                 };
-                match edit(&mut editor, key) {
+                match edited {
                     Edit::Submit(line) => {
                         echo(&editor, output, &prompt, &line)?;
                         break Some(line);
@@ -496,6 +500,11 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             let (_, errors) = &mut *terminal.borrow_mut();
                             draw_live(&mut editor, errors, frame, queue.len())?;
                         }
+                        Some(Ok(Input::Paste(text))) => {
+                            editor.paste(&text);
+                            let (_, errors) = &mut *terminal.borrow_mut();
+                            draw_live(&mut editor, errors, frame, queue.len())?;
+                        }
                         Some(Ok(Input::Line(_))) => {}
                         Some(Err(_)) | None => input_open = false,
                     },
@@ -567,8 +576,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             loop {
                                 let key = match input.recv().await {
                                     Some(Ok(Input::Line(line))) => return Some(line),
-                                    // A y/n answer is one line.
-                                    Some(Ok(Input::Key(Key::Newline))) => continue,
+                                    // A y/n answer is one line, and typed: a paste can't answer.
+                                    Some(Ok(Input::Key(Key::Newline) | Input::Paste(_))) => continue,
                                     Some(Ok(Input::Key(key))) => key,
                                     _ => return None,
                                 };
