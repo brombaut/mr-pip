@@ -70,7 +70,10 @@ table: prices change and depend on the provider. See
 [session cost](chat.md#session-cost-84).
 
 The Responses client replays native output (including reasoning metadata) without
-duplicating displayed text, and rejects unsupported tool calls. Native history is
+duplicating displayed text, and rejects unsupported tool calls. Encrypted reasoning
+only goes back to the model that wrote it: after a model switch (`/model`), the new
+model doesn't get the old one's, because providers such as Zen reject it (#90).
+Native history is
 bound to that client; it is not portable across protocols. Inference can consume
 your provider quota.
 

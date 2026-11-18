@@ -3,7 +3,8 @@
 //! itself is still the complete response the stream ends with.
 //! History is already Responses items (`api::Item`), so a request sends them
 //! as they are, after checking them; reasoning IDs and encrypted signatures
-//! survive replay because the items are kept whole.
+//! survive replay because the items are kept whole. Encrypted reasoning only
+//! goes back to the model that wrote it (#90): providers reject another's.
 use crate::{
     agent::ModelClient,
     api::{ApiError, Endpoint, Item, Request, Response, Usage, require_key},
@@ -80,7 +81,7 @@ impl ResponsesClient {
         if !streamed {
             let body = response.bytes().await.map_err(ApiError::Transport)?;
             let wire = serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
-            return translate_response(wire, !tools.is_empty());
+            return translate_response(wire, !tools.is_empty(), &request.model);
         }
         // ponytail: only the first text part is streamed; a reply with several
         // shows the rest when it completes. Stream each if models send many.
@@ -106,7 +107,7 @@ impl ResponsesClient {
                     Some("response.completed" | "response.incomplete") => {
                         let wire = serde_json::from_value(event["response"].take())
                             .map_err(ApiError::MalformedResponse)?;
-                        return translate_response(wire, !tools.is_empty());
+                        return translate_response(wire, !tools.is_empty(), &request.model);
                     }
                     Some("response.failed" | "error") => {
                         return Err(ApiError::InvalidResponse(
@@ -166,13 +167,14 @@ fn request_body(request: &Request, tools: &[Value]) -> Result<Value, ApiError> {
         validate_input(item, !tools.is_empty())?;
     }
     validate_rounds(&request.input)?;
+    let input = own_reasoning(&request.input, &request.model);
     let mut body = json!({
         "model": request.model,
         "max_output_tokens": request.max_output_tokens,
         "store": false,
         "stream": true,
         "include": ["reasoning.encrypted_content"],
-        "input": request.input,
+        "input": input,
     });
     if let Some(instructions) = &request.instructions {
         body["instructions"] = json!(instructions);
@@ -181,6 +183,27 @@ fn request_body(request: &Request, tools: &[Value]) -> Result<Value, ApiError> {
         body["tools"] = json!(tools);
     }
     Ok(body)
+}
+
+/// Each `reasoning` item is tagged with the model that wrote it, so it stays
+/// with its owner in history and through `--resume`, but never goes on the wire.
+const OWNER: &str = "mrpip_model";
+
+/// History minus other models' reasoning (#90), untagged. Untagged reasoning
+/// (a log from before #90) is dropped too: losing it beats a rejected request.
+/// Paired function calls stay; providers accept them without it.
+fn own_reasoning(input: &[Item], model: &str) -> Vec<Value> {
+    input
+        .iter()
+        .filter(|item| item["type"] != "reasoning" || item[OWNER] == model)
+        .map(|item| {
+            let mut item = item.clone();
+            if let Some(item) = item.as_object_mut() {
+                item.remove(OWNER);
+            }
+            item
+        })
+        .collect()
 }
 
 /// One history item about to be sent: our own user text, a tool output, or an
@@ -237,7 +260,12 @@ struct IncompleteDetails {
     reason: String,
 }
 
-fn translate_response(response: Wire, tools_enabled: bool) -> Result<Response, ApiError> {
+/// `model` is the one requested: the reply may name a dated variant of it.
+fn translate_response(
+    mut response: Wire,
+    tools_enabled: bool,
+    model: &str,
+) -> Result<Response, ApiError> {
     if response.response_type != "response" || response.id.is_empty() || response.model.is_empty() {
         return Err(ApiError::InvalidResponse(
             "expected a Responses API response",
@@ -287,6 +315,11 @@ fn translate_response(response: Wire, tools_enabled: bool) -> Result<Response, A
         return Err(ApiError::InvalidResponse(
             "Responses result has no text output",
         ));
+    }
+    for item in &mut response.output {
+        if item["type"] == "reasoning" {
+            item[OWNER] = json!(model);
+        }
     }
     Ok(Response {
         id: response.id,
@@ -538,8 +571,8 @@ mod protocol_tests {
             {"type":"reasoning", "id":"rs", "summary":[], "encrypted_content":"opaque", "future":42},
             call("a"), call("b")
         ]);
-        assert!(translate_response(envelope(items.clone()), false).is_err());
-        let reply = translate_response(envelope(items.clone()), true).unwrap();
+        assert!(translate_response(envelope(items.clone()), false, "m").is_err());
+        let reply = translate_response(envelope(items.clone()), true, "m").unwrap();
         let mut request = Request {
             model: "m".into(),
             instructions: None,
@@ -567,6 +600,46 @@ mod protocol_tests {
         );
     }
 
+    /// #90: B never gets A's reasoning, A gets it back, the tag never goes on
+    /// the wire, and it survives the session log (history as JSON).
+    #[test]
+    fn reasoning_only_goes_back_to_the_model_that_wrote_it() {
+        let reasoning =
+            json!({"type":"reasoning", "id":"rs", "summary":[], "encrypted_content":"a's"});
+        let reply =
+            translate_response(envelope(json!([reasoning.clone(), call("a")])), true, "a").unwrap();
+        let mut input = vec![user_message("go")];
+        input.extend(reply.output);
+        input.push(output("a"));
+        let logged: Vec<Item> =
+            serde_json::from_str(&serde_json::to_string(&input).unwrap()).unwrap();
+        let tools = vec![json!({"type":"function", "name":"fake"})];
+        let body = |model: &str| {
+            let request = Request {
+                model: model.into(),
+                instructions: None,
+                max_output_tokens: 42,
+                input: logged.clone(),
+            };
+            request_body(&request, &tools).unwrap()["input"].clone()
+        };
+        assert_eq!(
+            body("a"),
+            json!([user_message("go"), reasoning, call("a"), output("a")])
+        );
+        assert_eq!(
+            body("b"),
+            json!([user_message("go"), call("a"), output("a")])
+        );
+        let mut untagged = logged.clone();
+        untagged[1].as_object_mut().unwrap().remove(OWNER);
+        assert_eq!(
+            own_reasoning(&untagged, "a").len(),
+            3,
+            "unknown owner is dropped"
+        );
+    }
+
     #[test]
     fn rejects_bad_calls_and_truncation_but_retains_malformed_arguments() {
         for (key, value) in [
@@ -578,19 +651,19 @@ mod protocol_tests {
         ] {
             let mut item = call("a");
             item[key] = value;
-            assert!(translate_response(envelope(json!([item])), true).is_err());
+            assert!(translate_response(envelope(json!([item])), true, "m").is_err());
         }
-        assert!(translate_response(envelope(json!([call("a"), call("a")])), true).is_err());
+        assert!(translate_response(envelope(json!([call("a"), call("a")])), true, "m").is_err());
         let mut response = envelope(json!([call("a")]));
         response.status = "incomplete".into();
         response.incomplete_details = Some(IncompleteDetails {
             reason: "max_output_tokens".into(),
         });
         assert!(
-            translate_response(response, true).is_err(),
+            translate_response(response, true, "m").is_err(),
             "no dispatch of truncated calls"
         );
-        assert!(translate_response(envelope(json!([call("a")])), true).is_ok());
+        assert!(translate_response(envelope(json!([call("a")])), true, "m").is_ok());
     }
 
     #[test]

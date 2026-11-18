@@ -143,8 +143,11 @@ async fn sends_native_headers_and_body_and_preserves_output_for_replay() {
         mr_pip::api::output_text(&reply.output).collect::<Vec<_>>(),
         ["Hi there.", "Not that request."]
     );
-    // Output items are kept whole, and go back exactly as they came.
-    assert_eq!(json!(reply.output), response()["output"]);
+    // Output items are kept whole, reasoning tagged with its model (#90),
+    // and go back exactly as they came.
+    let mut tagged = response()["output"].clone();
+    tagged[0]["mrpip_model"] = json!("gpt-test-model");
+    assert_eq!(json!(reply.output), tagged);
 
     // Serialization through the session log must not lose them either.
     let output: Vec<Value> =
@@ -152,7 +155,10 @@ async fn sends_native_headers_and_body_and_preserves_output_for_replay() {
     request.input.extend(output.clone());
     request.input.push(user_message("Continue"));
     let mut expected = initial_body();
-    expected["input"].as_array_mut().unwrap().extend(output);
+    expected["input"]
+        .as_array_mut()
+        .unwrap()
+        .extend(response()["output"].as_array().unwrap().clone());
     expected["input"]
         .as_array_mut()
         .unwrap()
