@@ -250,7 +250,9 @@ There is no separate memory store: memory is the [project instruction files](#to
 - It can only append. To fix or remove a note, edit the file.
 - A saved note is loaded from the file from the next session on.
 - `/memory` lists each loaded instruction file with its path, scope and
-  contents, read fresh from disk.
+  contents, read fresh from disk. On a terminal it opens in the
+  [explorer](#explorer-skill-and-memory-97), where `n` narrows the list to
+  the notes alone.
 
 ## Skills: `/skill` and `skill` (#83)
 
@@ -290,13 +292,39 @@ Run `git diff`, read each changed file in full, then ...
 - The system prompt lists each working skill's name and description, read at
   startup; the model loads one with the read-only `skill` tool (no approval)
   when it fits the task. The tool is only offered when a skill exists.
-- `/skill` lists the skills found, broken ones with why. `/skill <name> [task]`
+- `/skill` lists the skills found, broken ones with why (on a terminal, in the
+  [explorer](#explorer-skill-and-memory-97)). `/skill <name> [task]`
   sends the skill's instructions with your task as the message, read fresh from
   disk; it goes into history like any message. Tab completes skill names after
   `/skill `.
 - A skill is instructions only: it adds no tools and changes no approvals,
   workspace limits or `--purr` rules. Project instructions (`AGENTS.md`) still
   apply alongside it. Skills need tools; with `--no-tools` there are none.
+
+## Explorer: `/skill` and `/memory` (#97)
+
+On a terminal, `/skill` and `/memory` open a full-screen, read-only browser
+instead of printing: a list, then the selected skill or file in a scrollable
+reader (Markdown styled when color is on). Off a terminal (pipes, scripts)
+they print as before.
+
+| Key | List | Reader |
+|---|---|---|
+| ↑ ↓ (`k` `j`) | move | scroll a line |
+| PgUp PgDn | move a page | scroll a page (also `b`, space) |
+| Home End (`g` `G`) | first, last | top, bottom |
+| Enter (→) | read the selected one | |
+| `n` | `/memory` only: notes alone, or all files again | |
+| `u` | skills only: close and fill in `/skill <name> ` | same |
+| Esc (`q`) | close | back to the list (also ←) |
+
+- Nothing you browse calls the model, runs a skill or enters history. `u`
+  only fills in the input line; you add a task and press Enter yourself.
+- Skills show their scope (`project` or `user`, as discovery decides) and
+  broken ones show why. Files show their scope, in load order; one cut at
+  the 32 KiB cap says so. Notes are the `- ` items under `## Notes`.
+- It draws on the terminal's alternate screen, so the chat and scrollback
+  are untouched when it closes. It redraws on resize; Ctrl-C closes it.
 
 ## The crew: `delegate` (#76)
 

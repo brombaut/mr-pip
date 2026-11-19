@@ -3,12 +3,13 @@
 use crate::agent::{Agent, AgentEvent, ModelClient};
 use crate::api::{ApiError, output_text};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
+use crate::explorer::{Explorer, Step};
 use crate::guard::guard;
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     ASK, CLEAR_LIVE, CLEAR_SCREEN, COMMAND, DIM, PLAIN, RESET, ReplyStream, SPINNER, Style, USER,
-    approval_heading, banner, display_event, display_text, help_text, live_prompt, prompt_text,
-    rule, running_label, short_path, status_bar, width,
+    approval_heading, banner, display_event, display_text, height, help_text, live_prompt,
+    prompt_text, rule, running_label, short_path, status_bar, width,
 };
 use crate::session::Session;
 use crate::skills;
@@ -20,6 +21,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::{Duration, Instant};
 use tokio::signal::unix::Signal;
 use tokio::sync::mpsc::{self, Receiver};
@@ -217,6 +219,50 @@ async fn signalled(signal: &mut Option<Signal>) {
     }
 }
 
+/// Runs an explorer (#97) full screen until it closes: `None` when input
+/// ends or the chat shuts down. The alternate screen leaves the chat and its
+/// scrollback as they were; Ctrl-C closes it, like Esc from the list.
+async fn explore<E: Write>(
+    explorer: &mut Explorer,
+    input: &mut Receiver<io::Result<Input>>,
+    errors: &mut E,
+    color: bool,
+    signals: (&mut Option<Signal>, &mut Option<Signal>),
+    mut shutdown: Pin<&mut impl Future<Output = ()>>,
+) -> io::Result<Option<Step>> {
+    let (interrupts, winch) = signals;
+    write!(errors, "\x1b[?1049h\x1b[?25l")?;
+    let step = async {
+        loop {
+            // The top and bottom rows are margins, as in the chat.
+            let rows = explorer.render(width(), height().saturating_sub(2).max(1), color);
+            write!(errors, "\x1b[H\x1b[2J\r\n{}\n", rows.join("\n"))?;
+            errors.flush()?;
+            let key = tokio::select! {
+                biased;
+                _ = &mut shutdown => return Ok(None),
+                _ = signalled(interrupts) => return Ok(Some(Step::Close)),
+                // Redrawn for the new size, at the same place.
+                _ = signalled(winch) => continue,
+                item = input.recv() => match item.transpose()? {
+                    Some(Input::Key(key)) => key,
+                    // Pasted text means nothing here.
+                    Some(_) => continue,
+                    None => return Ok(None),
+                },
+            };
+            match explorer.key(key) {
+                Step::Stay => {}
+                step => return io::Result::Ok(Some(step)),
+            }
+        }
+    }
+    .await;
+    write!(errors, "\r\x1b[?25h\x1b[?1049l")?;
+    errors.flush()?;
+    step
+}
+
 /// Text-only/no-approval chat: any confirmation request is unavailable.
 pub async fn run_chat<C: ModelClient, W: Write, E: Write>(
     agent: &mut Agent<C>,
@@ -391,6 +437,33 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         continue;
                     }
                 }
+            }
+            // On a terminal these open the explorer; elsewhere they print.
+            Line::Command(command @ (chat::Command::Skills | chat::Command::Memory))
+                if style.tty && workspace.is_some() =>
+            {
+                let workspace = workspace.as_deref().unwrap_or(Path::new("."));
+                let mut explorer = match command {
+                    chat::Command::Skills => Explorer::skills(workspace, home.as_deref()),
+                    _ => Explorer::memory(workspace, home.as_deref()),
+                };
+                let signals = (&mut interrupts, &mut winch);
+                match explore(
+                    &mut explorer,
+                    input,
+                    errors,
+                    style.color,
+                    signals,
+                    shutdown.as_mut(),
+                )
+                .await?
+                {
+                    // Filled in, never sent: Enter is still the user's.
+                    Some(Step::Use(text)) => editor.set(&text),
+                    Some(_) => {}
+                    None => return Ok(()),
+                }
+                continue;
             }
             Line::Compact => Ask::Compact,
             Line::Exit => {

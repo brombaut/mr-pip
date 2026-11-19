@@ -524,6 +524,52 @@ pub(crate) fn width() -> usize {
     })
 }
 
+/// Terminal rows, read fresh like `width()`; 24 when unknown.
+pub(crate) fn height() -> usize {
+    rustix::termios::tcgetwinsize(io::stderr())
+        .ok()
+        .map(|size| usize::from(size.ws_row))
+        .filter(|&rows| rows > 0)
+        .unwrap_or(24)
+}
+
+/// Markdown as rows of at most `width` columns for the explorer (#97):
+/// neutralized (tabs as spaces), styled with color, wrapped like a reply.
+pub(crate) fn page_lines(color: bool, text: &str, width: usize) -> Vec<String> {
+    let text = display_text(&text.replace('\t', "    "));
+    let text = if color { markdown(&text, width) } else { text };
+    text.split('\n')
+        .flat_map(|line| {
+            let wrapped = wrap(line, width);
+            wrapped
+                .split('\n')
+                .flat_map(|row| chop(row, width))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A styled row cut into pieces of `width` visible columns: a word wider
+/// than the row is split instead of overflowing.
+/// ponytail: a style open across a cut does not carry to the next piece.
+fn chop(row: &str, width: usize) -> Vec<String> {
+    let (mut out, mut piece, mut seen, mut escape) = (Vec::new(), String::new(), 0, false);
+    for c in row.chars() {
+        let hidden = escape || c == '\x1b';
+        escape = hidden && c != 'm';
+        if !hidden {
+            if seen == width.max(1) {
+                out.push(std::mem::take(&mut piece));
+                seen = 0;
+            }
+            seen += 1;
+        }
+        piece.push(c);
+    }
+    out.push(piece);
+    out
+}
+
 const CODE: &str = "\x1b[38;5;180m";
 
 /// The styled subset (#66), applied only with color; everything else is kept

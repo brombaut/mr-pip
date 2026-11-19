@@ -1090,8 +1090,8 @@ const HELP: &str = "\
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
 /tools             show the tools, their limits and this session's calls
-/memory            show the instruction files loaded as memory, with their scope
-/skill [name] [task]  list skills, or send one's instructions with a task
+/memory            browse the instruction files loaded as memory (n: just the notes)
+/skill [name] [task]  browse skills, or send one's instructions with a task
 /compact           replace the history with a summary of it, to free context
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.";

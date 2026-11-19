@@ -27,7 +27,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep in the directory you start him in. File reads and listings are confined there; search paths are checked before ripgrep runs, with a [concurrent symlink-swap caveat](docs/reference/tools.md#code_search-18).
 - 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
 - 🐈 **Delegate to his crew.** Socks scouts, Mittens makes the change, Garfield picks holes in a plan, Cheshire gives a second opinion. Each works in a separate context, on its own model if you set one, so Mr. Pip's stays small.
-- 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.mrpip/AGENTS.md`, always asking first. `/memory` shows what is loaded.
+- 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.mrpip/AGENTS.md`, always asking first. `/memory` browses what is loaded.
 - 📜 **Skills.** Keep a workflow in `.agents/skills/<name>/SKILL.md` (or `~/.agents/skills/`). He sees each skill's name and description and loads one when it fits; `/skill <name>` runs it yourself.
 - 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL. Set `web_search = local` and he can search too, with no API key.
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
@@ -153,7 +153,8 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/config` | Show the active settings (never the API key). |
 | `/usage` | Show this session's turns, requests, tokens and cost. |
 | `/tools` | List the tools, whether each asks first, and this session's calls. |
-| `/skill [name] [task]` | List your skills, or send one's instructions with a task. |
+| `/memory` | Browse the instruction files loaded as memory, or just the notes in them. |
+| `/skill [name] [task]` | Browse your skills, or send one's instructions with a task. |
 | `/compact` | Summarize the conversation to free up context. |
 | `/exit` (`/quit`) | Quit. |
 

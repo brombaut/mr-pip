@@ -46,6 +46,9 @@ pub enum Key {
     Down,
     Home,
     End,
+    /// Scroll the explorer (#97); the input line ignores them.
+    PageUp,
+    PageDown,
     /// Ctrl-U: clear the line.
     Clear,
     /// Completes a slash command (#80); the chat loop handles it.
@@ -174,6 +177,8 @@ fn decode(
                 b"H" | b"1~" | b"7~" => Key::Home,
                 b"F" | b"4~" | b"8~" => Key::End,
                 b"3~" => Key::Delete,
+                b"5~" => Key::PageUp,
+                b"6~" => Key::PageDown,
                 // Enter with a modifier: xterm's `27;<mod>;13~` or the CSI u `13;<mod>u`.
                 sequence if is_modified_enter(sequence) => Key::Newline,
                 b"200~" => {
