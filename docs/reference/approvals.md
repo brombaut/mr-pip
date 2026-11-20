@@ -24,8 +24,9 @@ so each action is shown once (#94). With color the heading (or `confirm:`) and
 the question are bold gold, a color nothing else uses (#78). Also with color, the `  | ` gutter is dim, the tool's
 name on the first line is orange and bash's fixed ` in <workspace>:` is dim, so
 the command, URL, path or diff is the brightest thing in the block. The same
-goes for an `auto-approved` block, whose header is dim, and on `tool:` lines
-the input values are normal weight between dim labels. Piped output is unchanged.
+goes for an `auto-approved` block, whose header is dim and uses the same
+terminal gutter as a `tool:` line. On `tool:` lines the input values are normal
+weight between dim labels. Piped output is unchanged.
 
 Only `y` or `yes` typed after the prompt appears runs it. Anything else denies it.
 EOF or an input error also means unavailable. The model gets a recoverable

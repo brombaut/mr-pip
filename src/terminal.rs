@@ -7,7 +7,7 @@ use crate::explorer::{Explorer, Step};
 use crate::guard::guard;
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
-    ASK, CLEAR_LIVE, CLEAR_SCREEN, COMMAND, DIM, PLAIN, RESET, ReplyStream, SPINNER, Style, USER,
+    CLEAR_LIVE, CLEAR_SCREEN, COMMAND, DIM, PLAIN, RESET, ReplyStream, SPINNER, Style, USER,
     approval_heading, banner, display_event, display_text, height, help_text, live_prompt,
     prompt_text, rule, running_label, short_path, status_bar, width,
 };
@@ -528,6 +528,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // The reply being received, drawn as it arrives (#62).
         let stream = RefCell::new(ReplyStream::default());
         let held = Held::default();
+        // Crew identity outlives the held request line: spinner redraws or
+        // queued input may release that line before its approval arrives.
+        let active_crew = RefCell::new(None::<String>);
         let turn = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
@@ -565,6 +568,15 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     AgentEvent::Tool(ToolEvent::Requested(call)) => {
                         spinner.set((shown, running_label(&call.name)));
                     }
+                    AgentEvent::Crew(name, inner) => match **inner {
+                        AgentEvent::Tool(ToolEvent::Requested(_)) => {
+                            *active_crew.borrow_mut() = Some((*name).to_owned());
+                        }
+                        AgentEvent::Tool(ToolEvent::Finished(_, _)) => {
+                            active_crew.borrow_mut().take();
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
                 // Anything printed replaces the spinner line; the next tick redraws it.
@@ -583,7 +595,14 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     return display_event(event, style, *output, *errors);
                 }
                 release(&held, errors)?;
-                if style.tty && matches!(event, AgentEvent::Tool(ToolEvent::Requested(_))) {
+                let requested = match &event {
+                    AgentEvent::Tool(ToolEvent::Requested(_)) => true,
+                    AgentEvent::Crew(_, inner) => {
+                        matches!(inner, AgentEvent::Tool(ToolEvent::Requested(_)))
+                    }
+                    _ => false,
+                };
+                if style.tty && requested {
                     let mut line = Vec::new();
                     display_event(event, style, *output, &mut line)?;
                     *held.borrow_mut() = Some((Instant::now(), line));
@@ -700,6 +719,13 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         // Tools run one at a time, so this asks about the held
                         // line's action: the block below shows it instead (#94).
                         held.take();
+                        let crew = active_crew.borrow().clone();
+                        let crew = crew.as_deref().filter(|_| style.tty);
+                        let (gutter, indent) = match (style.tty, crew) {
+                            (_, Some(_)) => ("    ⎿ ", "    "),
+                            (true, None) => ("  ⎿ ", "  "),
+                            (false, None) => ("", ""),
+                        };
                         // --purr (#69): the guard's reason to ask about a bash command.
                         let flagged = match (auto, bash_command(&prompt.action)) {
                             (Some("--purr"), Some(command)) => guard(command),
@@ -717,9 +743,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
-                            // Nothing is asked, so the header loses its approval color.
-                            let header = format!("{}confirm:{}", style.paint(ASK), style.paint(RESET));
-                            writeln!(errors, "{}", shown.replacen(&header, &format!("{}auto-approved ({flag}):{}", style.paint(DIM), style.paint(RESET)), 1))?;
+                            // This replaces the tool line, so use the same gutter on a terminal.
+                            let owner = crew.map_or(String::new(), |name| format!("{name}: "));
+                            writeln!(errors, "{}{gutter}{owner}auto-approved ({flag}):{}", style.paint(DIM), style.paint(RESET))?;
+                            for line in shown.split('\n').skip(1) {
+                                writeln!(errors, "{indent}{line}")?;
+                            }
                             prompt.answer(Approval::Approved, flag, session)?;
                             continue;
                         }
@@ -743,13 +772,20 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             match text.rsplit_once('\n') {
                                 // The heading replaces `confirm:`; the question line gets the
                                 // bar under it, like the chat prompt.
-                                Some((head, question)) if style.tty => write!(
-                                    errors,
-                                    "{}\n{}\n{}",
-                                    approval_heading(style, &prompt.action),
-                                    head.split_once('\n').map_or(head, |(_, action)| action),
-                                    live_prompt("", question, &(status_bar(style, &items, APPROVAL_HINT, width()) + "\n"))
-                                )?,
+                                Some((head, question)) if style.tty => {
+                                    let action = head.split_once('\n').map_or(head, |(_, action)| action);
+                                    let bar = status_bar(style, &items, APPROVAL_HINT, width()) + "\n";
+                                    let heading = approval_heading(style, &prompt.action);
+                                    if let Some(name) = crew {
+                                        writeln!(errors, "{gutter}{name}: {heading}")?;
+                                        for line in action.split('\n') {
+                                            writeln!(errors, "{indent}{line}")?;
+                                        }
+                                    } else {
+                                        writeln!(errors, "{heading}\n{action}")?;
+                                    }
+                                    write!(errors, "{}", live_prompt("", question, &bar))?;
+                                }
                                 _ => write!(errors, "{text}")?,
                             }
                             errors.flush()?;

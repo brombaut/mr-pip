@@ -267,6 +267,21 @@ async fn approve_guarded_and_all_show_the_command_and_run_it_without_asking() {
     }
 }
 
+#[tokio::test]
+async fn auto_approval_uses_the_tool_gutter_on_a_terminal() {
+    let dir = workspace("auto-gutter");
+    let (_, errors) = session_in(&dir, "echo made", &[], Answer::Auto("guarded"), true).await;
+    assert!(
+        errors.contains(&format!(
+            "  ⎿ auto-approved (--purr):\n    | bash in {}:\n    | echo made\n    result: ok",
+            dir.display()
+        )),
+        "{errors:?}"
+    );
+    assert!(!errors.contains("tool: bash"), "{errors:?}");
+    assert!(!errors.contains("[y/N]"), "{errors:?}");
+}
+
 // The flagged commands only delete a directory made inside the test's own
 // scratch workspace, named by a relative path.
 #[tokio::test]

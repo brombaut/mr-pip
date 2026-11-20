@@ -1,10 +1,12 @@
 //! Real HTTP adapter + agent tests. Fake handlers never access the workspace.
 use mr_pip::{
-    agent::{Agent, AgentEvent, ModelClient},
+    agent::{Agent, AgentEvent, ModelClient, Role, register_delegate},
     api::{ApiError, Request, user_message},
-    line_editor::spawn_input,
+    chat::Approvals,
+    line_editor::{Input as TerminalInput, spawn_input},
+    render::Style,
     responses::{ResponsesClient, function_tool_declarations},
-    terminal::run_chat,
+    terminal::{ChatOptions, run_chat, run_chat_with_prompts},
     tools::{
         Approval, Cancellation, Confirmation, ToolContext, ToolFuture, ToolOutcome, ToolRegistry,
     },
@@ -218,6 +220,124 @@ async fn native_rounds_declarations_ids_order_reasoning_and_terminal_final_text(
         9,
         "no duplicated display text"
     );
+}
+
+#[tokio::test]
+async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_output() {
+    #[derive(Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct FetchInput {
+        url: String,
+    }
+
+    let slow_url = "https://example.test/slow";
+    let fast_url = "https://example.test/fast";
+    let server = MockServer::start().await;
+    script(
+        &server,
+        vec![
+            ok(vec![call(
+                "delegate",
+                "delegate",
+                &json!({"agent":"socks", "goal":"fetch", "context":"context", "done":"report", "report":"text"}).to_string(),
+            )]),
+            ok(vec![
+                call(
+                    "slow",
+                    "web_fetch",
+                    &json!({"url":slow_url}).to_string(),
+                ),
+                call(
+                    "fast",
+                    "web_fetch",
+                    &json!({"url":fast_url}).to_string(),
+                ),
+            ]),
+            ok(vec![text()]),
+            ok(vec![text()]),
+        ],
+    )
+    .await;
+
+    let (confirmation, mut prompts) = Approvals::new();
+    let mut root = ToolRegistry::default();
+    register_delegate(&mut root).unwrap();
+    let mut fetch = ToolRegistry::default();
+    fetch
+        .register(
+            "web_fetch",
+            "Fake local fetch",
+            |input: FetchInput, ctx| async move {
+                if input.url.ends_with("/slow") {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                }
+                match ctx.confirm(format!("web_fetch:\nGET {}", input.url)).await {
+                    Approval::Approved => ToolOutcome::Success {
+                        output: json!({"content":"local result"}),
+                    },
+                    approval => ToolOutcome::Rejected {
+                        reason: format!("{approval:?}"),
+                    },
+                }
+            },
+        )
+        .unwrap();
+    let mut ctx = context();
+    ctx.confirmation = Some(Arc::new(confirmation));
+    let mut agent = agent(&server, root, ctx);
+    agent.set_crew(vec![Role {
+        name: "socks",
+        instructions: "test socks".into(),
+        model: None,
+        registry: Some(fetch),
+    }]);
+
+    let (line, mut input) = tokio::sync::mpsc::channel(1);
+    line.send(Ok(TerminalInput::Line("go".into())))
+        .await
+        .unwrap();
+    drop(line);
+    let mut options = ChatOptions {
+        style: Style {
+            tty: true,
+            ..Style::default()
+        },
+        settings: json!({"approve":"guarded"}),
+        ..ChatOptions::default()
+    };
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    run_chat_with_prompts(
+        &mut agent,
+        &mut input,
+        &mut prompts,
+        &mut output,
+        &mut errors,
+        std::future::pending(),
+        &mut options,
+    )
+    .await
+    .unwrap();
+    let errors = String::from_utf8(errors).unwrap();
+    for url in [slow_url, fast_url] {
+        assert!(
+            errors.contains(&format!(
+                "    ⎿ socks: auto-approved (--purr):\n      | web_fetch:\n      | GET {url}\n      result: ok (12 bytes)"
+            )),
+            "{errors:?}"
+        );
+    }
+    // The slow request has legitimately outlived Held; the fast request is
+    // approved immediately and its Requested line is replaced, not repeated.
+    assert!(
+        errors.contains(&format!("    ⎿ socks: web_fetch url=\"{slow_url}\"")),
+        "{errors:?}"
+    );
+    assert!(
+        !errors.contains(&format!("    ⎿ socks: web_fetch url=\"{fast_url}\"")),
+        "{errors:?}"
+    );
+    assert_eq!(errors.matches("socks: auto-approved").count(), 2);
+    assert!(!errors.contains("[y/N]"), "{errors:?}");
 }
 
 #[derive(Clone)]
