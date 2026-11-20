@@ -1,7 +1,7 @@
 //! Read-only explorers (#97): on a terminal, `/skill` and `/memory` open a
 //! full-screen list of skills or instruction files, and Enter reads one in a
 //! scrollable Markdown view. Browsing never calls the model, runs a skill or
-//! touches history; `u` on a skill only fills in `/skill <name> ` to edit.
+//! touches history.
 use crate::chat::instruction_files;
 use crate::line_editor::Key;
 use crate::render::{ACCENT, DIM, RESET, display_text, page_lines, short_path};
@@ -19,7 +19,7 @@ pub struct Entry {
     pub path: String,
     /// Markdown for the reader.
     pub body: String,
-    /// A working skill, so `u` can fill in `/skill <name> `.
+    /// A working skill, whose description heads its instructions.
     pub skill: bool,
 }
 
@@ -28,8 +28,6 @@ pub struct Entry {
 pub enum Step {
     Stay,
     Close,
-    /// Close and put this in the input line, unsent.
-    Use(String),
 }
 
 pub struct Explorer {
@@ -162,11 +160,6 @@ impl Explorer {
         match (self.reading, key) {
             (Some(_), Key::Esc | Key::Left | Key::Char('q')) => self.reading = None,
             (None, Key::Esc | Key::Char('q')) => return Step::Close,
-            (_, Key::Char('u')) => {
-                if let Some(entry) = self.shown().get(self.selected).filter(|e| e.skill) {
-                    return Step::Use(format!("/skill {} ", entry.name));
-                }
-            }
             (Some(line), key) => {
                 self.reading = Some(match key {
                     Key::Up | Key::Char('k') => line.saturating_sub(1),
@@ -233,9 +226,8 @@ impl Explorer {
                 out.extend(lines.iter().skip(line).take(room).cloned());
                 out.resize(3 + room, String::new());
                 let end = (line + room).min(lines.len());
-                let use_hint = if entry.skill { " · u use" } else { "" };
                 (
-                    format!("↑↓ pgup pgdn home end{use_hint} · esc back"),
+                    "↑↓ pgup pgdn home end · esc back".into(),
                     format!("{}–{end}/{}", (line + 1).min(end), lines.len()),
                 )
             }
@@ -295,9 +287,6 @@ impl Explorer {
                 }
                 out.resize(2 + room, String::new());
                 let mut hints = vec!["↑↓ move", "enter read"];
-                if entries.iter().any(|e| e.skill) {
-                    hints.push("u use");
-                }
                 if self.notes.is_some() {
                     hints.push(if filtered {
                         "n all files"
@@ -385,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn browses_skills_reads_one_and_only_fills_in_its_command() {
+    fn browses_skills_reads_one_and_ignores_u() {
         let dir = std::env::temp_dir().join(format!("mrpip-explorer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (repo, home) = (dir.join("repo"), dir.join("home"));
@@ -422,11 +411,15 @@ mod tests {
         assert!(list[2].contains("broken   broken"), "{list:?}");
         assert!(list[3].contains("release  user     Cut it"), "{list:?}");
         assert!(list[7].ends_with("1/3"));
-        // A broken skill reads its reason and cannot be used.
+        // `u` does nothing even when a working skill is selected.
         assert_eq!(
-            press(&mut explorer, &[Key::Enter, Key::Char('u')]),
+            press(&mut explorer, &[Key::Down, Key::Char('u')]),
             Step::Stay
         );
+        assert_eq!((explorer.selected, explorer.reading), (1, None));
+        // A broken skill still opens in the reader.
+        assert_eq!(press(&mut explorer, &[Key::Home, Key::Enter]), Step::Stay);
+        assert_eq!(explorer.reading, Some(0));
         // Into the long one: every line is reachable, the last page holds.
         assert_eq!(
             press(&mut explorer, &[Key::Esc, Key::End, Key::Enter]),
@@ -441,10 +434,9 @@ mod tests {
         assert!(page[11].ends_with("37–43/43"), "{page:?}");
         press(&mut explorer, &[Key::PageUp, Key::Home]);
         assert!(explorer.render(40, 12, false)[11].ends_with("1–7/43"));
-        assert_eq!(
-            press(&mut explorer, &[Key::Char('u')]),
-            Step::Use("/skill review ".into())
-        );
+        let reading = explorer.reading;
+        assert_eq!(press(&mut explorer, &[Key::Char('u')]), Step::Stay);
+        assert_eq!(explorer.reading, reading);
         assert_eq!(press(&mut explorer, &[Key::Esc, Key::Esc]), Step::Close);
         // Tiny and odd sizes still give exactly the rows asked for.
         for (width, rows) in [(1, 1), (5, 3), (200, 50)] {

@@ -315,11 +315,9 @@ they print as before.
 | Home End (`g` `G`) | first, last | top, bottom |
 | Enter (→) | read the selected one | |
 | `n` | `/memory` only: notes alone, or all files again | |
-| `u` | skills only: close and fill in `/skill <name> ` | same |
 | Esc (`q`) | close | back to the list (also ←) |
 
-- Nothing you browse calls the model, runs a skill or enters history. `u`
-  only fills in the input line; you add a task and press Enter yourself.
+- Nothing you browse calls the model, runs a skill or enters history.
 - Skills show their scope (`project` or `user`, as discovery decides) and
   broken ones show why. Files show their scope, in load order; one cut at
   the 32 KiB cap says so. Notes are the `- ` items under `## Notes`.

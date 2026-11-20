@@ -458,8 +458,6 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 )
                 .await?
                 {
-                    // Filled in, never sent: Enter is still the user's.
-                    Some(Step::Use(text)) => editor.set(&text),
                     Some(_) => {}
                     None => return Ok(()),
                 }
