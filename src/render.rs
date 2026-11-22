@@ -792,8 +792,10 @@ fn table(header: &str, delimiter: &str, rows: &[&str], width: usize) -> String {
 
 /// The only tool names ever echoed, with their spinner labels. A name the
 /// model invents is never shown. Adding a tool means adding it here.
-const TOOLS: [(&str, &str); 9] = [
+/// Every tool `main.rs` can register; anything else shows as unrecognized.
+const TOOLS: [(&str, &str); 10] = [
     ("delegate", "delegating"),
+    ("skill", "loading a skill"),
     ("remember", "saving a note"),
     ("read_file", "running read_file"),
     ("list_files", "running list_files"),
@@ -1742,9 +1744,15 @@ mod tests {
             )
             .unwrap();
         }
-        for name in ["bash", "edit_file", "code_search", "private-tool\u{1b}"] {
+        for name in [
+            "bash",
+            "edit_file",
+            "code_search",
+            "skill",
+            "private-tool\u{1b}",
+        ] {
             call.name = name.into();
-            call.arguments = json!({"path":"shown-write-path", "pattern":"shown-pattern", "command":"echo shown-command TOKEN=private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
+            call.arguments = json!({"name":"private-skill", "path":"shown-write-path", "pattern":"shown-pattern", "command":"echo shown-command TOKEN=private-shell-token", "old_str":"private-old-content", "new_str":"private-new-content", "token":"private-credential"}).to_string();
             display_event(
                 AgentEvent::Tool(ToolEvent::Requested(&call)),
                 Style::default(),
@@ -1797,6 +1805,8 @@ mod tests {
         assert!(
             err.contains("tool: code_search pattern=\"shown-pattern\" path=\"shown-write-path\"\n")
         );
+        // A registered tool is named even when its inputs stay hidden (#100).
+        assert!(err.contains("tool: skill inputs=[redacted]\n"));
         assert!(err.contains("tool: [unrecognized tool] inputs=[redacted]\n"));
         assert!(err.contains("error: tool failed (details withheld)"));
         assert!(err.contains("result: rejected (details withheld)"));
@@ -1804,7 +1814,7 @@ mod tests {
         assert!(err.chars().all(|c| !c.is_control() || c == '\n'));
         assert_eq!(
             err.lines().count(),
-            15,
+            17,
             "each event occupies exactly one line"
         );
     }
