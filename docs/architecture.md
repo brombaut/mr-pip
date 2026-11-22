@@ -271,14 +271,24 @@ Input arrives from a dedicated thread, as keystrokes on a terminal or whole line
 
 ## Where to look in the code
 
-| Concern | Module |
+Start from the entry point named here rather than reading a whole module; `src/render.rs` alone is over 60 KB.
+
+| Concern | Where |
 | --- | --- |
-| Startup wiring | `src/main.rs`, `src/config.rs` |
-| Terminal frontend | `src/terminal.rs`, `src/line_editor.rs`, `src/render.rs` |
+| Startup wiring, tool registry, crew roles | `src/main.rs` (`registry`, `run`), `src/config.rs` |
+| Terminal event loop and input queue | `src/terminal.rs::run_chat_with_prompts` |
+| Key decoding, paste and line editing | `src/line_editor.rs` (`decode`, `Editor`) |
+| Slash-command parsing, completion and dispatch | `src/chat.rs` (`COMMANDS`, `parse`, `completions`, `command`) |
+| Banner, wrapping and status bar layout | `src/render.rs` (`banner`, `reply_block`, `status_bar`); the status values come from `src/terminal.rs::status_items` |
+| Tool lines and approval prompts | `src/render.rs` (`display_event`, `TOOLS`, `prompt_text`) |
+| Skill and memory browser | `src/explorer.rs` |
+| Usage counters and session cost | `src/chat.rs` (`Stats`, `cost`) |
+| Turn start and settling, system prompt | `src/chat.rs` (`turn`, `finish`, `system_prompt`, `instruction_files`) |
 | Command guard for `--purr` | `src/guard.rs` |
 | Credential redaction for display | `src/redact.rs` |
-| Chat rules | `src/chat.rs` |
-| Agent and tool loop | `src/agent.rs` |
+| Agent and tool loop, the crew | `src/agent.rs` |
+| Model router | `src/router.rs` |
+| Skills | `src/skills.rs` |
 | Model clients | `src/responses.rs`, `src/api.rs` |
 | Tool plumbing | `src/tools.rs` |
 | Workspace confinement | `src/workspace.rs` |

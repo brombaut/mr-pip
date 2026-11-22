@@ -167,6 +167,7 @@ Each tool call shows as a dim `tool:` line with its inputs, such as `tool: bash 
 - [docs/reference.md](docs/reference.md): an index to setup, configuration, each tool's exact behavior and safety boundary, and the session log format.
 - [docs/architecture.md](docs/architecture.md): how it works inside: the components, a turn end to end, and the safety boundaries.
 - [docs/roadmap.md](docs/roadmap.md): project direction and ideas for later.
+- [AGENTS.md](AGENTS.md): working on Mr. Pip: build and test commands, conventions, how to read an issue in full, and a link to the [code map](docs/architecture.md#where-to-look-in-the-code).
 - [Geoffrey Huntley's workshop](https://ghuntley.com/agent/): where it all started.
 
 ## License
