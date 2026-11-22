@@ -106,3 +106,19 @@ Ctrl-D then exited cleanly. To repeat it, start the current binary with
 `MRPIP_SESSIONS=off` in a disposable synthetic repo (tools are now on by default;
 omit the removed `--tools` flag). Drive it through a pty, because approvals
 ignore type-ahead and piped `y` lines are discarded.
+
+## Terminal UI, offline (#109)
+
+`scripts/smoke_terminal.py` runs the built binary in a 120x40 pty with a
+throwaway `$HOME`, `MRPIP_SESSIONS=off`, a 20-second limit and a loopback
+Responses mock, so it needs no credentials and sends nothing to a provider. It
+types one message, waits for the mock's reply on screen, and exits with `/exit`:
+
+```sh
+cargo build --locked
+python3 scripts/smoke_terminal.py
+```
+
+CI runs it through `scripts/test_smoke_terminal.py`. For another terminal check,
+import `mock`, `reply` and `Pty` from it instead of writing a new pty driver:
+queue the mock's replies, `send` keys and `expect` text on screen.
