@@ -320,16 +320,16 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
     let prompt = format!("{}>{} ", style.paint(USER), style.paint(RESET));
     loop {
         let queued = queue.pop_front();
+        // Read fresh, so a skill added mid-session completes and runs too.
+        if let Some(workspace) = &workspace {
+            editor.skills = skills::names(workspace, home.as_deref());
+        }
         if style.tty {
             // A blank line between whatever came last and the next prompt.
             if !first {
                 writeln!(output)?;
             }
             editor.forget_screen();
-            // Read fresh, so a skill added mid-session completes too.
-            if let Some(workspace) = &workspace {
-                editor.skills = skills::names(workspace, home.as_deref());
-            }
             match &queued {
                 // No box: the queued message is shown as if just entered.
                 Some(line) => echo(&editor, output, &prompt, line)?,
@@ -416,7 +416,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             }
         }
         let skill_message;
-        let ask = match chat::parse(&line) {
+        let ask = match chat::parse(&line, &editor.skills) {
             Line::Message(text) => Ask::Message(text),
             Line::Skill(name, task) => {
                 let found = match &workspace {

@@ -1092,6 +1092,7 @@ const HELP: &str = "\
 /tools             show the tools, their limits and this session's calls
 /memory            browse the instruction files loaded as memory (n: just the notes)
 /skill [name] [task]  browse skills, or send one's instructions with a task
+/<skill> [task]    the same as /skill <skill> [task], unless a command has that name
 /compact           replace the history with a summary of it, to free context
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.";
@@ -1118,9 +1119,9 @@ pub fn command_len(line: &str) -> usize {
 }
 
 /// The lines Tab could make of what is typed (#80): a `/` and the start of
-/// a command name, in `/help` order, or `/skill ` and the start of one of
-/// `skills` (#83). Empty for ordinary text, `//`, a name already complete, or
-/// anything after the name.
+/// a command name, in `/help` order, then of a skill's (#101); or `/skill `
+/// and the start of one of `skills` (#83). Empty for ordinary text, `//`, a
+/// name already complete, or anything after the name.
 pub fn completions(line: &str, skills: &[String]) -> Vec<String> {
     let unfinished = |start: &str| !start.contains(|c: char| c == '/' || c.is_whitespace());
     let Some(start) = line.strip_prefix('/') else {
@@ -1128,11 +1129,18 @@ pub fn completions(line: &str, skills: &[String]) -> Vec<String> {
     };
     let (names, prefix, start) = match start.strip_prefix("skill ") {
         Some(start) => (
-            skills.iter().map(String::as_str).collect(),
+            skills.iter().map(String::as_str).collect::<Vec<_>>(),
             "/skill ",
             start,
         ),
-        None => (COMMANDS.to_vec(), "/", start),
+        None => (
+            COMMANDS
+                .into_iter()
+                .chain(skills.iter().map(String::as_str))
+                .collect(),
+            "/",
+            start,
+        ),
     };
     if !unfinished(start) {
         return Vec::new();
@@ -1144,7 +1152,9 @@ pub fn completions(line: &str, skills: &[String]) -> Vec<String> {
         .collect()
 }
 
-pub fn parse(line: &str) -> Line<'_> {
+/// What a typed line is. `skills` are the working skill names, so `/<skill>`
+/// runs one (#101) when no command has that name.
+pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
     let Some(rest) = line.trim_start().strip_prefix('/') else {
         return Line::Message(line);
     };
@@ -1160,6 +1170,10 @@ pub fn parse(line: &str) -> Line<'_> {
             Some((name, task)) => Line::Skill(name, task.trim()),
             None => Line::Skill(args.trim(), ""),
         };
+    }
+    let first = rest.split(char::is_whitespace).next().unwrap_or("");
+    if !COMMANDS.contains(&first) && skills.iter().any(|skill| skill == first) {
+        return Line::Skill(first, rest[first.len()..].trim());
     }
     let mut words = rest.split_whitespace();
     let name = words.next().unwrap_or("");
@@ -1641,6 +1655,28 @@ mod tests {
         }
     }
 
+    /// Cheap drift check (#106): a command added to `COMMANDS` must be in
+    /// `/help` and in both command tables in the docs.
+    #[test]
+    fn every_command_is_in_help_and_the_docs() {
+        for (doc, text, mark) in [
+            ("/help", HELP, "/"),
+            ("README.md", include_str!("../README.md"), "`/"),
+            (
+                "docs/reference/chat.md",
+                include_str!("../docs/reference/chat.md"),
+                "`/",
+            ),
+        ] {
+            for name in COMMANDS {
+                assert!(
+                    text.contains(&format!("{mark}{name}")),
+                    "/{name} is not in {doc}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn completions_are_only_for_an_unfinished_command_name() {
         assert_eq!(completions("/co", &[]), ["/config", "/compact"]);
@@ -1651,6 +1687,10 @@ mod tests {
             ["/skill review", "/skill release"]
         );
         assert_eq!(completions("/skill rev", &skills), ["/skill review"]);
+        assert_eq!(
+            completions("/re", &skills),
+            ["/resume", "/review", "/release"]
+        );
         for line in ["/skill review", "/skill review x", "/skill  re"] {
             assert!(completions(line, &skills).is_empty(), "{line:?}");
         }
@@ -1661,28 +1701,45 @@ mod tests {
 
     #[test]
     fn parse_tells_messages_commands_and_mistakes_apart() {
-        assert_eq!(parse("  hello"), Line::Message("  hello"));
-        assert_eq!(parse("//etc/hosts?"), Line::Message("/etc/hosts?"));
-        assert_eq!(parse(" /help "), Line::Command(Command::Help));
-        assert_eq!(parse("/clear"), Line::Command(Command::New));
-        assert_eq!(parse("/resume"), Line::Command(Command::Resume("last")));
-        assert_eq!(parse("/resume abc"), Line::Command(Command::Resume("abc")));
-        assert_eq!(parse("/model"), Line::Command(Command::Model(None)));
+        assert_eq!(parse("  hello", &[]), Line::Message("  hello"));
+        assert_eq!(parse("//etc/hosts?", &[]), Line::Message("/etc/hosts?"));
+        assert_eq!(parse(" /help ", &[]), Line::Command(Command::Help));
+        assert_eq!(parse("/clear", &[]), Line::Command(Command::New));
         assert_eq!(
-            parse("/model m2"),
+            parse("/resume", &[]),
+            Line::Command(Command::Resume("last"))
+        );
+        assert_eq!(
+            parse("/resume abc", &[]),
+            Line::Command(Command::Resume("abc"))
+        );
+        assert_eq!(parse("/model", &[]), Line::Command(Command::Model(None)));
+        assert_eq!(
+            parse("/model m2", &[]),
             Line::Command(Command::Model(Some("m2")))
         );
-        assert_eq!(parse("/usage"), Line::Command(Command::Usage));
-        assert_eq!(parse("/tools"), Line::Command(Command::Tools));
-        assert_eq!(parse("/compact"), Line::Compact);
-        assert_eq!(parse("/quit"), Line::Exit);
-        assert_eq!(parse("/skill "), Line::Command(Command::Skills));
-        assert_eq!(parse("/skill review"), Line::Skill("review", ""));
+        assert_eq!(parse("/usage", &[]), Line::Command(Command::Usage));
+        assert_eq!(parse("/tools", &[]), Line::Command(Command::Tools));
+        assert_eq!(parse("/compact", &[]), Line::Compact);
+        assert_eq!(parse("/quit", &[]), Line::Exit);
+        assert_eq!(parse("/skill ", &[]), Line::Command(Command::Skills));
+        assert_eq!(parse("/skill review", &[]), Line::Skill("review", ""));
         assert_eq!(
-            parse("/skill review main.rs\nand tests "),
+            parse("/skill review main.rs\nand tests ", &[]),
             Line::Skill("review", "main.rs\nand tests")
         );
-        assert!(matches!(parse("/skills"), Line::Invalid(_)));
+        assert!(matches!(parse("/skills", &[]), Line::Invalid(_)));
+        // A skill runs as `/<name>` (#101); a command of the same name wins.
+        let skills = ["review".to_owned(), "help".to_owned()];
+        assert_eq!(
+            parse("/review main.rs\nand tests ", &skills),
+            Line::Skill("review", "main.rs\nand tests")
+        );
+        assert_eq!(parse("/review", &skills), Line::Skill("review", ""));
+        assert_eq!(parse("/help", &skills), Line::Command(Command::Help));
+        assert!(
+            matches!(parse("/reviews", &skills), Line::Invalid(text) if text.starts_with("unknown command"))
+        );
         for (line, start) in [
             ("/help me", "wrong arguments for /help"),
             ("/model a b", "wrong arguments for /model"),
@@ -1691,7 +1748,7 @@ mod tests {
             ("/memory now", "wrong arguments for /memory"),
         ] {
             assert!(
-                matches!(parse(line), Line::Invalid(text) if text.starts_with(start)),
+                matches!(parse(line, &[]), Line::Invalid(text) if text.starts_with(start)),
                 "{line}"
             );
         }

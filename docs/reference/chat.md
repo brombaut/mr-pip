@@ -87,11 +87,15 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/config` | show the active settings and session id; the key is never among them |
   | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history; each model's cost and the session's in USD, split into provider-reported and estimated amounts (see [session cost](#session-cost-84)) |
   | `/tools` | each tool with a one-line description, whether it asks first, its limits and this session's calls (ok, failed, denied, interrupted); or why tools are off |
+  | `/memory` | browse the instruction files loaded as memory, or just the notes in them (see [the explorer](tools.md#explorer-skill-and-memory-97)) |
+  | `/skill [name] [task]` | browse the skills, or send one's instructions with a task (see [skills](tools.md#skills-skill-and-skill-83)) |
+  | `/<skill> [task]` | the same as `/skill <skill> [task]` (#101); a command of the same name wins, so `/skill <name>` always works |
   | `/compact` | ask `model.summarize` (or the current model if unset) to summarize the conversation and replace history with the summary, freeing context |
   | `/exit` (`/quit`) | quit |
 
   To send a message that starts with `/`, type `//`: one slash is removed. An
-  unknown command or wrong arguments shows an error and sends nothing.
+  unknown command or wrong arguments shows an error and sends nothing. Tab
+  completes command names, then skill names, after `/`.
 - Ctrl-C at a terminal prompt clears the input line; a second Ctrl-C with no key
   typed in between exits, and the status bar says so (#79). During a turn, an
   approval prompt included, and always on piped input, one Ctrl-C exits. EOF

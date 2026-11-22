@@ -295,8 +295,10 @@ Run `git diff`, read each changed file in full, then ...
 - `/skill` lists the skills found, broken ones with why (on a terminal, in the
   [explorer](#explorer-skill-and-memory-97)). `/skill <name> [task]`
   sends the skill's instructions with your task as the message, read fresh from
-  disk; it goes into history like any message. Tab completes skill names after
-  `/skill `.
+  disk; it goes into history like any message. `/<name> [task]` does the same
+  (#101) unless a command has that name, so `/skill <name>` is the way to run
+  a skill called `help`. Tab completes skill names after `/skill ` and, after
+  the command names, after `/`.
 - A skill is instructions only: it adds no tools and changes no approvals,
   workspace limits or `--purr` rules. Project instructions (`AGENTS.md`) still
   apply alongside it. Skills need tools; with `--no-tools` there are none.
