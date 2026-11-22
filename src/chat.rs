@@ -920,15 +920,16 @@ pub fn instruction_files(workspace: &Path, home: Option<&Path>) -> (Vec<(PathBuf
     (out, false)
 }
 
-/// Run one user turn. Every event goes to the session log, then `on_event`.
-/// The first failed write cancels the turn; `finish` reports it.
+/// Run one user turn. Every event goes to the session log, then `on_event`
+/// with the stats as they stand after counting it (#102). The first failed
+/// write cancels the turn; `finish` reports it.
 pub async fn turn<C: ModelClient>(
     agent: &mut Agent<C>,
     session: Option<&Session>,
     stats: &mut Stats,
     ask: Ask<'_>,
     cancellation: &Cancellation,
-    on_event: &mut impl FnMut(AgentEvent<'_>) -> io::Result<()>,
+    on_event: &mut impl FnMut(AgentEvent<'_>, &Stats) -> io::Result<()>,
 ) -> io::Result<Turn> {
     if let Some(session) = session {
         match ask {
@@ -975,7 +976,7 @@ pub async fn turn<C: ModelClient>(
         if failed.is_none()
             && let Err(error) = session
                 .map_or(Ok(()), |session| session.record_event(&event, cost))
-                .and_then(|()| on_event(event))
+                .and_then(|()| on_event(event, stats))
         {
             failed = Some(error);
             cancellation.cancel();

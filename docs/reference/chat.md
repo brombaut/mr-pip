@@ -214,7 +214,10 @@ usual. Raw tool inputs/results and native metadata are not dumped to the termina
 
 ## Session cost (#84)
 
-The status bar starts its second line with what the session has cost, in USD:
+The status bar starts its second line with what the session has cost, in USD.
+It moves as each request is counted, the crew's included, so a long turn shows
+its running total between tool calls and at approval prompts, before any reply
+(#102):
 
 | Shown | Meaning |
 |---|---|

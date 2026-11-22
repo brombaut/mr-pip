@@ -506,8 +506,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             }
         };
         let before = agent.history().len();
-        // Usage as of the turn's start; the next prompt shows the new totals.
-        let items = status_items(agent, options);
+        // The bar's usage follows each request as it is counted (#102).
+        let items = RefCell::new(status_items(agent, options));
+        let window = options.settings["context_window"].as_u64();
         let session = options.session.as_ref();
         // `--purr` or `--dangerously-purr`; otherwise approvals ask.
         let auto = match options.settings["approve"].as_str() {
@@ -535,7 +536,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
             let terminal = RefCell::new((&mut *output, &mut *errors));
-            let mut events = |event: AgentEvent<'_>| {
+            let mut events = |event: AgentEvent<'_>, stats: &Stats| {
+                items.borrow_mut()[1] = stats.brief(window);
                 let (output, errors) = &mut *terminal.borrow_mut();
                 let (shown, _) = spinner.get();
                 // Reply text: only what the stream has not drawn yet.
@@ -642,7 +644,14 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     // Short enough to fit a narrow bar, which drops a hint that doesn't.
                     queued => format!("{queued} queued · esc to cancel"),
                 };
-                draw_box(editor, errors, style, &prompt, &items, (&line, &hint))?;
+                draw_box(
+                    editor,
+                    errors,
+                    style,
+                    &prompt,
+                    &items.borrow(),
+                    (&line, &hint),
+                )?;
                 live_rows.set(editor.box_row());
                 spinner.set((true, label));
                 io::Result::Ok(())
@@ -774,7 +783,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 // bar under it, like the chat prompt.
                                 Some((head, question)) if style.tty => {
                                     let action = head.split_once('\n').map_or(head, |(_, action)| action);
-                                    let bar = status_bar(style, &items, APPROVAL_HINT, width()) + "\n";
+                                    let bar = status_bar(style, &items.borrow(), APPROVAL_HINT, width()) + "\n";
                                     let heading = approval_heading(style, &prompt.action);
                                     if let Some(name) = crew {
                                         writeln!(errors, "{gutter}{name}: {heading}")?;

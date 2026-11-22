@@ -340,6 +340,68 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
     assert!(!errors.contains("[y/N]"), "{errors:?}");
 }
 
+/// The bar shows the session's cost as each request is counted, between tool
+/// rounds and before any reply text, not only at the next prompt (#102).
+#[tokio::test]
+async fn tty_status_bar_shows_cost_between_tool_rounds() {
+    let server = MockServer::start().await;
+    let costed = |output: Vec<Value>, usd: f64| {
+        let mut body = response(output);
+        body["usage"]["cost"] = json!(usd);
+        ResponseTemplate::new(200).set_body_json(body)
+    };
+    script(
+        &server,
+        vec![
+            costed(vec![fake_call("one", "nap")], 0.25),
+            costed(vec![fake_call("two", "nap")], 0.5),
+            costed(vec![text()], 0.25),
+        ],
+    )
+    .await;
+    // Each tool call outlasts a few spinner ticks, so the bar is redrawn.
+    let mut registry = ToolRegistry::default();
+    registry
+        .register("fake", "Slow fake tool", |_: Input, _| async {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            ToolOutcome::Success {
+                output: json!("rested"),
+            }
+        })
+        .unwrap();
+    let mut agent = agent(&server, registry, context());
+    let (line, mut input) = tokio::sync::mpsc::channel(1);
+    line.send(Ok(TerminalInput::Line("go".into())))
+        .await
+        .unwrap();
+    drop(line);
+    let mut options = ChatOptions {
+        style: Style {
+            tty: true,
+            ..Style::default()
+        },
+        ..ChatOptions::default()
+    };
+    let (_, mut prompts) = Approvals::new();
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    run_chat_with_prompts(
+        &mut agent,
+        &mut input,
+        &mut prompts,
+        &mut output,
+        &mut errors,
+        std::future::pending(),
+        &mut options,
+    )
+    .await
+    .unwrap();
+    let errors = String::from_utf8(errors).unwrap();
+    assert!(errors.contains("$0.25 · 2 tokens"), "{errors:?}");
+    assert!(errors.contains("$0.75 · 4 tokens"), "{errors:?}");
+    // Counted once each: the live bar's last total is the session's.
+    assert_eq!(options.stats.brief(None), "$1.00 · 6 tokens");
+}
+
 #[derive(Clone)]
 struct EventWriter(Arc<Mutex<Vec<u8>>>);
 impl std::io::Write for EventWriter {
