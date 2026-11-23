@@ -7,7 +7,9 @@ use crate::agent::{Agent, AgentEvent, ModelClient};
 use crate::api::{ApiError, Cost, Response, Usage};
 use crate::config::{self, ConfigFile, Prices};
 use crate::session::{Resumed, Session};
-use crate::tools::{Approval, Cancellation, Confirmation, ToolEvent, ToolFuture, ToolOutcome};
+use crate::tools::{
+    Approval, Cancellation, Confirmation, ToolDefinition, ToolEvent, ToolFuture, ToolOutcome,
+};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -266,6 +268,14 @@ fn dollars(usd: f64) -> String {
 /// Tool outcome counts, in this order (#47).
 const OUTCOMES: [&str; 4] = ["ok", "failed", "denied", "interrupted"];
 
+/// One crew member's share of the session, for `/crew` (#105).
+#[derive(Default, Clone, Copy)]
+struct Member {
+    delegations: u64,
+    tokens: Tokens,
+    spend: Spend,
+}
+
 /// What this chat session has used, for `/usage` and `/tools` (#47). `/new` and
 /// `/resume` start it over; a resumed session's earlier requests are in `resumed`.
 /// Every request counts once, as it arrives: the crew's, `/compact`'s, and those
@@ -281,6 +291,9 @@ pub struct Stats {
     largest: u64,
     last: u64,
     tools: BTreeMap<String, [u64; 4]>,
+    /// Live requests by who made them: `pip` (the orchestrator, `/compact`
+    /// too) or a crew member's name (#105).
+    crew: BTreeMap<String, Member>,
     /// From the `response` lines of a resumed session's log; never counted live.
     resumed: Tokens,
     /// Their logged costs, which do count in the session's cost.
@@ -316,12 +329,21 @@ impl Stats {
 
     /// Counts the event; a response's cost, for the log, is returned.
     fn record(&mut self, event: &AgentEvent<'_>) -> Option<Cost> {
+        self.count("pip", event)
+    }
+
+    /// `record`, for the requests of `who`.
+    fn count(&mut self, who: &str, event: &AgentEvent<'_>) -> Option<Cost> {
         match event {
             // The crew's tokens and calls count (#76), but the context gauge
             // (`last`, `largest`) is the orchestrator's alone.
-            AgentEvent::Crew(_, inner) => {
+            AgentEvent::Crew(name, inner) => {
+                // Each delegation ends with one transcript (#105).
+                if let AgentEvent::Transcript(_) = **inner {
+                    self.crew.entry((*name).to_owned()).or_default().delegations += 1;
+                }
                 let gauge = (self.last, self.largest);
-                let cost = self.record(inner);
+                let cost = self.count(name, inner);
                 (self.last, self.largest) = gauge;
                 return cost;
             }
@@ -334,6 +356,9 @@ impl Stats {
                 self.largest = self.largest.max(self.last);
                 let cost = cost(&reply.model, &reply.usage, &self.prices);
                 self.spend.entry(reply.model.clone()).or_default().add(cost);
+                let member = self.crew.entry(who.to_owned()).or_default();
+                member.tokens.add(&reply.usage);
+                member.spend.add(cost);
                 return cost;
             }
             AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
@@ -455,6 +480,91 @@ impl Stats {
                     ""
                 ));
             }
+        }
+        lines.join("\n")
+    }
+
+    /// `/crew` (#105): a row per member with its model, tools and live share.
+    fn crew<C: ModelClient>(&self, agent: &Agent<C>) -> String {
+        fn reach<'a>(tools: impl Iterator<Item = &'a ToolDefinition>) -> &'static str {
+            let names: Vec<&str> = tools.map(|tool| tool.name.as_str()).collect();
+            match names {
+                _ if names.is_empty() => "none",
+                _ if names.iter().any(|name| APPROVED_TOOLS.contains(name)) => "read+write",
+                _ => "read-only",
+            }
+        }
+        let mut members = vec![(
+            "pip",
+            agent.model().to_owned(),
+            reach(agent.tool_definitions()),
+        )];
+        for role in agent.crew() {
+            members.push((
+                role.name,
+                role.model.clone().unwrap_or_else(|| "same as Pip".into()),
+                role.registry
+                    .as_ref()
+                    .map_or("none", |registry| reach(registry.definitions())),
+            ));
+        }
+        let mut rows = vec![
+            [
+                "member",
+                "model",
+                "tools",
+                "delegations",
+                "requests",
+                "input",
+                "cached",
+                "output",
+                "cost",
+            ]
+            .map(String::from),
+        ];
+        for (name, model, tools) in members {
+            let member = self.crew.get(name).copied().unwrap_or_default();
+            let tokens = member.tokens;
+            rows.push([
+                name.to_owned(),
+                model,
+                tools.to_owned(),
+                if name == "pip" {
+                    "-".into()
+                } else {
+                    member.delegations.to_string()
+                },
+                tokens.requests.to_string(),
+                tokens.input.to_string(),
+                tokens
+                    .cached
+                    .map_or("-".into(), |cached| cached.to_string()),
+                tokens.output.to_string(),
+                member.spend.brief().unwrap_or_else(|| "-".into()),
+            ]);
+        }
+        let widths: Vec<usize> = (0..rows[0].len())
+            .map(|column| rows.iter().map(|row| row[column].len()).max().unwrap_or(0))
+            .collect();
+        let mut lines: Vec<String> = rows
+            .iter()
+            .map(|row| {
+                let cells: Vec<String> = row
+                    .iter()
+                    .zip(&widths)
+                    .map(|(cell, width)| format!("{cell:<width$}"))
+                    .collect();
+                cells.join("  ").trim_end().to_owned()
+            })
+            .collect();
+        if agent.crew().is_empty() {
+            lines.push("no crew: delegation needs tools".into());
+        }
+        if self.resumed.requests > 0 {
+            lines.push(format!(
+                "{} from before the resume are not split by member; see /usage",
+                plural(self.resumed.requests, "request")
+            ));
         }
         lines.join("\n")
     }
@@ -1075,6 +1185,8 @@ pub enum Command<'a> {
     Model(Option<&'a str>),
     Config,
     Usage,
+    /// `/crew` (#105): each crew member's model, tools and share of the session.
+    Crew,
     Tools,
     Memory,
     /// `/skill` alone: list the skills found.
@@ -1090,6 +1202,7 @@ const HELP: &str = "\
                    (with the router: auto, strong or weak; any other pins a model)
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
+/crew              show each crew member's model, tools, delegations, tokens and cost
 /tools             show the tools, their limits and this session's calls
 /memory            browse the instruction files loaded as memory (n: just the notes)
 /skill [name] [task]  browse skills, or send one's instructions with a task
@@ -1099,9 +1212,9 @@ const HELP: &str = "\
 Start a message with // to send one that begins with /.";
 
 /// Every command name, aliases too, in `/help` order.
-pub const COMMANDS: [&str; 14] = [
-    "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "tools", "memory",
-    "skill", "compact", "exit", "quit",
+pub const COMMANDS: [&str; 15] = [
+    "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "crew", "tools",
+    "memory", "skill", "compact", "exit", "quit",
 ];
 
 /// How many leading characters of `line` are a known `/command` (#81), for the
@@ -1188,6 +1301,7 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
         ("model", id) => Some(Command::Model(id)),
         ("config", None) => Some(Command::Config),
         ("usage", None) => Some(Command::Usage),
+        ("crew", None) => Some(Command::Crew),
         ("tools", None) => Some(Command::Tools),
         ("memory", None) => Some(Command::Memory),
         ("compact", None) => return Line::Compact,
@@ -1465,6 +1579,7 @@ pub async fn command<C: ModelClient>(
             Ok(lines.join("\n"))
         }
         Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),
+        Command::Crew => Ok(stats.crew(agent)),
         Command::Tools => Ok(stats.tools(agent, settings)),
         Command::Skills => Ok(match settings["workspace"].as_str() {
             Some(workspace) => crate::skills::listing(
@@ -1955,6 +2070,103 @@ mod tests {
                 .usage(None)
                 .contains("resumed   1 request, 1 in, 1 out, $0.0040")
         );
+    }
+
+    #[test]
+    fn crew_rows_split_requests_cost_and_delegations_by_member() {
+        use crate::agent::Role;
+        use crate::tools::ToolRegistry;
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        struct Empty {}
+        let tools = |names: &[&str]| {
+            let mut registry = ToolRegistry::default();
+            for name in names {
+                registry
+                    .register(name, "fake", |_: Empty, _| async {
+                        ToolOutcome::error("unused")
+                    })
+                    .unwrap();
+            }
+            registry
+        };
+        let client = crate::responses::ResponsesClient::new("k", "http://127.0.0.1:9").unwrap();
+        let mut agent = Agent::new(client, "big", 256);
+        let role = |name, model: Option<&str>, registry| Role {
+            name,
+            instructions: String::new(),
+            model: model.map(Into::into),
+            registry,
+        };
+        agent.set_crew(vec![
+            role("socks", Some("cheap-1"), Some(tools(&["read_file"]))),
+            role("mittens", None, Some(tools(&["read_file", "edit_file"]))),
+            role("cheshire", None, None),
+        ]);
+        let reply = |model: &str, value: Value| Response {
+            id: "r".into(),
+            model: model.into(),
+            status: "completed".into(),
+            output: Vec::new(),
+            usage: usage(value),
+        };
+        let mut stats = Stats::new(vec![("cheap".into(), [1.0, 1.0, 1.0, 1.0])]);
+        let own = reply(
+            "big",
+            json!({"input_tokens": 10, "output_tokens": 5, "cost": 0.25}),
+        );
+        let crew = reply(
+            "cheap-1",
+            json!({"input_tokens": 500_000, "output_tokens": 0, "input_tokens_details": {"cached_tokens": 100}}),
+        );
+        stats.record(&AgentEvent::Response(&own));
+        for _ in 0..2 {
+            stats.record(&AgentEvent::Crew("socks", &AgentEvent::Response(&crew)));
+            stats.record(&AgentEvent::Crew("socks", &AgentEvent::Transcript(&[])));
+        }
+        let text = stats.crew(&agent);
+        let rows: Vec<Vec<&str>> = text
+            .lines()
+            .map(|l| l.split_whitespace().collect())
+            .collect();
+        assert_eq!(rows[0][0], "member", "{text}");
+        assert_eq!(
+            rows[1],
+            ["pip", "big", "none", "-", "1", "10", "-", "5", "$0.25"]
+        );
+        assert_eq!(
+            rows[2],
+            [
+                "socks",
+                "cheap-1",
+                "read-only",
+                "2",
+                "2",
+                "1000000",
+                "200",
+                "0",
+                "~$1.00"
+            ]
+        );
+        assert_eq!(
+            rows[3],
+            [
+                "mittens",
+                "same",
+                "as",
+                "Pip",
+                "read+write",
+                "0",
+                "0",
+                "0",
+                "-",
+                "0",
+                "-"
+            ]
+        );
+        assert_eq!(rows[4][..5], ["cheshire", "same", "as", "Pip", "none"]);
+        // The session's cost is the members' added up, each request once.
+        assert_eq!(stats.brief(None), "~$1.25 · 1000015 tokens");
+        assert!(stats.fresh().crew(&agent).contains("socks"));
     }
 
     #[test]

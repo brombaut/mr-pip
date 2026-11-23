@@ -163,6 +163,11 @@ impl<C: ModelClient> Agent<C> {
         self.crew = crew;
     }
 
+    /// Who `delegate` can hand work to, for `/crew` (#105).
+    pub fn crew(&self) -> &[Role] {
+        &self.crew
+    }
+
     /// A crew member's model from the next delegation on (#87); `None`: the
     /// orchestrator's. No such member (tools off): nothing to change.
     pub fn set_role_model(&mut self, name: &str, model: Option<String>) {

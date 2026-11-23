@@ -152,6 +152,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/model [id]` | Show the model and the provider's model list, or switch to another one. |
 | `/config` | Show the active settings (never the API key). |
 | `/usage` | Show this session's turns, requests, tokens and cost. |
+| `/crew` | Show each crew member's model, tools, delegations, requests, tokens and cost this session. |
 | `/tools` | List the tools, whether each asks first, and this session's calls. |
 | `/memory` | Browse the instruction files loaded as memory, or just the notes in them. |
 | `/skill [name] [task]` | Browse your skills, or send one's instructions with a task. |
