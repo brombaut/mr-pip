@@ -1443,8 +1443,9 @@ impl Reload {
 
     /// Before each line: reread the file if its mtime moved, and apply what
     /// changed. Lines to show come back; a bad edit is a warning, and the
-    /// previous settings stay. `Err` is a failed session log write.
-    pub fn check<C: ModelClient>(
+    /// previous settings stay. A changed model is checked against the
+    /// provider's list (#111). `Err` is a failed session log write.
+    pub async fn check<C: ModelClient>(
         &mut self,
         agent: &mut Agent<C>,
         settings: &mut Value,
@@ -1458,14 +1459,62 @@ impl Reload {
         self.modified = modified;
         match ConfigFile::load() {
             Ok(file) => {
-                let file = std::mem::replace(&mut self.file, file);
-                apply(&file, &self.file, agent, settings, stats, session)
+                let old = std::mem::replace(&mut self.file, file);
+                let mut lines = apply(&old, &self.file, agent, settings, stats, session)?;
+                let keys: Vec<String> = model_keys(false)
+                    .into_iter()
+                    .filter(|key| config::setting(&old, key) != config::setting(&self.file, key))
+                    .collect();
+                lines.extend(check_models(agent, &self.file, &keys).await);
+                Ok(lines)
             }
             Err(error) => Ok(vec![format!(
                 "config: {error}; keeping the previous settings"
             )]),
         }
     }
+}
+
+/// Every setting that names a model (#111); the router's tiers only when it is on.
+pub fn model_keys(router: bool) -> Vec<String> {
+    let tiers = if router { &["strong", "weak"][..] } else { &[] };
+    std::iter::once("default_model".to_owned())
+        .chain(
+            ROLES
+                .iter()
+                .chain(tiers)
+                .map(|role| format!("model.{role}")),
+        )
+        .collect()
+}
+
+/// One warning naming each of `keys` whose model the provider doesn't list
+/// (#111), so a typo shows before a request fails on it. Not an error: some
+/// providers leave models out of `/models`. No listing: no warning.
+pub async fn check_models<C: ModelClient>(
+    agent: &Agent<C>,
+    file: &ConfigFile,
+    keys: &[String],
+) -> Option<String> {
+    let set: Vec<(&String, String)> = keys
+        .iter()
+        .filter_map(|key| Some((key, config::setting(file, key)?)))
+        .collect();
+    if set.is_empty() {
+        return None;
+    }
+    let listed = agent.models().await.ok()?;
+    let unknown: Vec<String> = set
+        .into_iter()
+        .filter(|(_, model)| !listed.contains(model))
+        .map(|(key, model)| format!("{model} ({key})"))
+        .collect();
+    (!unknown.is_empty()).then(|| {
+        format!(
+            "warning: the provider doesn't list {}; requests that use it may fail",
+            unknown.join(", ")
+        )
+    })
 }
 
 /// Only settings whose value changed between `old` and `new` are applied, so

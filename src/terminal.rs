@@ -411,7 +411,10 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         editor.remember(&line);
         if let Some(reload) = &mut options.reload {
             let session = options.session.as_ref();
-            for note in reload.check(agent, &mut options.settings, &mut options.stats, session)? {
+            let notes = reload
+                .check(agent, &mut options.settings, &mut options.stats, session)
+                .await?;
+            for note in notes {
                 writeln!(errors, "{}", display_text(&note))?;
             }
         }

@@ -51,6 +51,19 @@ impl Drop for Scratch {
     }
 }
 
+/// The bodies of the inference requests the binary sent, in order: the
+/// startup model check's `GET /models` (#111) has none and is skipped.
+async fn bodies(server: &wiremock::MockServer) -> Vec<serde_json::Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.method == wiremock::http::Method::POST)
+        .map(|request| request.body_json().unwrap())
+        .collect()
+}
+
 #[tokio::test]
 async fn output_budget_override_reaches_responses_wire_request_from_real_binary() {
     use std::{io::Write, process::Stdio};
@@ -95,8 +108,7 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("Assistant: Budget accepted."));
-    let request = server.received_requests().await.unwrap().pop().unwrap();
-    let body: serde_json::Value = request.body_json().unwrap();
+    let body = bodies(&server).await.pop().unwrap();
     assert!(
         body.get("tools").is_none(),
         "--no-tools must not advertise tools"
@@ -189,11 +201,7 @@ async fn real_binary_read_file_roundtrip_with_and_without_git() {
             2
         );
         assert_eq!(count.load(Ordering::SeqCst), 3);
-        let requests = server.received_requests().await.unwrap();
-        let bodies: Vec<Value> = requests
-            .iter()
-            .map(|request| request.body_json().unwrap())
-            .collect();
+        let bodies = bodies(&server).await;
         for body in &bodies {
             // The system prompt goes with every request, with the tool rules.
             let instructions = body["instructions"].as_str().unwrap();
@@ -343,13 +351,7 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
             2
         );
         assert_eq!(count.load(Ordering::SeqCst), 4);
-        let bodies: Vec<Value> = server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .map(|r| r.body_json().unwrap())
-            .collect();
+        let bodies = bodies(&server).await;
         for body in &bodies {
             let tools = body["tools"].as_array().unwrap();
             assert_eq!(
@@ -664,8 +666,7 @@ async fn sessions_are_logged_live_privately_without_the_key_and_resume_replays_h
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("Assistant: SESSION_OK"));
-    let request = server.received_requests().await.unwrap().pop().unwrap();
-    let body = String::from_utf8(request.body).unwrap();
+    let body = bodies(&server).await.pop().unwrap().to_string();
     for earlier in [
         "Read fixture",
         "function_call_output",
@@ -732,13 +733,7 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
         assert!(stderr.contains(&expected), "{expected}: {stderr}");
     }
     assert!(!stderr.contains("test-key"));
-    let bodies: Vec<serde_json::Value> = server
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .map(|request| serde_json::from_slice(&request.body).unwrap())
-        .collect();
+    let bodies = bodies(&server).await;
     assert_eq!(bodies.len(), 3, "/exit stops before `ignored`");
     // History only: the system prompt has these words too.
     let second = bodies[1]["input"].to_string();
@@ -767,7 +762,7 @@ async fn slash_commands_switch_sessions_and_models_and_are_logged() {
 #[tokio::test]
 #[cfg(target_os = "linux")]
 async fn real_binary_hosted_web_search_is_declared_shown_and_replayed() {
-    use serde_json::{Value, json};
+    use serde_json::json;
     use std::{io::Write, process::Stdio};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
     let server = MockServer::start().await;
@@ -814,13 +809,7 @@ async fn real_binary_hosted_web_search_is_declared_shown_and_replayed() {
         "tool: web_search query=\"shown-query-marker\"\nresult: ok\n".repeat(2)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("Assistant: FOUND"));
-    let bodies: Vec<Value> = server
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .map(|request| request.body_json().unwrap())
-        .collect();
+    let bodies = bodies(&server).await;
     for body in &bodies {
         let tools = body["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 9);
@@ -936,7 +925,8 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
 
 /// #88: `/model` lists what `GET {base_url}/models` returns, with each
 /// protocol's auth, marking the current model; a 404 is a note, and the chat
-/// goes on.
+/// goes on. #111: the same list is checked once at startup, and an unlisted
+/// model setting is one warning naming it; without a list, nothing is said.
 #[tokio::test]
 async fn model_lists_the_providers_models_or_notes_why_not() {
     use serde_json::json;
@@ -956,7 +946,8 @@ async fn model_lists_the_providers_models_or_notes_why_not() {
             .respond_with(ResponseTemplate::new(200).set_body_json(
                 json!({"data": [{"id": "auto", "object": "model"}, {"id": "other"}]}),
             ))
-            .expect(1)
+            // Startup's check, then `/model`.
+            .expect(2)
             .mount(&server)
             .await;
         let missing = MockServer::start().await;
@@ -966,6 +957,7 @@ async fn model_lists_the_providers_models_or_notes_why_not() {
                 let mut child = scratch
                     .command()
                     .env("MRPIP_API", api)
+                    .env("MRPIP_MODEL_GARFIELD", "typo-model")
                     .arg("--no-tools")
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
@@ -991,6 +983,16 @@ async fn model_lists_the_providers_models_or_notes_why_not() {
             };
             assert!(errors.contains(expected), "{api}: {errors}");
             assert!(errors.contains("model is now m2"), "{api}: {errors}");
+            let warning = "warning: the provider doesn't list typo-model (model.garfield);";
+            assert_eq!(
+                errors.matches("warning:").count(),
+                usize::from(base == server.uri()),
+                "{api}: {errors}"
+            );
+            assert!(
+                base != server.uri() || errors.contains(warning),
+                "{api}: {errors}"
+            );
         }
     }
 }
@@ -1072,12 +1074,10 @@ async fn config_edits_apply_between_turns() {
     ] {
         assert!(errors.contains(expected), "{expected}: {errors}");
     }
-    let models: Vec<Value> = server
-        .received_requests()
+    let models: Vec<Value> = bodies(&server)
         .await
-        .unwrap()
         .iter()
-        .map(|request| request.body_json::<Value>().unwrap()["model"].clone())
+        .map(|body| body["model"].clone())
         .collect();
     assert_eq!(models, ["a", "b", "b", "c"]);
     assert_eq!(

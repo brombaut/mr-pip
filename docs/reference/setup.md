@@ -61,6 +61,16 @@ fragment. `.env` files are ignored by Git but are **not** loaded by the
 application. During development, `cargo run --locked -- <flags>` runs the same
 binary from the checkout.
 
+### Model IDs are checked at startup (#111)
+
+Before the first turn, mrpip fetches the provider's model list (`GET {base_url}/models`,
+as `/model` does) once and checks every model setting against it: `default_model`,
+`model.<crew>`, `model.summarize`, and `model.strong`/`model.weak` when the router is on.
+Any that aren't listed are named in one warning, with the setting each came from. It's
+only a warning, since some providers leave models out of their list. If the list can't
+be fetched (no such endpoint, offline), nothing is said. A config edit that changes a
+model setting is checked the same way.
+
 ### Editing the config mid-session (#87)
 
 Before each line you enter, mrpip checks whether `~/.mrpip/config` has changed

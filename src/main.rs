@@ -474,6 +474,12 @@ async fn run_chat<C: ModelClient>(
     } else {
         (None, spawn_input(io::BufReader::new(io::stdin()))?)
     };
+    // Before the first turn, not on the first request that uses a bad ID (#111).
+    let router = agent.router().is_some();
+    if let Some(warning) = chat::check_models(&agent, &file, &chat::model_keys(router)).await {
+        let mut errors = Padded::new(io::stderr(), style.tty, style.color);
+        writeln!(errors, "{warning}")?;
+    }
     let mut options = ChatOptions {
         style,
         session,
