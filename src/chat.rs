@@ -484,6 +484,92 @@ impl Stats {
         lines.join("\n")
     }
 
+    /// `/context` (#110): what fills the context window, by source. Estimated
+    /// at four characters a token; the latest request's reported input is the
+    /// real total to check it against.
+    fn context<C: ModelClient>(&self, agent: &Agent<C>, settings: &Value) -> String {
+        let tokens = |text: &str| text.chars().count() as u64 / 4;
+        let prompt = agent.instructions().unwrap_or("");
+        let (files, skills) = match (settings["tools"] == true, settings["workspace"].as_str()) {
+            (true, Some(workspace)) => {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let (files, _) = instruction_files(Path::new(workspace), home.as_deref());
+                let skills = crate::skills::prompt_section(Path::new(workspace), home.as_deref());
+                (files, skills)
+            }
+            _ => (Vec::new(), String::new()),
+        };
+        // What the prompt holds now: a file edited since startup is not in it.
+        let files: Vec<(String, u64)> = files
+            .into_iter()
+            .filter(|(_, text)| prompt.contains(text.as_str()))
+            .map(|(path, text)| (path.display().to_string(), tokens(&text)))
+            .collect();
+        let skills = if prompt.contains(&skills) {
+            tokens(&skills)
+        } else {
+            0
+        };
+        let tools: Vec<(String, u64)> = agent
+            .tool_definitions()
+            .zip(crate::responses::function_tool_declarations(
+                agent.tool_definitions(),
+            ))
+            .map(|(tool, declaration)| (tool.name.clone(), tokens(&declaration.to_string())))
+            .collect();
+        let conversation = tokens(&serde_json::to_string(agent.history()).unwrap_or_default());
+        let total = |rows: &[(String, u64)]| rows.iter().map(|(_, count)| count).sum::<u64>();
+        let instructions = total(&files);
+        // The rest of the prompt: system.md, the environment and git status.
+        let system = tokens(prompt).saturating_sub(instructions + skills);
+        let used = system + total(&tools) + instructions + skills + conversation;
+        let window = settings["context_window"]
+            .as_u64()
+            .filter(|window| *window > 0);
+        let mut rows = vec![("system prompt".to_owned(), system, 0)];
+        rows.push((format!("tools ({})", tools.len()), total(&tools), 0));
+        rows.extend(tools.into_iter().map(|(name, count)| (name, count, 1)));
+        rows.push(("instruction files".into(), instructions, 0));
+        rows.extend(files.into_iter().map(|(path, count)| (path, count, 1)));
+        rows.push(("skills listing".into(), skills, 0));
+        rows.push(("conversation".into(), conversation, 0));
+        if let Some(window) = window {
+            rows.push(("free".into(), window.saturating_sub(used), 0));
+        }
+        let of = window.unwrap_or(used).max(1) as f64;
+        let share = |count: u64| format!("{:.1}%", count as f64 * 100.0 / of);
+        let mut lines = vec![match window {
+            Some(window) => format!(
+                "~{used} of {window} tokens ({}), estimated at 4 characters a token",
+                share(used)
+            ),
+            None => format!(
+                "~{used} tokens, estimated at 4 characters a token; set context_window to see the free space"
+            ),
+        }];
+        lines.push(match self.last {
+            0 => "no request yet to check it against".into(),
+            last => format!("the latest request's input was {last} tokens, as reported"),
+        });
+        let label = rows
+            .iter()
+            .map(|(label, _, depth)| label.len() + 2 * depth)
+            .max()
+            .unwrap_or(0);
+        let digits = rows
+            .iter()
+            .map(|(_, count, _)| count.to_string().len())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        for (name, count, depth) in rows {
+            let name = format!("{}{name}", "  ".repeat(depth));
+            let (tilde, share) = (format!("~{count}"), share(count));
+            lines.push(format!("  {name:<label$}  {tilde:>digits$}  {share:>6}"));
+        }
+        lines.join("\n")
+    }
+
     /// `/crew` (#105): a row per member with its model, tools and live share.
     fn crew<C: ModelClient>(&self, agent: &Agent<C>) -> String {
         fn reach<'a>(tools: impl Iterator<Item = &'a ToolDefinition>) -> &'static str {
@@ -1185,6 +1271,8 @@ pub enum Command<'a> {
     Model(Option<&'a str>),
     Config,
     Usage,
+    /// `/context` (#110): what fills the context window, by source.
+    Context,
     /// `/crew` (#105): each crew member's model, tools and share of the session.
     Crew,
     Tools,
@@ -1202,6 +1290,7 @@ const HELP: &str = "\
                    (with the router: auto, strong or weak; any other pins a model)
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
+/context           show what fills the context window, by source (estimated)
 /crew              show each crew member's model, tools, delegations, tokens and cost
 /tools             show the tools, their limits and this session's calls
 /memory            browse the instruction files loaded as memory (n: just the notes)
@@ -1212,9 +1301,9 @@ const HELP: &str = "\
 Start a message with // to send one that begins with /.";
 
 /// Every command name, aliases too, in `/help` order.
-pub const COMMANDS: [&str; 15] = [
-    "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "crew", "tools",
-    "memory", "skill", "compact", "exit", "quit",
+pub const COMMANDS: [&str; 16] = [
+    "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "context", "crew",
+    "tools", "memory", "skill", "compact", "exit", "quit",
 ];
 
 /// How many leading characters of `line` are a known `/command` (#81), for the
@@ -1301,6 +1390,7 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
         ("model", id) => Some(Command::Model(id)),
         ("config", None) => Some(Command::Config),
         ("usage", None) => Some(Command::Usage),
+        ("context", None) => Some(Command::Context),
         ("crew", None) => Some(Command::Crew),
         ("tools", None) => Some(Command::Tools),
         ("memory", None) => Some(Command::Memory),
@@ -1579,6 +1669,7 @@ pub async fn command<C: ModelClient>(
             Ok(lines.join("\n"))
         }
         Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),
+        Command::Context => Ok(stats.context(agent, settings)),
         Command::Crew => Ok(stats.crew(agent)),
         Command::Tools => Ok(stats.tools(agent, settings)),
         Command::Skills => Ok(match settings["workspace"].as_str() {
@@ -1795,7 +1886,7 @@ mod tests {
 
     #[test]
     fn completions_are_only_for_an_unfinished_command_name() {
-        assert_eq!(completions("/co", &[]), ["/config", "/compact"]);
+        assert_eq!(completions("/co", &[]), ["/config", "/context", "/compact"]);
         assert_eq!(completions("/", &[]).len(), COMMANDS.len());
         let skills = ["review".to_owned(), "release".to_owned()];
         assert_eq!(
@@ -2070,6 +2161,80 @@ mod tests {
                 .usage(None)
                 .contains("resumed   1 request, 1 in, 1 out, $0.0040")
         );
+    }
+
+    #[test]
+    fn context_splits_the_prompt_tools_files_and_history_against_the_window() {
+        use crate::tools::{ToolContext, ToolRegistry};
+        #[derive(serde::Deserialize, schemars::JsonSchema)]
+        struct Empty {}
+        let dir = std::env::temp_dir().join(format!("mrpip-context-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "r".repeat(400)).unwrap();
+        let mut registry = ToolRegistry::default();
+        registry
+            .register("fake", "f".repeat(400).as_str(), |_: Empty, _| async {
+                ToolOutcome::error("unused")
+            })
+            .unwrap();
+        let context = ToolContext {
+            workspace: dir.clone(),
+            confirmation: None,
+            cancellation: Cancellation::default(),
+        };
+        let client = crate::responses::ResponsesClient::new("k", "http://127.0.0.1:9").unwrap();
+        let mut agent = Agent::with_tools(client, "m", 256, registry, context).unwrap();
+        let project = project_instructions(&dir, None);
+        agent.set_instructions(format!("{}{project}", "s".repeat(800)));
+        agent.set_history(vec![crate::api::user_message("u".repeat(4000))]);
+        let settings = json!({"tools": true, "workspace": dir, "context_window": 10_000});
+        let mut stats = Stats::default();
+        let text = stats.context(&agent, &settings);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let row = |name: &str| -> u64 {
+            let line = text
+                .lines()
+                .find(|line| line.trim_start().starts_with(name))
+                .unwrap();
+            let count = line
+                .split('~')
+                .nth(1)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap();
+            count.parse().unwrap()
+        };
+        // The file is its own row and comes out of the prompt, not twice.
+        assert_eq!(
+            row(&dir.join("AGENTS.md").display().to_string()),
+            100,
+            "{text}"
+        );
+        assert_eq!(row("instruction files"), 100);
+        assert_eq!(row("system prompt"), (800 + project.len() as u64) / 4 - 100);
+        assert!((100..200).contains(&row("fake")), "{text}");
+        assert_eq!(row("tools (1)"), row("fake"));
+        assert_eq!(row("skills listing"), 0);
+        assert!((1000..1020).contains(&row("conversation")), "{text}");
+        let used = row("system prompt") + row("tools (1)") + 100 + row("conversation");
+        assert_eq!(row("free"), 10_000 - used);
+        assert!(
+            text.starts_with(&format!("~{used} of 10000 tokens")),
+            "{text}"
+        );
+        assert!(text.contains("no request yet"));
+        // Without a window: shares of the total, and no free row.
+        stats.last = 1234;
+        let text = stats.context(&agent, &json!({"tools": false}));
+        assert!(text.contains("set context_window"), "{text}");
+        assert!(text.contains("input was 1234 tokens"));
+        assert!(
+            !text
+                .lines()
+                .any(|line| line.trim_start().starts_with("free"))
+        );
+        assert!(text.contains("instruction files"));
     }
 
     #[test]

@@ -186,6 +186,11 @@ impl<C: ModelClient> Agent<C> {
         self.request.instructions = Some(instructions.into());
     }
 
+    /// The system prompt, for `/context` (#110).
+    pub fn instructions(&self) -> Option<&str> {
+        self.request.instructions.as_deref()
+    }
+
     pub fn history(&self) -> &[Item] {
         &self.request.input
     }

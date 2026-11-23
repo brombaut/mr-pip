@@ -1078,8 +1078,8 @@ mod tests {
     fn tab_completes_a_command_and_leaves_other_text_alone() {
         let mut editor = Editor::default();
         for (typed, text, hint) in [
-            ("/c", "/clear ", "tab: /clear /config /crew /compact"),
-            ("o", "/clear o", IDLE_HINT),
+            ("/co", "/config ", "tab: /config /context /compact"),
+            ("o", "/config o", IDLE_HINT),
             ("\x15/", "/help ", "tab: /help /new /clear /resume …"),
             ("\x15/zz", "/zz", IDLE_HINT),
         ] {
