@@ -361,6 +361,8 @@ impl Stats {
                 member.spend.add(cost);
                 return cost;
             }
+            // Unknown until the next request: it was the summary's (#112).
+            AgentEvent::Compacted { .. } => self.last = 0,
             AgentEvent::Tool(ToolEvent::Finished(call, outcome)) => {
                 let index = match outcome {
                     ToolOutcome::Success { .. } => 0,
@@ -770,7 +772,7 @@ pub enum Ask<'a> {
 
 const COMPACT_PROMPT: &str = include_str!("../prompts/compact.md").trim_ascii_end();
 
-const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md").trim_ascii_end();
+pub(crate) const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md").trim_ascii_end();
 
 const SYSTEM: &str = include_str!("../prompts/system.md").trim_ascii_end();
 
@@ -1116,14 +1118,48 @@ pub fn instruction_files(workspace: &Path, home: Option<&Path>) -> (Vec<(PathBuf
     (out, false)
 }
 
+/// How full the context may get before a message compacts it first (#112).
+const COMPACT_AT_PERCENT: u64 = 80;
+/// The latest user turns an automatic compaction keeps verbatim (#112).
+const KEEP_TURNS: usize = 2;
+
+/// Compact on the user's behalf (#112): the summary is logged, not shown.
+async fn auto_compact<C: ModelClient>(
+    agent: &mut Agent<C>,
+    keep: usize,
+    reason: &str,
+    cancellation: &Cancellation,
+    observe: &mut impl FnMut(AgentEvent<'_>),
+) -> Result<(), ApiError> {
+    let mut quiet = |event: AgentEvent<'_>| {
+        if !matches!(event, AgentEvent::TextDelta(_)) {
+            observe(event);
+        }
+    };
+    let note = COMPACT_NOTE;
+    let cancellation = cancellation.clone();
+    agent
+        .compact(COMPACT_PROMPT, note, keep, cancellation, &mut quiet)
+        .await?;
+    observe(AgentEvent::Compacted {
+        reason,
+        items: agent.history(),
+    });
+    Ok(())
+}
+
 /// Run one user turn. Every event goes to the session log, then `on_event`
 /// with the stats as they stand after counting it (#102). The first failed
-/// write cancels the turn; `finish` reports it.
+/// write cancels the turn; `finish` reports it. With `window` (the
+/// `context_window` setting), a message that starts past
+/// `COMPACT_AT_PERCENT` compacts history first; with or without it, a request
+/// the provider refuses as too long compacts once and is retried (#112).
 pub async fn turn<C: ModelClient>(
     agent: &mut Agent<C>,
     session: Option<&Session>,
     stats: &mut Stats,
     ask: Ask<'_>,
+    window: Option<u64>,
     cancellation: &Cancellation,
     on_event: &mut impl FnMut(AgentEvent<'_>, &Stats) -> io::Result<()>,
 ) -> io::Result<Turn> {
@@ -1136,7 +1172,11 @@ pub async fn turn<C: ModelClient>(
     if let Ask::Message(_) = ask {
         stats.turns += 1;
     }
-    let committed = agent.history().len();
+    let mut committed = agent.history().len();
+    let full = window
+        .filter(|window| *window > 0)
+        .map(|window| stats.last * 100 / window)
+        .filter(|percent| *percent >= COMPACT_AT_PERCENT);
     let (changed, tokens) = (Cell::new(false), Cell::new((0, 0)));
     let mut failed = None;
     let mut observe = |event: AgentEvent<'_>| {
@@ -1179,7 +1219,38 @@ pub async fn turn<C: ModelClient>(
         }
     };
     let response = match ask {
-        Ask::Message(text) => {
+        Ask::Message(text) => 'message: {
+            if let Some(percent) = full {
+                let reason = format!("context {percent}% full");
+                // A failed summary leaves history as it was: send anyway,
+                // or every message would fail the same way.
+                match auto_compact(agent, KEEP_TURNS, &reason, cancellation, &mut observe).await {
+                    Ok(()) => committed = agent.history().len(),
+                    Err(ApiError::Cancelled) => break 'message Err(ApiError::Cancelled),
+                    Err(_) => {}
+                }
+            }
+            let reply = agent
+                .send_message_with_events(text, cancellation.clone(), &mut observe)
+                .await;
+            let error = match reply {
+                Err(error) if error.is_context_overflow() => error,
+                reply => break 'message reply,
+            };
+            // Read-only rounds of the refused turn go; anything that changed
+            // something stays, and is summarized with the rest.
+            let keep = if changed.get() {
+                0
+            } else {
+                agent.truncate_history(committed);
+                KEEP_TURNS
+            };
+            let reason = "the provider refused the request as too long";
+            match auto_compact(agent, keep, reason, cancellation, &mut observe).await {
+                Ok(()) => committed = agent.history().len(),
+                Err(ApiError::Cancelled) => break 'message Err(ApiError::Cancelled),
+                Err(_) => break 'message Err(error),
+            }
             agent
                 .send_message_with_events(text, cancellation.clone(), &mut observe)
                 .await
@@ -1189,6 +1260,7 @@ pub async fn turn<C: ModelClient>(
                 .compact(
                     COMPACT_PROMPT,
                     COMPACT_NOTE,
+                    0,
                     cancellation.clone(),
                     &mut observe,
                 )

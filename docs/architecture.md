@@ -220,7 +220,7 @@ Every session is one append-only file, one JSON record per line, written as each
 Two record types matter for resuming; the rest are an audit trail:
 
 - A **turn** record closes each turn with its status and exactly the history items that turn committed.
-- A **compact** record holds the whole history after a `/compact`, and supersedes everything before it.
+- A **compact** record holds the whole history after a `/compact` or an automatic compaction (#112), and supersedes everything before it.
 
 Resuming replays those records in order to rebuild history, and nothing else. The detailed event records are never reinterpreted, so the log can be as verbose as is useful without becoming a second source of truth.
 

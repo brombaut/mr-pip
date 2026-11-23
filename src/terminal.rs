@@ -586,7 +586,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 }
                 // Anything printed replaces the spinner line; the next tick redraws it.
                 let silent = |event: &AgentEvent<'_>| {
-                    !matches!(event, AgentEvent::AssistantText(_) | AgentEvent::Tool(_))
+                    !matches!(
+                        event,
+                        AgentEvent::AssistantText(_)
+                            | AgentEvent::Tool(_)
+                            | AgentEvent::Compacted { .. }
+                    )
                 };
                 let quiet = match &event {
                     AgentEvent::Crew(_, inner) => !matches!(inner, AgentEvent::Tool(_)),
@@ -620,6 +625,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 session,
                 &mut options.stats,
                 ask,
+                window,
                 &cancellation,
                 &mut events,
             );
@@ -1340,6 +1346,123 @@ mod tests {
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[1].input.len(), 4);
         assert_eq!(requests[0].input[0], crate::api::user_message("  hello  "));
+    }
+
+    /// A text reply that reports `input` tokens, for the context gauge.
+    fn sized_reply(text: &str, input: u64) -> Step {
+        Step::Reply(Ok(serde_json::from_value(serde_json::json!({
+            "id": "resp_test", "model": "test", "status": "completed", "output": [message(&[text])],
+            "usage": { "input_tokens": input, "output_tokens": 1 }
+        }))
+        .unwrap()))
+    }
+
+    fn too_long() -> Step {
+        Step::Reply(Err(ApiError::Http {
+            status: reqwest::StatusCode::BAD_REQUEST,
+            request_id: None,
+            error_type: Some("invalid_request_error (context_length_exceeded)".into()),
+            message: "Your input exceeds the context window of this model.".into(),
+        }))
+    }
+
+    async fn chat_with_window(
+        agent: &mut Agent<FakeClient>,
+        lines: &[&str],
+        window: Option<u64>,
+    ) -> (String, String) {
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        let (_, mut prompts) = mpsc::channel(1);
+        let mut options = ChatOptions {
+            settings: serde_json::json!({ "context_window": window }),
+            ..ChatOptions::default()
+        };
+        let (input, prompts) = (&mut input(lines), &mut prompts);
+        run_chat_with_prompts(
+            agent,
+            input,
+            prompts,
+            &mut output,
+            &mut errors,
+            pending(),
+            &mut options,
+        )
+        .await
+        .unwrap();
+        (
+            String::from_utf8(output).unwrap(),
+            String::from_utf8(errors).unwrap(),
+        )
+    }
+
+    /// #112: past 80% of `context_window`, the next message compacts first,
+    /// keeping the last two turns verbatim; the summary isn't shown.
+    #[tokio::test]
+    async fn a_message_past_the_threshold_compacts_first_and_keeps_recent_turns() {
+        let client = FakeClient::new([
+            sized_reply("a1", 10),
+            sized_reply("a2", 10),
+            sized_reply("a3", 90),
+            text_reply("SUMMARY"),
+            text_reply("a4"),
+        ]);
+        let mut agent = Agent::new(client.clone(), "test", 100);
+        let lines = ["one", "two", "three", "four"];
+        let (output, errors) = chat_with_window(&mut agent, &lines, Some(100)).await;
+        assert!(errors.contains("compacted (context 90% full)"), "{errors}");
+        assert!(
+            output.contains("a4") && !output.contains("SUMMARY"),
+            "{output}"
+        );
+        let requests = client.requests.borrow();
+        assert_eq!(requests.len(), 5);
+        // Only the first turn is summarized.
+        assert_eq!(requests[3].input.len(), 3);
+        assert_eq!(requests[3].input[0], crate::api::user_message("one"));
+        // Note, summary, turns two and three verbatim, then the message.
+        let last = &requests[4].input;
+        assert_eq!(last.len(), 7);
+        assert_eq!(last[0], crate::api::user_message(chat::COMPACT_NOTE));
+        assert_eq!(last[2], crate::api::user_message("two"));
+        assert_eq!(last[6], crate::api::user_message("four"));
+    }
+
+    /// #112: a request refused as too long compacts once and is retried, with
+    /// or without `context_window`; refused again, the error shows as before.
+    #[tokio::test]
+    async fn an_overflow_compacts_once_and_retries_the_turn() {
+        let client = FakeClient::new([
+            text_reply("a1"),
+            too_long(),
+            text_reply("SUMMARY"),
+            text_reply("a2"),
+        ]);
+        let mut agent = Agent::new(client.clone(), "test", 100);
+        let (output, errors) = chat_with_window(&mut agent, &["one", "two"], None).await;
+        assert!(
+            errors.contains("compacted (the provider refused"),
+            "{errors}"
+        );
+        assert!(!errors.contains("error:"), "{errors}");
+        assert!(
+            output.contains("a2") && !output.contains("SUMMARY"),
+            "{output}"
+        );
+        {
+            let requests = client.requests.borrow();
+            assert_eq!(requests.len(), 4);
+            // The refused message isn't summarized; it is sent again after the summary.
+            assert_eq!(requests[2].input.len(), 3);
+            assert_eq!(requests[3].input.len(), 3);
+            assert_eq!(requests[3].input[2], crate::api::user_message("two"));
+        }
+
+        let client = FakeClient::new([text_reply("a1"), too_long(), text_reply("S"), too_long()]);
+        let mut agent = Agent::new(client.clone(), "test", 100);
+        let (_, errors) = chat_with_window(&mut agent, &["one", "two"], Some(1000)).await;
+        assert_eq!(errors.matches("compacted").count(), 1, "{errors}");
+        assert!(errors.contains("error: model API HTTP 400"), "{errors}");
+        assert_eq!(client.requests.borrow().len(), 4);
     }
 
     #[tokio::test]

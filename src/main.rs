@@ -48,7 +48,8 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   model.strong, model.weak  (MRPIP_MODEL_STRONG, MRPIP_MODEL_WEAK)  the router's two models
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
   sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off
-  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is (optional)
+  context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is and
+              a message at 80% compacts history first (optional; a too-long request compacts either way)
   price.<model>  (file only)  USD per million input, output[, cached input[, cache write]] tokens, e.g.
               price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);

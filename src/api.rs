@@ -415,6 +415,36 @@ impl fmt::Display for ApiError {
     }
 }
 
+impl ApiError {
+    /// The provider refused the request as too long for the model (#112).
+    /// ponytail: matched on the wording OpenAI, Anthropic and their clones
+    /// use; add a phrase when a provider words it differently.
+    pub fn is_context_overflow(&self) -> bool {
+        let Self::Http {
+            status,
+            error_type,
+            message,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let text = format!("{} {message}", error_type.as_deref().unwrap_or("")).to_lowercase();
+        matches!(status.as_u16(), 400 | 413)
+            && [
+                "context_length",
+                "context length",
+                "context window",
+                "too long",
+                "too large",
+                "too_large",
+                "too many tokens",
+            ]
+            .iter()
+            .any(|phrase| text.contains(phrase))
+    }
+}
+
 impl std::error::Error for ApiError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -422,5 +452,42 @@ impl std::error::Error for ApiError {
             Self::MalformedResponse(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #112: OpenAI's and Anthropic's wording for a too-long request.
+    #[test]
+    fn context_overflow_is_recognized_by_its_wording() {
+        let http = |status: u16, kind: Option<&str>, message: &str| ApiError::Http {
+            status: StatusCode::from_u16(status).unwrap(),
+            request_id: None,
+            error_type: kind.map(str::to_owned),
+            message: message.into(),
+        };
+        let openai = http(
+            400,
+            Some("invalid_request_error (context_length_exceeded)"),
+            "x",
+        );
+        let anthropic = http(
+            400,
+            Some("invalid_request_error"),
+            "prompt is too long: 210000 tokens > 200000 maximum",
+        );
+        let large = http(
+            413,
+            Some("request_too_large"),
+            "Request exceeds the maximum size",
+        );
+        assert!(openai.is_context_overflow());
+        assert!(anthropic.is_context_overflow());
+        assert!(large.is_context_overflow());
+        assert!(!http(400, None, "invalid model").is_context_overflow());
+        assert!(!http(429, None, "too many tokens per minute").is_context_overflow());
+        assert!(!ApiError::OutOfTurns.is_context_overflow());
     }
 }

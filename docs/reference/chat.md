@@ -123,8 +123,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   Terminal control characters in replies and errors are replaced for safe display;
   tool diagnostics follow the [tool-line policy](#tool-activity-on-screen-70) below. Original content,
   structured metadata, and other blocks remain intact in history until you
-  use `/compact` or start a new session. There is no automatic compaction, so
-  long conversations can eventually exceed the model's limit.
+  compaction (`/compact` or automatic) or a new session.
 - **`/compact`** (#46) makes one inference request with the current history and
   a summary prompt, using `model.summarize` (`MRPIP_MODEL_SUMMARIZE`) if set,
   otherwise the current model, and the current output budget. A complete,
@@ -134,7 +133,24 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   truncated summaries leave history unchanged. The request consumes provider
   quota and must still fit the model's context limit, so compact before you hit it.
   With sessions on, the replacement is logged as a `compact` event; earlier
-  records remain on disk, but resume uses the replacement history.
+  records remain on disk, but resume uses the replacement history. If history
+  already starts with a summary, the new one folds it in.
+- **Automatic compaction** (#112) runs the same request on its own, and shows
+  `compacted (<why>)` instead of the summary. The last 2 user turns stay word for
+  word after the summary; only what comes before them is summarized (all of it, if
+  that would leave only an earlier summary). It happens:
+  - before a message, when `context_window` is set and the latest request's
+    input tokens were at least 80% of it. If that compaction fails, the message
+    is sent anyway;
+  - when the provider refuses a request as too long (a 400 or 413 whose error
+    mentions the context length, or a prompt that is too long or too large),
+    with or without `context_window`. Read-only work from the refused turn is
+    dropped, compaction runs once and the message is sent again. If the turn had
+    already run `bash` or `edit_file`, that work is summarized with the rest
+    instead of dropped. If compaction fails, or the retry is refused too, the
+    error shows as it would without this.
+  Each one is logged as a `compact` event with its `reason`, so resume picks up
+  the compacted history.
 
 The inference clients use the configured Responses or Messages API directly,
 set timeouts, refuse redirects, and return typed errors.

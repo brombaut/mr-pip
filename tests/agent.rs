@@ -213,7 +213,7 @@ async fn instructions_go_with_every_request_and_survive_compact() {
     agent.set_instructions("You are a test.");
     agent.send_message("first").await.unwrap();
     agent
-        .compact("summarize", "note", Cancellation::default(), &mut |_| {})
+        .compact("summarize", "note", 0, Cancellation::default(), &mut |_| {})
         .await
         .unwrap();
     agent.send_message("second").await.unwrap();
@@ -382,7 +382,7 @@ async fn compact_replaces_history_only_with_a_complete_text_summary() {
         let mut agent = std::mem::replace(agent, Agent::new(MockClient::new([]), "x", 1));
         async move {
             let result = agent
-                .compact("summarize", "note", cancellation, &mut |_| {})
+                .compact("summarize", "note", 0, cancellation, &mut |_| {})
                 .await;
             (agent, result)
         }

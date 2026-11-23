@@ -853,7 +853,7 @@ pub(crate) fn display_event(
                 model,
                 reason,
             } => Some(format!("route {tier} {model} ({reason})")),
-            AgentEvent::Crew(..) | AgentEvent::Transcript(_) => None,
+            AgentEvent::Crew(..) | AgentEvent::Transcript(_) | AgentEvent::Compacted { .. } => None,
         };
         if let Some(line) = line {
             let dim = match &event {
@@ -897,6 +897,13 @@ pub(crate) fn display_event(
         AgentEvent::AssistantText(text) => {
             write!(output, "{}", reply_block(style, text))?;
             output.flush()
+        }
+        AgentEvent::Compacted { reason, .. } => {
+            writeln!(
+                errors,
+                "compacted ({reason}): a summary replaces the earlier history"
+            )?;
+            errors.flush()
         }
         AgentEvent::Tool(ToolEvent::Requested(call)) => {
             write!(errors, "{}", style.paint(DIM))?;

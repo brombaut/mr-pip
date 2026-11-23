@@ -164,6 +164,10 @@ impl Session {
                 json!({"name": call.name, "call_id": call.call_id, "outcome": outcome}),
             ),
             AgentEvent::Crew(name, inner) => return self.record_as(name, inner, cost),
+            // Replaces everything before it when resumed, as after `/compact`.
+            AgentEvent::Compacted { reason, items } => {
+                ("compact", json!({"reason": reason, "items": items}))
+            }
             // A crew member's whole history: it is in no `turn` line.
             AgentEvent::Transcript(items) => ("transcript", json!({"items": items})),
             AgentEvent::Route {

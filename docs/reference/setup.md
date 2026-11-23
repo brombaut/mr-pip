@@ -87,9 +87,9 @@ permissions) prints a warning and the previous settings stay. Each applied
 change is logged as a `config` line in the session log.
 
 `context_window` is an optional positive decimal token count used by `/usage`
-and the terminal status bar to show context fullness. It does not change the
-provider's limit, reserve tokens, or trigger automatic compaction; use `/compact`
-to summarize history when needed.
+and the terminal status bar to show context fullness. A message sent when the
+latest request used 80% or more of it compacts history first
+([automatic compaction](chat.md#chat-behavior), #112). It does not change the provider's limit.
 
 `price.<model> = <input> <output> [<cached input> [<cache write>]]` (file only,
 any number of lines) gives your rates in USD per million tokens, so the session

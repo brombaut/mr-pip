@@ -80,6 +80,12 @@ pub enum AgentEvent<'a> {
     Crew(&'a str, &'a AgentEvent<'a>),
     /// A crew member's whole history when it stops. Logged, never shown.
     Transcript(&'a [Item]),
+    /// History was compacted automatically before or during a turn (#112):
+    /// why, and the whole history now. Logged as a `compact` line.
+    Compacted {
+        reason: &'a str,
+        items: &'a [Item],
+    },
     /// The router (#85) picked the orchestrator's model for this turn, or
     /// escalated it mid-turn. Logged, never shown.
     Route {
@@ -232,20 +238,25 @@ impl<C: ModelClient> Agent<C> {
     }
 
     /// Replace history with the model's summary of it (#46): one request with
-    /// `prompt` appended, then history becomes `note` and the reply. History is
+    /// `prompt` appended, then history becomes `note` and the reply. The last
+    /// `keep` user turns stay verbatim after it (#112), unless nothing older
+    /// is left to summarize. History is
     /// untouched unless a complete text-only reply comes back. Tools stay
     /// declared so native history with calls is valid, but a call is refused.
     pub async fn compact(
         &mut self,
         prompt: &str,
         note: &str,
+        keep: usize,
         cancellation: Cancellation,
         events: &mut impl FnMut(AgentEvent<'_>),
     ) -> Result<Response, ApiError> {
         if self.request.input.is_empty() {
             return Err(ApiError::InvalidInput("nothing to compact yet"));
         }
+        let split = kept_turns(&self.request.input, keep, note);
         let mut pending = self.request.clone();
+        let kept = pending.input.split_off(split);
         if let Some(model) = &self.summarize {
             pending.model = model.clone();
         }
@@ -269,6 +280,7 @@ impl<C: ModelClient> Agent<C> {
         }
         self.request.input = vec![user_message(note)];
         self.request.input.extend(reply.output.iter().cloned());
+        self.request.input.extend(kept);
         Ok(reply)
     }
 
@@ -340,6 +352,28 @@ impl<C: ModelClient> Agent<C> {
             router.last = Some(("strong", reason));
         }
         reply
+    }
+}
+
+/// Where the last `keep` user turns start, so a compaction keeps them (#112).
+/// The whole history when nothing older is left to summarize but an earlier
+/// summary (`note` and its reply).
+fn kept_turns(items: &[Item], keep: usize, note: &str) -> usize {
+    let starts: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item["type"] == "message" && item["role"] == "user")
+        .map(|(index, _)| index)
+        .collect();
+    let Some(&start) = starts.len().checked_sub(keep).and_then(|i| starts.get(i)) else {
+        return items.len();
+    };
+    let summary_only =
+        starts[0] == 0 && starts.get(1) == Some(&start) && items[0] == user_message(note);
+    if keep == 0 || start == 0 || summary_only {
+        items.len()
+    } else {
+        start
     }
 }
 
@@ -1031,5 +1065,43 @@ mod crew_tests {
             Some(("strong", "escalate:repeat_call=read_file x3".into()))
         );
         assert!(agent.route_again() && agent.router().unwrap().auto);
+    }
+}
+
+#[cfg(test)]
+mod compact_tests {
+    use super::*;
+
+    /// #112: the last `keep` user turns stay; an earlier summary alone is
+    /// never all that is left to summarize.
+    #[test]
+    fn kept_turns_starts_at_the_kept_user_turns() {
+        let user = |text: &str| user_message(text);
+        let reply = || json!({"type": "message", "role": "assistant", "content": []});
+        let call = || json!({"type": "function_call_output", "call_id": "c", "output": "x"});
+        let plain = [
+            user("1"),
+            reply(),
+            user("2"),
+            call(),
+            reply(),
+            user("3"),
+            reply(),
+        ];
+        assert_eq!(kept_turns(&plain, 2, "note"), 2);
+        assert_eq!(kept_turns(&plain, 1, "note"), 5);
+        assert_eq!(kept_turns(&plain, 0, "note"), plain.len());
+        // Keeping every turn leaves nothing to summarize: summarize them all.
+        assert_eq!(kept_turns(&plain, 3, "note"), plain.len());
+        let summarized = [
+            user("note"),
+            reply(),
+            user("2"),
+            reply(),
+            user("3"),
+            reply(),
+        ];
+        assert_eq!(kept_turns(&summarized, 2, "note"), summarized.len());
+        assert_eq!(kept_turns(&summarized, 1, "note"), 4);
     }
 }
