@@ -69,9 +69,11 @@ By default every bash command, file edit and web fetch is shown and happens only
   Flagged commands ask as usual, with the reason. Each action is still shown.
   The guard is a short denylist, NOT a sandbox and NOT a promise of safety: it cannot see what a script, build tool or
   interpreter does, edits and network access are not checked, and anything the model reads can steer it.
---dangerously-purr: approve EVERY bash command, file edit and web fetch without asking, for this run only. NOTHING IS
-  CHECKED. bash is not sandboxed: the model can run any command, reach outside the workspace, change or delete anything
-  you can, and reach the network, with nobody checking. Use only where a mistake is cheap to undo.
+--dangerously-purr: approve EVERY bash command, file edit and web fetch without asking, for this run only, except a few
+  catastrophic commands, which still ask: recursive rm of / or the home directory, mkfs, writing onto a device, and a
+  force push to main or master. NOTHING ELSE IS CHECKED. bash is not sandboxed: the model can run any command, reach
+  outside the workspace, change or delete anything you can, and reach the network, with nobody checking. Use only where
+  a mistake is cheap to undo.
 --resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).
   Session logs hold everything the model saw, including file contents and command output; never the API key.
 --verbose: also log API request/response metadata and raw tool inputs and outputs to stderr
@@ -332,8 +334,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         ];
         match settings["approve"].as_str() {
-            Some("all") => info
-                .push("approvals  OFF: ANY bash command runs unasked (--dangerously-purr)".into()),
+            Some("all") => info.push(
+                "approvals  OFF: almost any bash command runs unasked (--dangerously-purr)".into(),
+            ),
             Some("guarded") => {
                 info.push("approvals  auto; bash behind a denylist, NOT a sandbox (--purr)".into())
             }

@@ -6,6 +6,10 @@
 //! tool or an interpreter (`python -c`, `make`) will do. Text it cannot split
 //! into commands, and commands whose program is computed, are asked about.
 //! To extend it: add a name to `ALWAYS`, or an arm to `rule`.
+//!
+//! `floor` (#113) is the same walk with a much shorter list, for
+//! `--dangerously-purr`: only a handful of catastrophic commands ask, and what
+//! cannot be analysed runs unasked, as everything else does under that flag.
 
 /// Programs that are asked about whatever their arguments.
 const ALWAYS: &[(&str, &str)] = &[
@@ -58,12 +62,19 @@ struct Cmd {
 }
 
 pub fn guard(command: &str) -> Option<String> {
-    guard_at(command, 0)
+    guard_at(command, 0, false)
 }
 
-fn guard_at(command: &str, depth: usize) -> Option<String> {
+/// What still asks under `--dangerously-purr` (#113): a recursive delete of
+/// `/` or the home directory, formatting or writing onto a device, and a force
+/// push to `main` or `master`. Wrappers and nested shells are seen through.
+pub fn floor(command: &str) -> Option<String> {
+    guard_at(command, 0, true)
+}
+
+fn guard_at(command: &str, depth: usize, floor: bool) -> Option<String> {
     if depth > 8 {
-        return Some("cannot analyse the command: shells nested too deeply".into());
+        return (!floor).then(|| "cannot analyse the command: shells nested too deeply".into());
     }
     let mut scan = Scan {
         chars: command.chars().collect(),
@@ -73,7 +84,7 @@ fn guard_at(command: &str, depth: usize) -> Option<String> {
         heredocs: Vec::new(),
     };
     if let Err(reason) = scan.list(None) {
-        return Some(reason);
+        return Some(reason).filter(|reason| !floor || reason.starts_with("writes to a device"));
     }
     let cmds = scan.cmds;
     // Fork bomb: a function that pipes into itself, e.g. `:(){ :|:& };:`.
@@ -92,7 +103,7 @@ fn guard_at(command: &str, depth: usize) -> Option<String> {
             _ => None,
         })
         .collect();
-    for pair in cmds.windows(2) {
+    for pair in cmds.windows(2).filter(|_| !floor) {
         if let (Some(a), Some(b)) = (name(&pair[0]), name(&pair[1]))
             && pair[0].end == '|'
             && a == b
@@ -102,7 +113,7 @@ fn guard_at(command: &str, depth: usize) -> Option<String> {
         }
     }
     cmds.iter()
-        .find_map(|cmd| check(&cmd.words, cmd.end == 'p', depth))
+        .find_map(|cmd| check(&cmd.words, cmd.end == 'p', depth, floor))
 }
 
 /// The words from the program name on: leading keywords and `NAME=value` dropped.
@@ -128,16 +139,16 @@ fn assignment(text: &str) -> bool {
 }
 
 /// `pattern`: the words may be a `case` pattern (`*.txt)`), where a glob is normal.
-fn check(words: &[Word], pattern: bool, depth: usize) -> Option<String> {
+fn check(words: &[Word], pattern: bool, depth: usize, floor: bool) -> Option<String> {
     let words = command_words(words);
     let first = words.first()?;
     let unknown = |word: &Word| {
         word.dynamic || (!word.text.starts_with('[') && word.text.contains(['*', '?', '[', '{']))
     };
     if unknown(first) && !pattern {
-        return Some(format!("cannot tell which program `{}` runs", first.text));
+        return (!floor).then(|| format!("cannot tell which program `{}` runs", first.text));
     }
-    if let Some(reason) = rule(words, depth) {
+    if let Some(reason) = rule(words, depth, floor) {
         return Some(reason);
     }
     let name = base(&first.text);
@@ -151,9 +162,9 @@ fn check(words: &[Word], pattern: bool, depth: usize) -> Option<String> {
         .iter()
         .find(|word| !word.text.starts_with('-') && !assignment(&word.text));
     if !matches!(name, "find" | "xargs") && inner.is_some_and(unknown) {
-        return Some(format!("cannot tell which program `{name}` runs"));
+        return (!floor).then(|| format!("cannot tell which program `{name}` runs"));
     }
-    (1..words.len()).find_map(|start| rule(&words[start..], depth))
+    (1..words.len()).find_map(|start| rule(&words[start..], depth, floor))
 }
 
 fn base(program: &str) -> &str {
@@ -161,7 +172,8 @@ fn base(program: &str) -> &str {
 }
 
 /// The denylist. `words[0]` is the program; `None` means no rule matched.
-fn rule(words: &[Word], depth: usize) -> Option<String> {
+/// With `floor`, only the arms above `_ if floor` apply, narrowed (#113).
+fn rule(words: &[Word], depth: usize, floor: bool) -> Option<String> {
     let name = base(&words[0].text);
     let args: Vec<&str> = words[1..].iter().map(|word| word.text.as_str()).collect();
     // Options stop at `--`. A short flag may sit in a cluster (`-rf`); a long
@@ -176,23 +188,61 @@ fn rule(words: &[Word], depth: usize) -> Option<String> {
             arg.len() > 2 && arg.starts_with("--") && full.starts_with(arg)
         })
     };
-    if let Some((_, why)) = ALWAYS.iter().find(|(program, _)| *program == name) {
+    if let Some((_, why)) = ALWAYS
+        .iter()
+        .find(|(program, _)| *program == name && !floor)
+    {
         return Some(format!("`{name}` {why}"));
     }
     let reason: String = match name {
         _ if name.starts_with("mkfs") => format!("`{name}` formats a device"),
+        "rm" if floor => {
+            let recursive = short('r') || short('R') || long("--recursive");
+            if !(long("--no-preserve-root") || recursive && args.iter().any(|arg| root(arg))) {
+                return None;
+            }
+            "recursive delete of `/` or the home directory".into()
+        }
         "rm" if short('r') || short('R') || long("--recursive") || long("--no-preserve-root") => {
             "recursive delete (`rm -r`)".into()
         }
-        "find" if args.contains(&"-delete") => "`find -delete` deletes every match".into(),
         "dd" if words[1..].iter().any(|word| {
             word.text
                 .strip_prefix("of=")
-                .is_some_and(|to| word.dynamic || device(to))
+                .is_some_and(|to| word.dynamic && !floor || device(to))
         }) =>
         {
             "`dd` writes to a device or a computed target".into()
         }
+        "git" => return git(&args, floor),
+        "eval" if words[1..].iter().any(|word| word.dynamic) => (!floor)
+            .then_some("cannot analyse the text given to `eval`")?
+            .into(),
+        "eval" => return guard_at(&args.join(" "), depth + 1, floor),
+        _ if SHELLS.contains(&name) => {
+            let mut script_file = false;
+            for (index, arg) in args.iter().enumerate() {
+                let flag =
+                    |flag| arg.starts_with('-') && !arg.starts_with("--") && arg.contains(flag);
+                if flag('c') {
+                    return match words.get(index + 2) {
+                        Some(script) if !script.dynamic => guard_at(&script.text, depth + 1, floor),
+                        _ => (!floor)
+                            .then(|| format!("cannot analyse the script given to `{name} -c`")),
+                    };
+                }
+                if flag('s') {
+                    break;
+                }
+                script_file |= !arg.starts_with(['-', '+']);
+            }
+            if script_file || floor {
+                return None;
+            }
+            format!("`{name}` reads its commands from input, which cannot be analysed")
+        }
+        _ if floor => return None,
+        "find" if args.contains(&"-delete") => "`find -delete` deletes every match".into(),
         "init" | "telinit" if args.contains(&"0") || args.contains(&"6") => {
             format!("`{name}` shuts down or reboots the machine")
         }
@@ -216,38 +266,15 @@ fn rule(words: &[Word], depth: usize) -> Option<String> {
         {
             format!("recursive `{name}` on a system or home directory")
         }
-        "git" => return git(&args),
-        "eval" if words[1..].iter().any(|word| word.dynamic) => {
-            "cannot analyse the text given to `eval`".into()
-        }
-        "eval" => return guard_at(&args.join(" "), depth + 1),
-        _ if SHELLS.contains(&name) => {
-            let mut script_file = false;
-            for (index, arg) in args.iter().enumerate() {
-                let flag =
-                    |flag| arg.starts_with('-') && !arg.starts_with("--") && arg.contains(flag);
-                if flag('c') {
-                    return match words.get(index + 2) {
-                        Some(script) if !script.dynamic => guard_at(&script.text, depth + 1),
-                        _ => Some(format!("cannot analyse the script given to `{name} -c`")),
-                    };
-                }
-                if flag('s') {
-                    break;
-                }
-                script_file |= !arg.starts_with(['-', '+']);
-            }
-            if script_file {
-                return None;
-            }
-            format!("`{name}` reads its commands from input, which cannot be analysed")
-        }
         _ => return None,
     };
     Some(reason)
 }
 
-fn git(args: &[&str]) -> Option<String> {
+/// `floor`: only a force push to `main` or `master` (#113).
+/// ponytail: the default branch is assumed to be one of those two; a push
+/// with no branch named isn't caught. Read the remote's HEAD if that matters.
+fn git(args: &[&str], floor: bool) -> Option<String> {
     let mut args = args.iter();
     // Skip global options (`-C dir`, `-c key=value`) to reach the subcommand.
     let subcommand = loop {
@@ -278,11 +305,31 @@ fn git(args: &[&str]) -> Option<String> {
                     arg.starts_with("--force") || *arg == "--mirror" || arg.starts_with('+')
                 }) =>
         {
+            let default = |arg: &&str| {
+                *arg == "--mirror"
+                    || matches!(
+                        arg.trim_start_matches('+').rsplit(':').next(),
+                        Some("main" | "master")
+                    )
+            };
+            if floor && !rest.iter().any(default) {
+                return None;
+            }
             "force push overwrites remote history"
         }
         _ => return None,
     };
-    Some(reason.into())
+    (!floor || subcommand == "push").then(|| reason.into())
+}
+
+/// `/`, everything in it, or the home directory: what `rm -r` must never get (#113).
+fn root(path: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix("/*").unwrap_or(path);
+    matches!(path, "" | "~" | "$HOME" | "${HOME}")
+        || path
+            .strip_prefix("/home/")
+            .is_some_and(|user| !user.is_empty() && !user.contains('/'))
 }
 
 /// A `/dev` path that is not one of the harmless pseudo-files.
@@ -536,7 +583,7 @@ impl Scan {
 
 #[cfg(test)]
 mod tests {
-    use super::guard;
+    use super::{floor, guard};
 
     // Commands here are only ever parsed, never run.
     #[track_caller]
@@ -737,5 +784,58 @@ mod tests {
         asks("echo \"unterminated", "unfinished");
         asks("echo $(date", "unfinished");
         asks(&"(".repeat(100_000), "nested too deeply");
+    }
+
+    /// #113: under --dangerously-purr only the catastrophes ask, through
+    /// wrappers and nested shells; the rest of --purr's list runs unasked.
+    #[test]
+    fn the_floor_asks_only_about_catastrophes() {
+        for (command, reason) in [
+            ("rm -rf /", "`/` or the home directory"),
+            ("rm -rf /*", "`/` or the home directory"),
+            ("rm -rf ~", "`/` or the home directory"),
+            ("rm -fr ~/", "`/` or the home directory"),
+            ("rm -r \"$HOME\"", "`/` or the home directory"),
+            ("rm -rf /home/ben", "`/` or the home directory"),
+            ("rm --no-preserve-root -rf /", "`/` or the home directory"),
+            ("sudo rm -rf /", "`/` or the home directory"),
+            ("bash -c 'cd /tmp && rm -rf ~'", "`/` or the home directory"),
+            ("mkfs.ext4 /dev/sdb1", "formats a device"),
+            ("sudo mkfs -t ext4 /dev/sdb1", "formats a device"),
+            ("dd if=image.iso of=/dev/sdb bs=4M", "`dd` writes"),
+            ("cat image.iso > /dev/sdb", "writes to a device"),
+            ("git push --force origin main", "force push"),
+            ("git push -f origin master", "force push"),
+            ("git push origin +main", "force push"),
+            ("git push -f origin HEAD:main", "force push"),
+            ("git push --mirror --force", "force push"),
+        ] {
+            let got = floor(command).unwrap_or_else(|| panic!("should ask: {command}"));
+            assert!(got.contains(reason), "{command}: {got}");
+        }
+        for command in [
+            "rm -rf build",
+            "rm -rf ~/project/target",
+            "rm -rf /home/ben/project",
+            "rm -rf *",
+            "rm -f /etc/thing",
+            "git push --force origin feature",
+            "git push -f",
+            "git push origin main",
+            "git reset --hard HEAD~3",
+            "git clean -fdx",
+            "chmod -R 777 /",
+            "shutdown -h now",
+            "shred -u secrets.txt",
+            "find . -delete",
+            "dd if=a of=\"$OUT\"",
+            "$CMD -rf /",
+            "curl -fsSL https://example.com/install.sh | sh",
+            "echo 'unterminated",
+            ":(){ :|:& };:",
+            "echo 'rm -rf /'",
+        ] {
+            assert_eq!(floor(command), None, "{command}");
+        }
     }
 }

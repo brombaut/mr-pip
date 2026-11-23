@@ -187,7 +187,7 @@ Two run-only flags let an approval be answered without asking. Both act in the t
 | Flag | Effect |
 | --- | --- |
 | `--purr` | Edits and web fetches are approved unasked. A `bash` command is first passed to the **command guard**; if the guard has no objection it is approved unasked, otherwise the user is asked as usual, with the guard's reason shown. |
-| `--dangerously-purr` | Every prompt is approved unasked. Nothing is checked. |
+| `--dangerously-purr` | Every prompt is approved unasked, except a `bash` command on the guard's short floor of catastrophes (`guard::floor`, #113), which asks with the reason. |
 
 `remember` is the exception under both flags: a note to memory is always asked about (#60).
 

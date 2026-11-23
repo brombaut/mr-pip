@@ -43,7 +43,7 @@ one run; give one or the other, not both:
 |------|-------------|-------------|--------|
 | (none, the default) | ask | ask | ask |
 | `--purr` | approved unasked | approved unasked | approved unasked, unless the guard flags the command; then it asks |
-| `--dangerously-purr` | approved unasked | approved unasked | approved unasked, always |
+| `--dangerously-purr` | approved unasked | approved unasked | approved unasked, except a few catastrophic commands; those ask |
 
 - Opt-in per run: never read from config or the environment and never saved.
   A resumed session does not get the flag back; pass it again. Both flags
@@ -54,7 +54,8 @@ one run; give one or the other, not both:
   instead of `confirm:`, with the same command text or diff and no question.
   Workspace path checks, limits and timeouts are unchanged: only the question
   is skipped.
-- When the guard flags a command, `--purr asks first: <reason>` is
+- When the guard flags a command, `--purr asks first: <reason>` (or
+  `--dangerously-purr asks first: <reason>`) is
   printed above the usual `confirm:` prompt. Only `y` or `yes` runs it; any
   other answer leaves it unexecuted, as without the flag.
 - Keys typed while a turn runs are kept for the next message, except when the
@@ -72,10 +73,29 @@ does not catch every destructive program or an obfuscated command. File edits
 and network access are not checked. Any file or page the model reads can
 steer it (prompt injection).
 
-**`--dangerously-purr` checks nothing.** `bash` is not sandboxed, so the model
+**`--dangerously-purr` checks almost nothing.** `bash` is not sandboxed, so the model
 can run any command, reach outside the workspace, change or delete any file
 you can, and reach the network. Use it only where a mistake is cheap to undo:
 a container or a throwaway VM.
+
+### What still asks under `--dangerously-purr` (#113)
+
+A floor of commands that ask even under `--dangerously-purr`, with the reason, as
+`--purr` does. The same parser as the `--purr` guard finds them, so it sees
+through `sudo`, `env`, `bash -c`, `eval` and compound commands, but the list is
+much shorter:
+
+| Command | Example |
+|---|---|
+| a recursive `rm` of `/`, everything in it, `~`, `$HOME` or `/home/<user>`, or any `rm --no-preserve-root` | `rm -rf /`, `rm -rf ~/`, `sudo rm -rf /*` |
+| `mkfs` in any form | `mkfs.ext4 /dev/sdb1` |
+| writing onto a device: `dd of=/dev/…` or a redirect to one (not `/dev/null` and the other pseudo-files) | `dd if=x.iso of=/dev/sdb`, `cat x > /dev/sdb` |
+| a force push to `main` or `master` (or `--mirror`) | `git push -f origin main`, `git push origin +master` |
+
+Anything else runs unasked, including commands the guard can't analyse. A force
+push that names no branch isn't caught, since the floor doesn't look up which
+branch you're on. This is a last line of defence against the worst mistakes,
+not a guard: `rm -rf ~/project` runs unasked.
 
 ### What the `--purr` guard asks about
 

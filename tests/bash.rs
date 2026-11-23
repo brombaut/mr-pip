@@ -107,6 +107,8 @@ enum Answer {
     Auto(&'static str),
     /// `--purr`, and the guard asks: answer with this line.
     Guarded(&'static str),
+    /// `--dangerously-purr`, and its floor asks (#113): answer with this line.
+    Floor(&'static str),
 }
 
 /// Each line as whole-line input, or (`tty`) as keystrokes ending in Enter.
@@ -165,6 +167,7 @@ async fn session_in(
         settings: json!({"approve": match answer {
             Answer::Auto(level) => level,
             Answer::Guarded(_) => "guarded",
+            Answer::Floor(_) => "all",
             _ => "ask",
         }}),
         ..Default::default()
@@ -191,7 +194,7 @@ async fn session_in(
         watched.wait_for("request above? [y/N] ").await;
         match answer {
             Answer::Auto(_) => unreachable!(),
-            Answer::Line(line) | Answer::Guarded(line) => {
+            Answer::Line(line) | Answer::Guarded(line) | Answer::Floor(line) => {
                 send(&lines, line, tty).await;
                 drop(lines);
             }
@@ -316,6 +319,23 @@ async fn approve_all_runs_what_the_guard_would_flag() {
     assert!(!errors.contains("[y/N]"), "{errors}");
     assert!(!dir.join("victim").exists());
     assert_eq!(bash_outcome(&server).await.unwrap()["status"], "success");
+}
+
+/// #113: a command on the floor asks even under --dangerously-purr. Denied,
+/// so it never runs (there is no repository or remote here anyway).
+#[tokio::test]
+async fn approve_all_still_asks_about_a_catastrophic_command() {
+    let dir = workspace("dangerous-floor");
+    let command = "sudo git push --force origin main";
+    let (server, errors) = session(&dir, command, &[], Answer::Floor("n")).await;
+    assert!(
+        errors.contains(
+            "--dangerously-purr asks first: force push overwrites remote history\nconfirm:\n"
+        ),
+        "{errors}"
+    );
+    assert!(!errors.contains("auto-approved"), "{errors}");
+    assert_eq!(bash_outcome(&server).await.unwrap()["status"], "rejected");
 }
 
 #[tokio::test]

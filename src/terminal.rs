@@ -4,7 +4,7 @@ use crate::agent::{Agent, AgentEvent, ModelClient};
 use crate::api::{ApiError, output_text};
 use crate::chat::{self, Ask, Ending, Line, Outcome, Prompt, Stats};
 use crate::explorer::{Explorer, Step};
-use crate::guard::guard;
+use crate::guard;
 use crate::line_editor::{Edit, Editor, Input, Key};
 use crate::render::{
     CLEAR_LIVE, CLEAR_SCREEN, COMMAND, DIM, PLAIN, RESET, ReplyStream, SPINNER, Style, USER,
@@ -744,9 +744,11 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             (true, None) => ("  ⎿ ", "  "),
                             (false, None) => ("", ""),
                         };
-                        // --purr (#69): the guard's reason to ask about a bash command.
+                        // --purr (#69): the guard's reason to ask about a bash command;
+                        // --dangerously-purr (#113): its short list of catastrophes.
                         let flagged = match (auto, bash_command(&prompt.action)) {
-                            (Some("--purr"), Some(command)) => guard(command),
+                            (Some("--purr"), Some(command)) => guard::guard(command),
+                            (Some(_), Some(command)) => guard::floor(command),
                             _ => None,
                         };
                         // Show the action, then approve it unasked. Type-ahead
@@ -784,7 +786,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }
                             if let Some(reason) = &flagged {
-                                writeln!(errors, "--purr asks first: {}", display_text(reason))?;
+                                let flag = auto.unwrap_or("--purr");
+                                writeln!(errors, "{flag} asks first: {}", display_text(reason))?;
                             }
                             let text = prompt_text(&prompt.action, style.color);
                             match text.rsplit_once('\n') {

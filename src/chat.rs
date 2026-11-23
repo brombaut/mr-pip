@@ -672,7 +672,7 @@ impl Stats {
         // "ask", "guarded" (--purr) or "all" (--dangerously-purr).
         let approve = settings["approve"].as_str().unwrap_or("ask");
         match approve {
-            "all" => lines[1] = "--dangerously-purr: bash, edit_file and web_fetch run WITHOUT asking and NOTHING is checked. bash is NOT a sandbox: a command can reach any path or the network and change or delete anything you can.".into(),
+            "all" => lines[1] = "--dangerously-purr: bash, edit_file and web_fetch run WITHOUT asking and NOTHING is checked but a few catastrophic bash commands, which still ask (rm -r of / or home, mkfs, writes onto a device, force pushes to main or master). bash is NOT a sandbox: a command can reach any path or the network and change or delete anything you can.".into(),
             "guarded" => lines[1] = "--purr: edit_file and web_fetch run WITHOUT asking; so does bash, unless the guard flags the command (a known destructive command, or one it cannot analyse). The guard is a short denylist, NOT a sandbox: an unflagged command can still reach any path or the network.".into(),
             _ => {}
         }
@@ -824,7 +824,7 @@ pub fn system_prompt(workspace: Option<&Path>, today: &str) -> String {
 pub fn approvals(approve: &str) -> &'static str {
     match approve {
         "all" => {
-            "\n- Approvals: off (`--dangerously-purr`). bash, edit_file and web_fetch run without asking and nothing checks them, so take extra care with anything that changes or deletes."
+            "\n- Approvals: off (`--dangerously-purr`). bash, edit_file and web_fetch run without asking and nothing checks them, except that a few catastrophic bash commands still ask the user, so take extra care with anything that changes or deletes."
         }
         "guarded" => {
             "\n- Approvals: automatic (`--purr`). edit_file and web_fetch run without asking; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."

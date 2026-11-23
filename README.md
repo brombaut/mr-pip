@@ -99,7 +99,7 @@ The directory you start in is the **workspace**: he can read anything in it with
 | `--resume ID` | Continue a saved session. `ID` is a session id, or `last` for the newest one. |
 | `--no-tools` | Text-only chat: no file access, commands or web fetches. |
 | `--purr` | For this run only, stop asking before file edits, web fetches and `bash` commands, except commands a guard flags as destructive. See below. |
-| `--dangerously-purr` | For this run only, never ask. Nothing is checked. See below. |
+| `--dangerously-purr` | For this run only, never ask, except about a few catastrophic commands. See below. |
 | `--verbose` | Also log API request metadata and raw, unredacted tool inputs and outputs to stderr. |
 | `--version`, `-V` | Print the version and exit. |
 | `--help`, `-h` | Print the full usage text and exit. |
@@ -112,7 +112,7 @@ Some common combinations:
 mrpip --resume last                    # pick up the last conversation
 cd ~/code/other-repo && mrpip          # work on a different directory
 mrpip --purr                           # only ask about destructive-looking commands (read the warning below)
-mrpip --dangerously-purr               # no approval prompts at all (read the warning below)
+mrpip --dangerously-purr               # almost no approval prompts (read the warning below)
 mrpip --no-tools                       # just chat
 ```
 
@@ -122,10 +122,10 @@ By default he asks before every `bash` command, file edit and web fetch. Two fla
 |---|---|---|---|
 | (none, the default) | asks | asks | asks |
 | `--purr` | runs unasked | runs unasked | runs unasked, unless the guard flags the command |
-| `--dangerously-purr` | runs unasked | runs unasked | runs unasked, always |
+| `--dangerously-purr` | runs unasked | runs unasked | runs unasked, except a few catastrophic commands |
 
 - `--purr`: a convenience guardrail, **not a sandbox and not a promise of safety**. Before a `bash` command runs unasked, a guard looks for a short list of well-known destructive commands (recursive `rm`, disk formatting and raw-device writes, `git reset --hard`, `git clean -f`, force pushes, recursive `chmod`/`chown` of system or home directories, shutdown and reboot, fork bombs) and asks you about those, and about anything it cannot analyse, with the reason. It cannot see what a script, a build tool or an interpreter such as `python -c` does, so plenty of harmful commands pass. File edits and network access are not checked at all, and anything he reads can steer him. The exact rules are in [docs/reference/approvals.md](docs/reference/approvals.md#what-the---purr-guard-asks-about).
-- `--dangerously-purr`: **nothing is checked.** `bash` is not sandboxed (the workspace limits the file tools, not the shell), so he can run any command, reach outside the workspace, change or delete any file you can, and reach the network. Anything he reads can steer him. Use it only where a mistake is cheap to undo, such as a throwaway container or VM.
+- `--dangerously-purr`: **almost nothing is checked.** Only a recursive `rm` of `/` or the home directory, `mkfs`, writing onto a device, and a force push to `main` or `master` still ask ([the list](docs/reference/approvals.md#what-still-asks-under---dangerously-purr-113)). `bash` is not sandboxed (the workspace limits the file tools, not the shell), so he can run any command, reach outside the workspace, change or delete any file you can, and reach the network. Anything he reads can steer him. Use it only where a mistake is cheap to undo, such as a throwaway container or VM.
 
 Both flags need tools and are never saved: a resumed session asks again unless you pass the flag again. Give one or the other, not both.
 
