@@ -84,8 +84,8 @@ async fn output_budget_override_reaches_responses_wire_request_from_real_binary(
     .await;
     let fake = Scratch::new(&format!("{}/v1", server.uri()));
     // Project instructions are tools-only (#57).
-    fs::create_dir_all(fake.0.join(".mrpip")).unwrap();
-    fs::write(fake.0.join(".mrpip/AGENTS.md"), "user-wide-rule").unwrap();
+    fs::create_dir_all(fake.0.join(".agents")).unwrap();
+    fs::write(fake.0.join(".agents/AGENTS.md"), "user-wide-rule").unwrap();
     let output = tokio::task::spawn_blocking(move || {
         let mut child = fake
             .command()

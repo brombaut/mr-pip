@@ -100,7 +100,7 @@ impl Explorer {
     /// narrows them to the notes `remember` saved in them.
     pub fn memory(workspace: &Path, home: Option<&Path>) -> Self {
         let (files, cut) = instruction_files(workspace, home);
-        let user = home.map(|home| home.join(".mrpip"));
+        let user = home.map(|home| home.join(".agents"));
         let last = files.len().saturating_sub(1);
         let (mut entries, mut notes) = (Vec::new(), Vec::new());
         for (index, (path, text)) in files.into_iter().enumerate() {
@@ -138,7 +138,7 @@ impl Explorer {
         let mut explorer = Self::new(
             "Memory",
             entries,
-            "No instruction files are loaded (AGENTS.md or CLAUDE.md in the repo, ~/.mrpip/AGENTS.md).",
+            "No instruction files are loaded (AGENTS.md or CLAUDE.md in the repo, ~/.agents/AGENTS.md).",
         );
         explorer.notes = Some((
             notes,
@@ -451,10 +451,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let (repo, home) = (dir.join("repo"), dir.join("home"));
         create_dir_all(repo.join(".git")).unwrap();
-        create_dir_all(home.join(".mrpip")).unwrap();
+        create_dir_all(home.join(".agents")).unwrap();
         write(repo.join("AGENTS.md"), "# Rules\nBe kind.\n\n## Notes\n- 2026-01-01: tests use\n  cargo test\n\n## Later\n- not a note\n").unwrap();
         write(
-            home.join(".mrpip/AGENTS.md"),
+            home.join(".agents/AGENTS.md"),
             "## Notes\n- 2026-02-02: likes tabs\n",
         )
         .unwrap();

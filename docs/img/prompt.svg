@@ -48,7 +48,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 <circle cx="60" cy="348" r="10" class="f-n" stroke="var(--bg)" stroke-width="2"/><text x="60" y="352" class="bn">4</text>
 <text x="84" y="335.0" class="mono t"># Project instructions</text>
 <text x="84" y="355.0" class="s">AGENTS.md or CLAUDE.md, workspace up to the git root,</text>
-<text x="84" y="373.0" class="s">then ~/.mrpip/AGENTS.md; 32 KiB cap</text>
+<text x="84" y="373.0" class="s">then ~/.agents/AGENTS.md; 32 KiB cap</text>
 <rect x="446.7" y="321.0" width="65.3" height="20" rx="10" class="n-amber"/>
 <text x="479.36" y="335.0" class="s m">tools on</text>
 <rect x="600" y="96" width="248" height="288" rx="14" class="panel"/>

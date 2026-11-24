@@ -24,7 +24,7 @@ The directory is a file-tool path boundary, **not a shell sandbox**.
 
 **Project instructions (#57):** with tools on, startup reads `AGENTS.md` (or
 `CLAUDE.md` if a directory has none) from the workspace and each parent up to
-the git root, plus `~/.mrpip/AGENTS.md` for rules across all projects, and adds
+the git root, plus `~/.agents/AGENTS.md` (shared with other coding agents, #115) for rules across all projects, and adds
 them to the system prompt, nearest first, 32 KiB in total. Symlinked files and
 directories are skipped. They are read once, so restart after editing them.
 
@@ -243,7 +243,7 @@ There is no separate memory store: memory is the [project instruction files](#to
 | Scope | File |
 |---|---|
 | `project` | `AGENTS.md` at the git root, or `CLAUDE.md` if that is the one the repo uses. Created as `AGENTS.md` if neither exists. Commit it like any other change. |
-| `user` | `~/.mrpip/AGENTS.md`, loaded in every project. |
+| `user` | `~/.agents/AGENTS.md`, loaded in every project and shared with other coding agents that read it (#115). Created, with its directory, if missing. An old `~/.mrpip/AGENTS.md` is no longer read or written. |
 
 - **Always asks**, even with `--purr` or `--dangerously-purr`. The prompt names
   the scope and the file, so a note headed for the wrong place can be refused.

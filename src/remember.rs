@@ -1,6 +1,7 @@
 //! `remember(note, scope)`: memory is the instruction files mrpip already
 //! loads (#60). A note is appended under `## Notes` in the repo's `AGENTS.md`
-//! (`project`) or `~/.mrpip/AGENTS.md` (`user`), and only after the user says
+//! (`project`) or `~/.agents/AGENTS.md` (`user`, shared with other coding
+//! agents, #115), and only after the user says
 //! yes to a prompt that names the file. It can only append.
 use crate::tools::{ToolContext, ToolOutcome, ToolRegistry};
 use schemars::JsonSchema;
@@ -90,7 +91,7 @@ async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolO
             Err(message) => return ToolOutcome::error(message),
         },
         Scope::User => match home {
-            Some(home) => ("user", home.join(".mrpip/AGENTS.md")),
+            Some(home) => ("user", home.join(".agents/AGENTS.md")),
             None => return ToolOutcome::error("HOME is not set; nothing was saved"),
         },
     };
@@ -106,7 +107,9 @@ async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolO
         Err(_) => return ToolOutcome::error("cannot read the instruction file; nothing was saved"),
     };
     let bullet = format!("- {}: {note}", crate::session::today());
-    match std::fs::write(&path, add_note(&text, &bullet)) {
+    // `~/.agents/` may not exist yet; the repo root always does.
+    let dir = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    match dir.and_then(|()| std::fs::write(&path, add_note(&text, &bullet))) {
         Ok(()) => ToolOutcome::Success {
             output: json!({"saved_to": path.display().to_string()}),
         },

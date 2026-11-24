@@ -1032,7 +1032,7 @@ async fn git(workspace: &Path, args: &[&str]) -> Option<String> {
 /// The `# Project instructions` section (#57), appended last, read once at
 /// startup: `AGENTS.md` (else `CLAUDE.md`) in the workspace and each parent up
 /// to the git root (only the workspace if there is none), then
-/// `~/.mrpip/AGENTS.md`. Nearest first; 32 KiB in all, cut at a line break.
+/// `~/.agents/AGENTS.md`. Nearest first; 32 KiB in all, cut at a line break.
 /// Every directory, including parents outside the workspace, is opened with
 /// `workspace::pin` and each file beneath it with `confined_open`, so no
 /// symlink is followed anywhere on the way. Missing or unreadable files are
@@ -1076,7 +1076,7 @@ pub fn instruction_files(workspace: &Path, home: Option<&Path>) -> (Vec<(PathBuf
     if !git_root {
         dirs.truncate(1);
     }
-    dirs.extend(home.map(|home| (home.join(".mrpip"), &["AGENTS.md"][..])));
+    dirs.extend(home.map(|home| (home.join(".agents"), &["AGENTS.md"][..])));
     let read = |dir: &Path, name: &str| -> Option<Vec<u8>> {
         let file = confined_open(&*pin(dir).ok()?, Path::new(name), false).ok()?;
         if !file.metadata().ok()?.is_file() {
@@ -1807,7 +1807,7 @@ pub async fn command<C: ModelClient>(
                 .map_or(Vec::new(), |workspace| {
                     instruction_files(Path::new(workspace), home.as_deref()).0
                 });
-            let user = home.map(|home| home.join(".mrpip"));
+            let user = home.map(|home| home.join(".agents"));
             let shown: Vec<_> = files
                 .iter()
                 .map(|(path, text)| {
@@ -1819,7 +1819,7 @@ pub async fn command<C: ModelClient>(
                 })
                 .collect();
             Ok(match shown.is_empty() {
-                true => "no instruction files are loaded (AGENTS.md or CLAUDE.md in the repo, ~/.mrpip/AGENTS.md)".into(),
+                true => "no instruction files are loaded (AGENTS.md or CLAUDE.md in the repo, ~/.agents/AGENTS.md)".into(),
                 false => shown.join("\n\n"),
             })
         }
@@ -1927,7 +1927,7 @@ mod tests {
         let sub = repo.join("sub");
         let home = dir.join("home");
         let plain = dir.join("plain");
-        for path in [&sub, &home.join(".mrpip"), &repo.join(".git"), &plain] {
+        for path in [&sub, &home.join(".agents"), &repo.join(".git"), &plain] {
             std::fs::create_dir_all(path).unwrap();
         }
         let write = |path: PathBuf, text: &str| std::fs::write(path, text).unwrap();
@@ -1935,7 +1935,7 @@ mod tests {
         write(sub.join("AGENTS.md"), "sub agents\n");
         write(sub.join("CLAUDE.md"), "sub claude, shadowed");
         write(repo.join("CLAUDE.md"), "repo claude");
-        write(home.join(".mrpip/AGENTS.md"), "user wide");
+        write(home.join(".agents/AGENTS.md"), "user wide");
         let found = project_instructions(&sub, Some(&home));
         let missing = project_instructions(&home, None);
         // A symlinked AGENTS.md is never followed; CLAUDE.md is the fallback.
@@ -1953,7 +1953,7 @@ mod tests {
             [
                 format!("{}\nsub agents", sub.join("AGENTS.md").display()),
                 format!("{}\nrepo claude", repo.join("CLAUDE.md").display()),
-                format!("{}\nuser wide", home.join(".mrpip/AGENTS.md").display()),
+                format!("{}\nuser wide", home.join(".agents/AGENTS.md").display()),
             ],
             "{found}"
         );
