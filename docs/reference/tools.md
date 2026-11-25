@@ -254,6 +254,10 @@ There is no separate memory store: memory is the [project instruction files](#to
   all instruction files together, or any note once they are already cut: past
   the cap a note is never loaded. The error gives the current load, so the
   model can tell you to trim the notes.
+- It refuses a note with control characters or invisible and
+  direction-changing ones (zero-width, bidi, format), the same set the
+  approval prompt shows as `�` (#36). A note never needs them, and under
+  `--purr` nobody has to read it before it is saved (#96).
 - A saved note is loaded from the file from the next session on.
 - `/memory` lists each loaded instruction file with its path, scope and
   contents, read fresh from disk. On a terminal it opens in the

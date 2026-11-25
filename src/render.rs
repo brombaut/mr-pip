@@ -1062,15 +1062,6 @@ pub(crate) fn display_event(
 /// URL, path or diff) is what stands out; edit_file diff lines are tinted. All after neutralization, so color
 /// never hides or alters a character.
 pub(crate) fn prompt_text(action: &str, color: bool) -> String {
-    let hidden = |c: char| {
-        (c.is_control() && c != '\n')
-            || matches!(c,
-                '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
-                | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}'
-                | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{1d173}'..='\u{1d17a}'
-                | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
-    };
     let (ask, reset) = if color { (ASK, RESET) } else { ("", "") };
     let mut text = format!("{ask}confirm:{reset}\n");
     let mut replaced = false;
@@ -1118,6 +1109,19 @@ pub(crate) fn prompt_text(action: &str, color: bool) -> String {
         "{ask}approve the {lines}-line, {}-byte request above{note}? [y/N]{reset} ",
         action.len()
     )
+}
+
+/// Control characters other than `\n`, and invisible or direction-changing
+/// ones (zero-width, bidi, format; #36): `prompt_text` shows them as U+FFFD,
+/// and `remember` refuses a note that has any (#96).
+pub(crate) fn hidden(c: char) -> bool {
+    (c.is_control() && c != '\n')
+        || matches!(c,
+            '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
+            | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
 }
 
 /// Model/provider text is untrusted terminal output. Keep normal formatting,

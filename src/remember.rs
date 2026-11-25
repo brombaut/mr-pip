@@ -103,6 +103,12 @@ async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolO
     if note.is_empty() {
         return ToolOutcome::error("note must not be empty");
     }
+    // A note never needs these, and once saved it is read in every session (#96).
+    if note.contains(crate::render::hidden) {
+        return ToolOutcome::error(
+            "the note contains control or invisible characters (zero-width, bidi or format); nothing was saved. Write it as plain text.",
+        );
+    }
     let (scope, path) = match input.scope {
         Scope::Project => match project_file(&context.workspace) {
             Ok(path) => ("project", path),
@@ -140,7 +146,28 @@ async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolO
 
 #[cfg(test)]
 mod tests {
-    use super::{add_note, over_cap};
+    use super::{Input, Scope, add_note, over_cap, run};
+    use crate::tools::{ToolContext, ToolOutcome};
+
+    #[tokio::test]
+    async fn a_note_with_hidden_characters_is_refused_before_asking() {
+        // No confirmation: reaching the prompt would fail as "unavailable".
+        let context = ToolContext {
+            workspace: "/unused".into(),
+            confirmation: None,
+            cancellation: Default::default(),
+        };
+        for note in ["ok\u{200b}", "a\u{202e}b", "bell\u{7}"] {
+            let input = Input {
+                note: note.into(),
+                scope: Scope::Project,
+            };
+            let ToolOutcome::Error { message } = run(input, None, context.clone()).await else {
+                panic!("{note:?} was not refused");
+            };
+            assert!(message.contains("invisible characters"), "{message}");
+        }
+    }
 
     #[test]
     fn a_note_past_the_32_kib_cap_is_refused() {
