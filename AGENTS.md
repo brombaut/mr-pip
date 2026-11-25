@@ -27,5 +27,6 @@ Offline tests are the default. The live smoke scripts in `scripts/` spend provid
 - Commit straight to `main`. Other sessions share this checkout, so stage explicit paths; never `git add -A` or `commit -a`.
 - Cite the issue in doc comments and docs where behavior comes from one: `(#NN)`.
 - No backward compatibility before beta: change session, config and log formats freely.
+- Versions and releases: [CHANGELOG.md](CHANGELOG.md) has the scheme and the steps. Never bump the version or push a tag unless asked.
 - A new slash command or setting goes in `/help`, the README table and its page under `docs/reference/` in the same commit.
 - Read a GitHub issue in full on the first call: `gh issue view <n> --json title,body,comments`, or `gh-axi issue view <n> --full`.
