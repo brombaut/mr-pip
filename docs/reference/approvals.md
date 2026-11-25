@@ -39,11 +39,15 @@ prompt runs nothing, and a prompt the tool stopped waiting on can't be answered.
 By default every approval is asked. Two flags answer approvals for you, for
 one run; give one or the other, not both:
 
-| Flag | `web_fetch` | `edit_file` | `bash` |
-|------|-------------|-------------|--------|
-| (none, the default) | ask | ask | ask |
-| `--purr` | approved unasked | approved unasked | approved unasked, unless the guard flags the command; then it asks |
-| `--dangerously-purr` | approved unasked | approved unasked | approved unasked, except a few catastrophic commands; those ask |
+| Flag | `web_fetch`, `edit_file`, `remember` | `bash` |
+|------|--------------------------------------|--------|
+| (none, the default) | ask | ask |
+| `--purr` | approved unasked | approved unasked, unless the guard flags the command; then it asks |
+| `--dangerously-purr` | approved unasked | approved unasked, except a few catastrophic commands; those ask |
+
+`remember` asked under both flags until #96: either flag already lets
+`edit_file` and `bash` write the same files unasked, so the question only
+slowed down notes made in the open.
 
 - Opt-in per run: never read from config or the environment and never saved.
   A resumed session does not get the flag back; pass it again. Both flags
@@ -149,9 +153,8 @@ read.
 ## Safety at this milestone
 
 Tools are on by default (`--no-tools` turns them off). File reads, listings and searches run without confirmation. Reads and listings are workspace-confined; searches precheck paths but have a [concurrent symlink-swap caveat](tools.md#code_search-18).
-By default every `bash` command, `edit_file` change and `web_fetch` needs your explicit `y`.
+By default every `bash` command, `edit_file` change, `web_fetch` and `remember` note needs your explicit `y`.
 `--purr` and `--dangerously-purr` answer those for one run
 ([above](#--purr-and---dangerously-purr-68-69)); see the [tool reference](tools.md)
-for each tool's behavior and safety boundary.
-`remember` always asks, whatever the flag. `bash` is **not
+for each tool's behavior and safety boundary. `bash` is **not
 sandboxed** beyond its working directory.

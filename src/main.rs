@@ -62,14 +62,14 @@ Tools are on by default: read_file, list_files, code_search, bash, edit_file, we
   With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
   bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
 --no-tools: text-only chat.
-By default every bash command, file edit and web fetch is shown and happens only if you answer y.
---purr: approve file edits, web fetches and bash commands without asking, for this run only, unless a guard flags the
+By default every bash command, file edit, web fetch and note to memory is shown and happens only if you answer y.
+--purr: approve file edits, web fetches, notes and bash commands without asking, for this run only, unless a guard flags the
   bash command: recursive rm, disk formatting and raw-device writes, git reset --hard, git clean -f, force pushes,
   recursive chmod/chown of system or home directories, shutdown/reboot, fork bombs, and anything it cannot analyse.
   Flagged commands ask as usual, with the reason. Each action is still shown.
   The guard is a short denylist, NOT a sandbox and NOT a promise of safety: it cannot see what a script, build tool or
   interpreter does, edits and network access are not checked, and anything the model reads can steer it.
---dangerously-purr: approve EVERY bash command, file edit and web fetch without asking, for this run only, except a few
+--dangerously-purr: approve EVERY bash command, file edit, web fetch and note without asking, for this run only, except a few
   catastrophic commands, which still ask: recursive rm of / or the home directory, mkfs, writing onto a device, and a
   force push to main or master. NOTHING ELSE IS CHECKED. bash is not sandboxed: the model can run any command, reach
   outside the workspace, change or delete anything you can, and reach the network, with nobody checking. Use only where

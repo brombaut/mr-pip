@@ -110,8 +110,8 @@ pub enum Outcome {
 
 /// Tools that ask before acting; what they do can't be taken back (#40).
 const APPROVED_TOOLS: [&str; 3] = ["bash", "edit_file", "remember"];
-/// web_fetch asks first too, but only reads (#59).
-const ASKS_FIRST: [&str; 3] = ["bash", "edit_file", "web_fetch"];
+/// Tools behind an approval prompt; web_fetch only reads (#59).
+const ASKS_FIRST: [&str; 4] = ["bash", "edit_file", "web_fetch", "remember"];
 
 /// Token counts over some requests (#47). `reasoning` and `cached` stay `None`
 /// until the provider reports them.
@@ -667,13 +667,13 @@ impl Stats {
         }
         let mut lines = vec![
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
-            "bash, edit_file and web_fetch ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
+            "bash, edit_file, web_fetch and remember ask first. bash is NOT a sandbox: an approved command can reach any path or the network.".into(),
         ];
         // "ask", "guarded" (--purr) or "all" (--dangerously-purr).
         let approve = settings["approve"].as_str().unwrap_or("ask");
         match approve {
-            "all" => lines[1] = "--dangerously-purr: bash, edit_file and web_fetch run WITHOUT asking and NOTHING is checked but a few catastrophic bash commands, which still ask (rm -r of / or home, mkfs, writes onto a device, force pushes to main or master). bash is NOT a sandbox: a command can reach any path or the network and change or delete anything you can.".into(),
-            "guarded" => lines[1] = "--purr: edit_file and web_fetch run WITHOUT asking; so does bash, unless the guard flags the command (a known destructive command, or one it cannot analyse). The guard is a short denylist, NOT a sandbox: an unflagged command can still reach any path or the network.".into(),
+            "all" => lines[1] = "--dangerously-purr: bash, edit_file, web_fetch and remember run WITHOUT asking and NOTHING is checked but a few catastrophic bash commands, which still ask (rm -r of / or home, mkfs, writes onto a device, force pushes to main or master). bash is NOT a sandbox: a command can reach any path or the network and change or delete anything you can.".into(),
+            "guarded" => lines[1] = "--purr: edit_file, web_fetch and remember run WITHOUT asking; so does bash, unless the guard flags the command (a known destructive command, or one it cannot analyse). The guard is a short denylist, NOT a sandbox: an unflagged command can still reach any path or the network.".into(),
             _ => {}
         }
         match settings["web_search"].as_str() {
@@ -684,9 +684,7 @@ impl Stats {
         for tool in agent.tool_definitions() {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
-            let approval = if name == "remember" {
-                "always asks"
-            } else if approve == "all" && ASKS_FIRST.contains(&name) {
+            let approval = if approve == "all" && ASKS_FIRST.contains(&name) {
                 "auto-approved by --dangerously-purr"
             } else if approve == "guarded" && name == "bash" {
                 "auto-approved by --purr unless the guard asks"
@@ -824,12 +822,12 @@ pub fn system_prompt(workspace: Option<&Path>, today: &str) -> String {
 pub fn approvals(approve: &str) -> &'static str {
     match approve {
         "all" => {
-            "\n- Approvals: off (`--dangerously-purr`). bash, edit_file and web_fetch run without asking and nothing checks them, except that a few catastrophic bash commands still ask the user, so take extra care with anything that changes or deletes."
+            "\n- Approvals: off (`--dangerously-purr`). bash, edit_file, web_fetch and remember run without asking and nothing checks them, except that a few catastrophic bash commands still ask the user, so take extra care with anything that changes or deletes."
         }
         "guarded" => {
-            "\n- Approvals: automatic (`--purr`). edit_file and web_fetch run without asking; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
+            "\n- Approvals: automatic (`--purr`). edit_file, web_fetch and remember run without asking; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
         }
-        _ => "\n- Approvals: the user approves each bash, edit_file and web_fetch call.",
+        _ => "\n- Approvals: the user approves each bash, edit_file, web_fetch and remember call.",
     }
 }
 
@@ -1054,12 +1052,15 @@ pub fn project_instructions(workspace: &Path, home: Option<&Path>) -> String {
     )
 }
 
+/// The cap on all instruction files together; `remember` refuses a note
+/// that would not fit under it (#96).
+pub const INSTRUCTIONS_LIMIT: usize = 32 * 1024;
+
 /// The files behind `project_instructions`, as (path, text), read fresh; and
 /// whether the last one was cut at the cap. `/memory` shows the same list.
 pub fn instruction_files(workspace: &Path, home: Option<&Path>) -> (Vec<(PathBuf, String)>, bool) {
     use crate::workspace::{confined_open, pin, reopen_readable};
     use std::io::Read;
-    const LIMIT: usize = 32 * 1024;
     const BOTH: &[&str] = &["AGENTS.md", "CLAUDE.md"];
     let Ok(workspace) = std::path::absolute(workspace) else {
         return (Vec::new(), false);
@@ -1085,13 +1086,13 @@ pub fn instruction_files(workspace: &Path, home: Option<&Path>) -> (Vec<(PathBuf
         let mut bytes = Vec::new();
         reopen_readable(&file)
             .ok()?
-            .take(LIMIT as u64 + 1)
+            .take(INSTRUCTIONS_LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
         Some(bytes).filter(|bytes| !bytes.trim_ascii().is_empty())
     };
     let mut out = Vec::new();
-    let mut room = LIMIT;
+    let mut room = INSTRUCTIONS_LIMIT;
     for (dir, names) in &dirs {
         let Some((name, mut bytes)) = names.iter().find_map(|name| Some((name, read(dir, name)?)))
         else {
@@ -1850,7 +1851,7 @@ mod tests {
 
     #[test]
     fn approvals_line_names_what_runs_unasked_at_each_level() {
-        assert!(approvals("ask").ends_with("each bash, edit_file and web_fetch call."));
+        assert!(approvals("ask").ends_with("each bash, edit_file, web_fetch and remember call."));
         assert!(approvals("guarded").contains("unless a denylist flags the command"));
         assert!(approvals("all").contains("nothing checks them"));
         for level in ["ask", "guarded", "all"] {

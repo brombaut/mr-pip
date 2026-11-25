@@ -208,7 +208,7 @@ async fn real_binary_read_file_roundtrip_with_and_without_git() {
             assert!(instructions.starts_with("You are Mr. Pip"));
             assert!(instructions.contains("# Tools\n") && instructions.contains(&place));
             assert!(instructions.contains(
-                "\n- Approvals: the user approves each bash, edit_file and web_fetch call.\n- CLI tools found on PATH: "
+                "\n- Approvals: the user approves each bash, edit_file, web_fetch and remember call.\n- CLI tools found on PATH: "
             ));
             assert!(instructions.ends_with("\n- Git: not a git repository"));
             assert_eq!(body["tools"].as_array().unwrap().len(), 8);
@@ -514,7 +514,10 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
             "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]"
         ));
         if flag == "--help" {
-            assert!(message.contains("--purr: approve file edits, web fetches and bash commands"));
+            assert!(
+                message
+                    .contains("--purr: approve file edits, web fetches, notes and bash commands")
+            );
             assert!(message.contains("NOT a sandbox and NOT a promise of safety"));
             assert!(message.contains("--dangerously-purr: approve EVERY bash command"));
             assert!(!message.contains("--approve") && !message.contains("--workspace"));
@@ -840,11 +843,13 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
     let server = MockServer::start().await;
     let call = json!({"type":"function_call", "id":"fc_1", "call_id":"c1", "name":"bash", "arguments":json!({"command":"echo hi > made.txt"}).to_string()});
+    // A note to memory is approved like any edit (#96).
+    let note = json!({"type":"function_call", "id":"fc_2", "call_id":"c2", "name":"remember", "arguments":json!({"note":"Tabs, not spaces.", "scope":"project"}).to_string()});
     let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"DONE"}]});
     let count = AtomicUsize::new(0);
     Mock::given(method("POST")).respond_with(move |_: &wiremock::Request| {
-        let output = if count.fetch_add(1, Ordering::SeqCst) == 0 { call.clone() } else { text.clone() };
-        ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":[output], "usage":{"input_tokens":1,"output_tokens":1}}))
+        let output = if count.fetch_add(1, Ordering::SeqCst) == 0 { json!([call, note]) } else { json!([text]) };
+        ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":output, "usage":{"input_tokens":1,"output_tokens":1}}))
     }).mount(&server).await;
     let scratch = Scratch::new(&server.uri());
     let workspace = scratch.0.join("workspace");
@@ -885,10 +890,19 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
         shown.contains("web_fetch (auto-approved by --purr)"),
         "{shown}"
     );
+    assert!(
+        shown.contains("remember (auto-approved by --purr)"),
+        "{shown}"
+    );
     assert!(shown.contains("NOT a sandbox"), "{shown}");
     assert_eq!(
         fs::read_to_string(workspace.join("made.txt")).unwrap(),
         "hi\n"
+    );
+    let notes = fs::read_to_string(workspace.join("AGENTS.md")).unwrap();
+    assert!(
+        notes.starts_with("## Notes\n- ") && notes.ends_with(": Tabs, not spaces.\n"),
+        "{notes}"
     );
     let records = || -> Vec<Value> {
         let dir = scratch.0.join(".mrpip/sessions");
@@ -900,9 +914,15 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     };
     let log = records();
     assert_eq!(log[0]["approve"], "guarded");
-    let approval = log.iter().find(|line| line["type"] == "approval").unwrap();
-    assert_eq!(approval["decision"], "approved");
-    assert_eq!(approval["by"], "--purr");
+    let approvals: Vec<_> = log
+        .iter()
+        .filter(|line| line["type"] == "approval")
+        .collect();
+    assert_eq!(approvals.len(), 2);
+    for approval in approvals {
+        assert_eq!(approval["decision"], "approved");
+        assert_eq!(approval["by"], "--purr");
+    }
 
     // Resuming without the flag asks again: the saved mode is not authority.
     let shown = run(&["--resume", "last"], "/tools\n");

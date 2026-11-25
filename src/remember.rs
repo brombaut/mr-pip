@@ -1,8 +1,9 @@
 //! `remember(note, scope)`: memory is the instruction files mrpip already
 //! loads (#60). A note is appended under `## Notes` in the repo's `AGENTS.md`
 //! (`project`) or `~/.agents/AGENTS.md` (`user`, shared with other coding
-//! agents, #115), and only after the user says
-//! yes to a prompt that names the file. It can only append.
+//! agents, #115), after an approval prompt that names the file; `--purr`
+//! answers it like any edit (#96). It can only append, and refuses a note
+//! that would not fit under the instruction files' 32 KiB cap.
 use crate::tools::{ToolContext, ToolOutcome, ToolRegistry};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -80,6 +81,23 @@ fn add_note(text: &str, bullet: &str) -> String {
     lines.join("\n") + "\n"
 }
 
+/// Why `bullet` must not be saved, if the instruction files can't load it:
+/// past the cap the end is cut at startup, so the note would never be seen
+/// (#96). Checked before asking, so nobody approves a note that won't load.
+fn over_cap(workspace: &Path, home: Option<&Path>, bullet: &str) -> Option<String> {
+    let (files, cut) = crate::chat::instruction_files(workspace, home);
+    let loaded: usize = files.iter().map(|(_, text)| text.len() + 1).sum();
+    // The line, plus a `## Notes` heading if the file has none yet.
+    let fits = loaded + bullet.len() + "\n\n## Notes\n".len() <= crate::chat::INSTRUCTIONS_LIMIT;
+    (cut || !fits).then(|| {
+        format!(
+            "not saved: the instruction files already load {:.1} of 32 KiB{}, so a new note would never be loaded. Tell the user; they can trim notes or instructions (/memory lists them).",
+            loaded as f64 / 1024.0,
+            if cut { " and are already cut" } else { "" },
+        )
+    })
+}
+
 async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolOutcome {
     let note = input.note.split_whitespace().collect::<Vec<_>>().join(" ");
     if note.is_empty() {
@@ -90,11 +108,15 @@ async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolO
             Ok(path) => ("project", path),
             Err(message) => return ToolOutcome::error(message),
         },
-        Scope::User => match home {
+        Scope::User => match &home {
             Some(home) => ("user", home.join(".agents/AGENTS.md")),
             None => return ToolOutcome::error("HOME is not set; nothing was saved"),
         },
     };
+    let bullet = format!("- {}: {note}", crate::session::today());
+    if let Some(full) = over_cap(&context.workspace, home.as_deref(), &bullet) {
+        return ToolOutcome::error(full);
+    }
     let approval = context
         .confirm(format!("remember ({scope} → {}):\n{note}", path.display()))
         .await;
@@ -106,7 +128,6 @@ async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolO
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(_) => return ToolOutcome::error("cannot read the instruction file; nothing was saved"),
     };
-    let bullet = format!("- {}: {note}", crate::session::today());
     // `~/.agents/` may not exist yet; the repo root always does.
     let dir = path.parent().map_or(Ok(()), std::fs::create_dir_all);
     match dir.and_then(|()| std::fs::write(&path, add_note(&text, &bullet))) {
@@ -119,7 +140,31 @@ async fn run(input: Input, home: Option<PathBuf>, context: ToolContext) -> ToolO
 
 #[cfg(test)]
 mod tests {
-    use super::add_note;
+    use super::{add_note, over_cap};
+
+    #[test]
+    fn a_note_past_the_32_kib_cap_is_refused() {
+        let repo = std::env::temp_dir().join(format!("mrpip-remember-{}", std::process::id()));
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let file = repo.join("AGENTS.md");
+        let bullet = "- 2026-11-24: Run tests with --test-threads=1.";
+        let check = |size: usize| {
+            std::fs::write(&file, "x".repeat(size - 1) + "\n").unwrap();
+            over_cap(&repo, None, bullet)
+        };
+        let small = check(1_600);
+        let near = check(32 * 1024 - 20);
+        let cut = check(40 * 1024);
+        std::fs::remove_dir_all(&repo).unwrap();
+
+        assert_eq!(small, None);
+        let near = near.unwrap();
+        assert!(
+            near.starts_with("not saved: the instruction files already load 32.0 of 32 KiB, so"),
+            "{near}"
+        );
+        assert!(cut.unwrap().contains("32 KiB and are already cut"));
+    }
 
     #[test]
     fn notes_go_at_the_end_of_the_notes_section() {

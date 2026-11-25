@@ -245,9 +245,15 @@ There is no separate memory store: memory is the [project instruction files](#to
 | `project` | `AGENTS.md` at the git root, or `CLAUDE.md` if that is the one the repo uses. Created as `AGENTS.md` if neither exists. Commit it like any other change. |
 | `user` | `~/.agents/AGENTS.md`, loaded in every project and shared with other coding agents that read it (#115). Created, with its directory, if missing. An old `~/.mrpip/AGENTS.md` is no longer read or written. |
 
-- **Always asks**, even with `--purr` or `--dangerously-purr`. The prompt names
-  the scope and the file, so a note headed for the wrong place can be refused.
+- It asks first, like `edit_file`, and `--purr` or `--dangerously-purr`
+  approves it unasked (#96). The prompt, or the `auto-approved` block, names
+  the scope and the file, so a note headed for the wrong place can be refused
+  or spotted.
 - It can only append. To fix or remove a note, edit the file.
+- It refuses, before asking, a note that would not fit under the 32 KiB cap on
+  all instruction files together, or any note once they are already cut: past
+  the cap a note is never loaded. The error gives the current load, so the
+  model can tell you to trim the notes.
 - A saved note is loaded from the file from the next session on.
 - `/memory` lists each loaded instruction file with its path, scope and
   contents, read fresh from disk. On a terminal it opens in the

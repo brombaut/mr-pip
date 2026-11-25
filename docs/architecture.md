@@ -186,12 +186,10 @@ Two run-only flags let an approval be answered without asking. Both act in the t
 
 | Flag | Effect |
 | --- | --- |
-| `--purr` | Edits and web fetches are approved unasked. A `bash` command is first passed to the **command guard**; if the guard has no objection it is approved unasked, otherwise the user is asked as usual, with the guard's reason shown. |
+| `--purr` | Edits, web fetches and notes to memory are approved unasked. A `bash` command is first passed to the **command guard**; if the guard has no objection it is approved unasked, otherwise the user is asked as usual, with the guard's reason shown. |
 | `--dangerously-purr` | Every prompt is approved unasked, except a `bash` command on the guard's short floor of catastrophes (`guard::floor`, #113), which asks with the reason. |
 
-`remember` is the exception under both flags: a note to memory is always asked about (#60).
-
-The tools do not know these modes exist: `bash`, `edit_file` and `web_fetch` request approval exactly as before, and each action is still shown and logged. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
+The tools do not know these modes exist: `bash`, `edit_file`, `web_fetch` and `remember` request approval exactly as before, and each action is still shown and logged. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
 
 The **command guard** is a pure function from command text to "ask, because …" or "no objection":
 
@@ -207,7 +205,7 @@ Web search comes in two forms, chosen by the `web_search` setting. `local` is Mr
 
 | Boundary | What crosses it | How it is held |
 | --- | --- | --- |
-| Model → your machine | Tool calls | `read_file` and `list_files` confined to the pinned workspace; `code_search` prechecks paths but has the race described above; local `web_search` runs unasked; everything else needs a per-action yes, from the user or, for one run, from an auto-approve flag the user started it with (`remember` always asks the user). |
+| Model → your machine | Tool calls | `read_file` and `list_files` confined to the pinned workspace; `code_search` prechecks paths but has the race described above; local `web_search` runs unasked; everything else needs a per-action yes, from the user or, for one run, from an auto-approve flag the user started it with. |
 | Model → your terminal | Reply text, tool names, error text | Treated as untrusted: control and escape sequences are neutralized before display. Tool activity is shown from an allowlist of known tool names and input fields, not echoed wholesale; in those fields, values that look like credentials are replaced with `[redacted]`. That redaction is best-effort tidying of the display, not a boundary: the tool, the approval prompt and the session log all keep the real input. Approval prompts are stricter still, so nothing in the action shown can be hidden or reordered. |
 | Process → inference service | The whole conversation, the API key | The key goes only to the configured endpoint and is never sent to a redirect target. |
 | Process → child processes | Environment | The API key is removed from the environment of every command Mr. Pip starts. |

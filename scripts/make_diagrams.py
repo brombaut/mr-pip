@@ -271,9 +271,9 @@ def approvals():
     d = D(656, "When the model calls a tool", "Read-only tools just run. Everything else needs a yes for that exact action.",
           "Tool-call approval. Read-only tools (read_file, list_files, code_search) run without a question, confined "
           "to the workspace. bash, edit_file, web_fetch and remember ask first: by default you answer, and only y or "
-          "yes approves. With --purr, edits and fetches are approved automatically, and bash too unless the command "
-          "guard objects, in which case you are asked. With --dangerously-purr everything except remember is "
-          "approved and nothing is checked. remember always asks you. Anything not approved does not run and the "
+          "yes approves. With --purr, edits, fetches and notes are approved automatically, and bash too unless the "
+          "command guard objects, in which case you are asked. With --dangerously-purr everything is approved except "
+          "a few catastrophic bash commands, which still ask. Anything not approved does not run and the "
           "model is told.")
     d.node(340, 96, 200, 48, "Tool call", icon="model", role="purple", center=True)
     d.edge([(440, 144), (440, 164), (270, 164), (270, 184)])
@@ -282,9 +282,9 @@ def approvals():
     d.node(588, 184, 260, 72, "Read-only", "read_file, list_files, code_search", "eye", "green")
     d.edge([(270, 256), (270, 296)])
     d.panel(32, 296, 720, 164, "WHO ANSWERS", "The exact command, diff or URL is shown and the answer is logged, whoever gives it.")
-    d.node(48, 360, 200, 88, "You", ["asked by default,", "and always for remember"], "user", "blue")
-    d.node(376, 360, 172, 88, "--purr", ["edits, fetches: yes", "bash: ask the guard"], "flag", mono=True)
-    d.node(564, 360, 172, 88, "--dangerously-purr", ["yes, except remember;", "nothing is checked"], mono=True, role="red")
+    d.node(48, 360, 200, 88, "You", ["asked by default,", "or when a flag asks"], "user", "blue")
+    d.node(376, 360, 172, 88, "--purr", ["the rest: yes", "bash: ask the guard"], "flag", mono=True)
+    d.node(564, 360, 172, 88, "--dangerously-purr", ["yes, except a few", "catastrophes"], mono=True, role="red")
     d.edge([(376, 404), (248, 404)], "amber", dash=True)
     d.text(312, 394, "guard objects", "si m")
     d.text(312, 422, "or can't parse", "s m")
@@ -315,7 +315,7 @@ def prompt():
     rows = [("prompts/system.md", ["identity, communication, terminal writing style"], "always"),
             ("prompts/system-tools.md", ["tool rules, approvals, testing, destructive commands"], "tools on"),
             ("# Environment", ["workspace, OS, date", "tools on: approval level, CLI tools on PATH, git snapshot"], "always"),
-            ("# Project instructions", ["AGENTS.md or CLAUDE.md, workspace up to the git root,", "then ~/.mrpip/AGENTS.md; 32 KiB cap"], "tools on")]
+            ("# Project instructions", ["AGENTS.md or CLAUDE.md, workspace up to the git root,", "then ~/.agents/AGENTS.md; 32 KiB cap"], "tools on")]
     d.add('<rect x="32" y="96" width="496" height="288" rx="14" class="n-n"/>')
     for i, (t, subs, tag) in enumerate(rows):
         y = 96 + i * 72
