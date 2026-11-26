@@ -1008,8 +1008,8 @@ pub(crate) fn display_event(
                         }
                         // Which run reported, with several at once (#116).
                         "delegate" => {
-                            if let Some(agent) = output.get("agent").and_then(|v| v.as_str()) {
-                                write!(errors, " ({agent})")?;
+                            if let Some(id) = output.get("id").and_then(|v| v.as_str()) {
+                                write!(errors, " ({id})")?;
                             }
                         }
                         _ => {}

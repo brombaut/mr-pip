@@ -321,7 +321,7 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
     for url in [slow_url, fast_url] {
         assert!(
             errors.contains(&format!(
-                "    ⎿ socks: auto-approved (--purr):\n      | web_fetch:\n      | GET {url}\n      socks: result: ok (12 bytes)"
+                "    ⎿ socks#1: auto-approved (--purr):\n      | web_fetch:\n      | GET {url}\n      socks#1: result: ok (12 bytes)"
             )),
             "{errors:?}"
         );
@@ -329,14 +329,14 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
     // The slow request has legitimately outlived Held; the fast request is
     // approved immediately and its Requested line is replaced, not repeated.
     assert!(
-        errors.contains(&format!("    ⎿ socks: web_fetch url=\"{slow_url}\"")),
+        errors.contains(&format!("    ⎿ socks#1: web_fetch url=\"{slow_url}\"")),
         "{errors:?}"
     );
     assert!(
-        !errors.contains(&format!("    ⎿ socks: web_fetch url=\"{fast_url}\"")),
+        !errors.contains(&format!("    ⎿ socks#1: web_fetch url=\"{fast_url}\"")),
         "{errors:?}"
     );
-    assert_eq!(errors.matches("socks: auto-approved").count(), 2);
+    assert_eq!(errors.matches("socks#1: auto-approved").count(), 2);
     assert!(!errors.contains("[y/N]"), "{errors:?}");
 }
 

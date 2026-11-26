@@ -10,7 +10,13 @@ use crate::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashSet, future::Future, sync::Arc, task::Poll};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::Arc,
+    task::Poll,
+};
 
 /// Small test seam around inference, not a generalized provider abstraction.
 pub trait ModelClient {
@@ -104,6 +110,8 @@ pub struct Agent<C> {
     summarize: Option<String>,
     /// Picks the orchestrator's model each turn (#85); `None`: `model` always.
     router: Option<Router>,
+    /// The crew's histories, for follow-ups (#116).
+    kept: RefCell<Kept>,
 }
 
 impl Agent<ResponsesClient> {
@@ -142,6 +150,7 @@ impl<C: ModelClient> Agent<C> {
             crew: Vec::new(),
             summarize: None,
             router: None,
+            kept: RefCell::default(),
         }
     }
 
@@ -208,8 +217,10 @@ impl<C: ModelClient> Agent<C> {
     }
 
     /// Continue a saved session (#41). History is native to one wire protocol.
+    /// The crew's histories go: nothing in `items` can follow them up (#116).
     pub fn set_history(&mut self, items: Vec<Item>) {
         self.request.input = items;
+        self.kept.take();
     }
 
     /// Empty when tools are off.
@@ -341,7 +352,7 @@ impl<C: ModelClient> Agent<C> {
             &mut self.request,
             text,
             tools,
-            &self.crew,
+            (&self.crew, &self.kept),
             usize::MAX,
             &cancellation,
             events,
@@ -395,16 +406,16 @@ async fn infer<C: ModelClient>(
 
 /// The tool loop, shared by the orchestrator and its crew. `request` is the
 /// committed state: it only ever gains valid text or complete call/output
-/// rounds. `cap` is the most inference requests allowed. `escalate`: the
-/// strong model to move to once the turn looks stuck (#85), and where to put
-/// why; one-way.
+/// rounds. `crew`: who `delegate` reaches, and their kept histories. `cap` is
+/// the most inference requests allowed. `escalate`: the strong model to move
+/// to once the turn looks stuck (#85), and where to put why; one-way.
 #[allow(clippy::too_many_arguments)]
 async fn rounds<C: ModelClient>(
     client: &C,
     request: &mut Request,
     text: String,
     tools: Option<(&ToolRegistry, &ToolContext)>,
-    crew: &[Role],
+    (crew, kept): (&[Role], &RefCell<Kept>),
     cap: usize,
     cancellation: &Cancellation,
     events: &mut dyn FnMut(AgentEvent<'_>),
@@ -479,10 +490,9 @@ async fn rounds<C: ModelClient>(
             for call in batch {
                 events(AgentEvent::Tool(ToolEvent::Requested(call)));
             }
-            let labels = labels(batch);
             let shared = RefCell::new(&mut *events);
             let (shared, context, pending, so_far) = (&shared, &context, &pending, &so_far);
-            let runs = batch.iter().zip(&labels).map(|(call, label)| async move {
+            let runs = batch.iter().map(|call| async move {
                 let mut events = |event: AgentEvent<'_>| (shared.borrow_mut())(event);
                 let result = if call.name == "delegate"
                     && !crew.is_empty()
@@ -490,9 +500,8 @@ async fn rounds<C: ModelClient>(
                 {
                     let outcome = delegate(
                         client,
-                        crew,
+                        (crew, kept),
                         call,
-                        label,
                         pending,
                         so_far,
                         context,
@@ -567,28 +576,32 @@ fn reads_only(crew: &[Role], call: &ToolCall) -> bool {
         })
 }
 
-/// Who each call in `batch` delegates to, numbered `socks#1`, `socks#2`...
-/// in call order when one crew member is named more than once (#116), so the
-/// screen and the log tell the runs apart.
-fn labels(batch: &[ToolCall]) -> Vec<String> {
-    let names: Vec<String> = batch
-        .iter()
-        .map(|call| {
-            serde_json::from_str::<Value>(&call.arguments)
-                .ok()
-                .and_then(|input| input["agent"].as_str().map(str::to_owned))
-                .unwrap_or_default()
-        })
-        .collect();
-    let count = |names: &[String], name: &String| names.iter().filter(|n| *n == name).count();
-    names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| match count(&names, name) {
-            1 => name.clone(),
-            _ => format!("{name}#{}", count(&names[..=index], name)),
-        })
-        .collect()
+/// Each delegation's history by id (#116), so the orchestrator can follow up
+/// with the same crew member: `socks#1`, `socks#2`, `mittens#1`... The id also
+/// names the run on screen, in the log and in its approvals.
+/// ponytail: kept in memory for the session, none dropped; evict the oldest
+/// if long sessions grow too big.
+#[derive(Default)]
+pub struct Kept {
+    /// Out while that run is going again, so two follow-ups can't share it.
+    runs: HashMap<String, Request>,
+    /// How many runs each crew member has had.
+    issued: HashMap<&'static str, usize>,
+}
+
+impl Kept {
+    fn issue(&mut self, name: &'static str) -> String {
+        let count = self.issued.entry(name).or_default();
+        *count += 1;
+        format!("{name}#{count}")
+    }
+
+    /// `name`'s run `id`, if it is kept and not going already.
+    fn take(&mut self, name: &str, id: &str) -> Option<Request> {
+        (id.split('#').next() == Some(name))
+            .then(|| self.runs.remove(id))
+            .flatten()
+    }
 }
 
 /// Polls each future on this task until all are done; the outputs come back
@@ -660,6 +673,13 @@ struct Delegation {
     /// cheshire: what you want advice on.
     #[serde(default)]
     question: String,
+    /// Any crew member, to follow up: the id from an earlier report. That
+    /// crew member gets `message` with its context intact; other fields are ignored.
+    #[serde(default, rename = "continue")]
+    follow_up: String,
+    /// With continue: what to tell them.
+    #[serde(default)]
+    message: String,
 }
 
 /// Declares `delegate` to the model. The agent loop runs it, not this handler.
@@ -703,13 +723,11 @@ fn transcript(items: &[&Item]) -> String {
 
 /// Run one crew member to completion in its own context and return its last
 /// message. Any failure is a plain error for the orchestrator to deal with.
-/// `label` names this run in its events, approvals and report (#116).
-#[allow(clippy::too_many_arguments)]
+/// The history is kept under the run's id for a follow-up (#116).
 async fn delegate<C: ModelClient>(
     client: &C,
-    crew: &[Role],
+    (crew, kept): (&[Role], &RefCell<Kept>),
     call: &ToolCall,
-    label: &str,
     parent: &Request,
     so_far: &[&Item],
     context: &ToolContext,
@@ -720,22 +738,22 @@ async fn delegate<C: ModelClient>(
             "invalid delegate input: give agent and the fields that agent takes, as strings",
         );
     };
-    let (name, fields): (_, &[(&str, &str)]) = match brief.agent {
-        Cat::Socks | Cat::Mittens => (
-            if matches!(brief.agent, Cat::Socks) {
-                "socks"
-            } else {
-                "mittens"
-            },
-            &[
-                ("goal", &brief.goal),
-                ("context", &brief.context),
-                ("done", &brief.done),
-                ("report", &brief.report),
-            ],
-        ),
-        Cat::Garfield => ("garfield", &[("artifact", &brief.artifact)]),
-        Cat::Cheshire => ("cheshire", &[("question", &brief.question)]),
+    let name = match brief.agent {
+        Cat::Socks => "socks",
+        Cat::Mittens => "mittens",
+        Cat::Garfield => "garfield",
+        Cat::Cheshire => "cheshire",
+    };
+    let fields: &[(&str, &str)] = match brief.agent {
+        _ if !brief.follow_up.is_empty() => &[("message", &brief.message)],
+        Cat::Socks | Cat::Mittens => &[
+            ("goal", &brief.goal),
+            ("context", &brief.context),
+            ("done", &brief.done),
+            ("report", &brief.report),
+        ],
+        Cat::Garfield => &[("artifact", &brief.artifact)],
+        Cat::Cheshire => &[("question", &brief.question)],
     };
     let missing: Vec<&str> = fields
         .iter()
@@ -751,37 +769,52 @@ async fn delegate<C: ModelClient>(
     let Some(role) = crew.iter().find(|role| role.name == name) else {
         return ToolOutcome::error(format!("{name} is not available"));
     };
-    let message = match brief.agent {
-        Cat::Socks | Cat::Mittens => format!(
-            "# Goal\n{}\n\n# Context\n{}\n\n# Done when\n{}\n\n# Report back\n{}",
-            brief.goal, brief.context, brief.done, brief.report
-        ),
-        Cat::Garfield => brief.artifact,
-        Cat::Cheshire => format!(
-            "# Question\n{}\n\n# The conversation so far\n{}",
-            brief.question,
-            transcript(so_far)
-        ),
+    let (id, mut request, message) = if brief.follow_up.is_empty() {
+        let message = match brief.agent {
+            Cat::Socks | Cat::Mittens => format!(
+                "# Goal\n{}\n\n# Context\n{}\n\n# Done when\n{}\n\n# Report back\n{}",
+                brief.goal, brief.context, brief.done, brief.report
+            ),
+            Cat::Garfield => brief.artifact,
+            Cat::Cheshire => format!(
+                "# Question\n{}\n\n# The conversation so far\n{}",
+                brief.question,
+                transcript(so_far)
+            ),
+        };
+        let request = Request {
+            model: String::new(),
+            instructions: Some(role.instructions.clone()),
+            max_output_tokens: 0,
+            input: Vec::new(),
+        };
+        (kept.borrow_mut().issue(role.name), request, message)
+    } else {
+        let Some(request) = kept.borrow_mut().take(name, &brief.follow_up) else {
+            return ToolOutcome::error(format!(
+                "no {name} run {} to follow up: use the id from one of its reports, \
+                 not one still running; or brief a new one",
+                brief.follow_up
+            ));
+        };
+        (brief.follow_up, request, brief.message)
     };
-    let mut request = Request {
-        model: role.model.clone().unwrap_or_else(|| parent.model.clone()),
-        instructions: Some(role.instructions.clone()),
-        max_output_tokens: parent.max_output_tokens,
-        input: Vec::new(),
-    };
-    let mut tagged = |event: AgentEvent<'_>| events(AgentEvent::Crew(label, &event));
+    // Settings as they are now, as for a new run (#87).
+    request.model = role.model.clone().unwrap_or_else(|| parent.model.clone());
+    request.max_output_tokens = parent.max_output_tokens;
+    let mut tagged = |event: AgentEvent<'_>| events(AgentEvent::Crew(&id, &event));
     let mut context = context.clone();
     context.confirmation = context
         .confirmation
         .take()
-        .map(|inner| -> Arc<dyn Confirmation> { Arc::new(Asker(label.to_owned(), inner)) });
+        .map(|inner| -> Arc<dyn Confirmation> { Arc::new(Asker(id.clone(), inner)) });
     // Boxed: `rounds` calls this function.
     let reply = Box::pin(rounds(
         client,
         &mut request,
         message,
         role.registry.as_ref().map(|registry| (registry, &context)),
-        &[],
+        (&[], kept),
         MAX_CREW_ROUNDS,
         &context.cancellation,
         &mut tagged,
@@ -789,10 +822,11 @@ async fn delegate<C: ModelClient>(
     ))
     .await;
     tagged(AgentEvent::Transcript(&request.input));
+    kept.borrow_mut().runs.insert(id.clone(), request);
     match reply {
         Ok(reply) => ToolOutcome::Success {
             output: json!({
-                "agent": label,
+                "id": id,
                 "report": output_text(&reply.output).collect::<Vec<_>>().join("\n"),
             }),
         },
@@ -801,7 +835,9 @@ async fn delegate<C: ModelClient>(
             reason: "cancelled".into(),
             side_effects_uncertain: name == "mittens",
         },
-        Err(error) => ToolOutcome::error(format!("{name} stopped without a report: {error}")),
+        Err(error) => ToolOutcome::error(format!(
+            "{id} stopped without a report: {error}. Its work so far is kept: continue {id} to pick it up"
+        )),
     }
 }
 
@@ -1088,12 +1124,11 @@ mod crew_tests {
         assert!(of("cheap").iter().all(|(_, tools)| tools == &["read_file"]));
         assert!(of("wise").iter().all(|(_, tools)| tools.is_empty()));
         assert_eq!(of("critic").len(), MAX_CREW_ROUNDS);
-        // All four ran at once (#116); the refused brief also named socks,
-        // so the socks that ran is the second.
+        // All four ran at once (#116); the refused brief never got an id.
         for event in [
-            "socks#2 delegate",
-            "socks#2 transcript 4",
-            "cheshire transcript 2",
+            "socks#1 delegate",
+            "socks#1 transcript 4",
+            "cheshire#1 transcript 2",
         ] {
             assert!(crew_events.contains(&event.into()), "{crew_events:?}");
         }
@@ -1173,20 +1208,100 @@ mod crew_tests {
         finished[..3].sort();
         assert_eq!(
             finished,
-            ["garfield", "socks#1", "socks#2", "mittens", "socks"]
+            ["garfield#1", "socks#1", "socks#2", "mittens#1", "socks#3"]
         );
         let reports: Vec<Value> = agent.history()[6..11]
             .iter()
             .map(|item| serde_json::from_str(item["output"].as_str().unwrap()).unwrap())
             .collect();
-        let agents: Vec<&str> = reports
+        let ids: Vec<&str> = reports
             .iter()
-            .map(|report| report["output"]["agent"].as_str().unwrap())
+            .map(|report| report["output"]["id"].as_str().unwrap())
             .collect();
         assert_eq!(
-            agents,
-            ["socks#1", "garfield", "socks#2", "mittens", "socks"]
+            ids,
+            ["socks#1", "garfield#1", "socks#2", "mittens#1", "socks#3"]
         );
+    }
+
+    /// A follow-up (#116) reaches the same crew member with its history: the
+    /// id comes back with the report, someone else's or an unknown id is
+    /// refused, and a new history (`/new`, `/resume`) drops them all.
+    #[tokio::test]
+    async fn continue_follows_up_a_crew_member_with_its_context() {
+        let brief = json!({"agent":"mittens", "goal":"g", "context":"c", "done":"d", "report":"r"});
+        let follow =
+            |agent: &str, id: &str| json!({"agent":agent, "continue":id, "message":"fix it"});
+        let client = Scripted(
+            move |request: &Request| {
+                let first = request.input[0]["content"][0]["text"].as_str().unwrap();
+                let outputs = request
+                    .input
+                    .iter()
+                    .filter(|item| item["type"] == "function_call_output")
+                    .count();
+                reply(match (request.model.as_str(), first, outputs) {
+                    ("main", "go", 0) => json!([call("a", "delegate", brief.clone())]),
+                    ("main", "go", 1) => json!([
+                        call("b", "delegate", follow("mittens", "mittens#1")),
+                        call("c", "delegate", follow("socks", "mittens#1")),
+                        call("d", "delegate", follow("mittens", "mittens#9")),
+                    ]),
+                    ("main", "again", 0) => {
+                        json!([call("e", "delegate", follow("mittens", "mittens#1"))])
+                    }
+                    ("main", _, _) => text("done"),
+                    ("worker", _, _) if request.input.len() == 1 => text("draft"),
+                    ("worker", _, _) => {
+                        let seen = serde_json::to_string(&request.input).unwrap();
+                        assert_eq!(request.input.len(), 3, "{seen}");
+                        assert!(seen.contains("draft") && seen.contains("fix it"), "{seen}");
+                        text("revised")
+                    }
+                    other => panic!("unexpected request {other:?}"),
+                })
+            },
+            RefCell::new(Vec::new()),
+        );
+        let mut agent = Agent::new(client, "main", 256);
+        agent.tools = Some((
+            registry(&["read_file", "delegate"]),
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        let role = |name, model: &str, tools: &[&str]| Role {
+            name,
+            instructions: format!("{name} rules"),
+            model: Some(model.into()),
+            registry: Some(registry(tools)),
+        };
+        agent.set_crew(vec![
+            role("socks", "scout", &["read_file"]),
+            role("mittens", "worker", &["read_file", "bash", "edit_file"]),
+        ]);
+        let outputs = |agent: &Agent<_>| -> Vec<String> {
+            agent
+                .history()
+                .iter()
+                .filter_map(|item| item["output"].as_str().map(str::to_owned))
+                .collect()
+        };
+        agent.send_message("go").await.unwrap();
+        let first = outputs(&agent);
+        assert!(first[0].contains(r#""id":"mittens#1""#) && first[0].contains("draft"));
+        assert!(first[1].contains(r#""id":"mittens#1""#) && first[1].contains("revised"));
+        assert!(first[2].contains("no socks run mittens#1"), "{}", first[2]);
+        assert!(
+            first[3].contains("no mittens run mittens#9"),
+            "{}",
+            first[3]
+        );
+        agent.set_history(Vec::new());
+        agent.send_message("again").await.unwrap();
+        assert!(outputs(&agent)[0].contains("no mittens run mittens#1"));
     }
 
     /// The router (#85) picks each turn's model, strips an override before
