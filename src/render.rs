@@ -881,14 +881,20 @@ pub(crate) fn display_event(
         | AgentEvent::Transcript(_)
         | AgentEvent::Route { .. } => Ok(()),
         // Of what a crew member does (#76), only its tool lines show, nested
-        // under the delegation and named: `socks: read_file path="…"`.
+        // under the delegation and named: `socks: read_file path="…"`, then
+        // `socks: result: ok`, since crew members running at once (#116)
+        // interleave their lines.
         AgentEvent::Crew(name, inner) => {
-            if !matches!(inner, AgentEvent::Tool(_)) {
-                return Ok(());
-            }
+            let (from, to) = match inner {
+                AgentEvent::Tool(ToolEvent::Requested(_)) => ("tool: ", format!("{name}: ")),
+                AgentEvent::Tool(ToolEvent::Finished(..)) => {
+                    ("result: ", format!("{name}: result: "))
+                }
+                _ => return Ok(()),
+            };
             let mut lines = Vec::new();
             display_event(*inner, style, &mut io::sink(), &mut lines)?;
-            let text = String::from_utf8_lossy(&lines).replacen("tool: ", &format!("{name}: "), 1);
+            let text = String::from_utf8_lossy(&lines).replacen(from, &to, 1);
             for line in text.lines() {
                 writeln!(errors, "{}{line}", if style.tty { "  " } else { "" })?;
             }
@@ -998,6 +1004,12 @@ pub(crate) fn display_event(
                             if let Some(entries) = output.get("entries").and_then(|v| v.as_array())
                             {
                                 write!(errors, " ({} entries)", entries.len())?;
+                            }
+                        }
+                        // Which run reported, with several at once (#116).
+                        "delegate" => {
+                            if let Some(agent) = output.get("agent").and_then(|v| v.as_str()) {
+                                write!(errors, " ({agent})")?;
                             }
                         }
                         _ => {}

@@ -54,6 +54,12 @@ impl Approval {
 /// A terminal implementation and concrete action/path policy belong to #14.
 pub trait Confirmation: Send + Sync {
     fn confirm(&self, action: String) -> ToolFuture<Approval>;
+
+    /// `confirm`, asked on behalf of crew member `agent` (#116) so the prompt
+    /// can say whose action it is. Without a way to show that, just ask.
+    fn confirm_for(&self, _agent: &str, action: String) -> ToolFuture<Approval> {
+        self.confirm(action)
+    }
 }
 
 #[derive(Clone)]

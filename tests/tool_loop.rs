@@ -321,7 +321,7 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
     for url in [slow_url, fast_url] {
         assert!(
             errors.contains(&format!(
-                "    ⎿ socks: auto-approved (--purr):\n      | web_fetch:\n      | GET {url}\n      result: ok (12 bytes)"
+                "    ⎿ socks: auto-approved (--purr):\n      | web_fetch:\n      | GET {url}\n      socks: result: ok (12 bytes)"
             )),
             "{errors:?}"
         );
@@ -338,6 +338,115 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
     );
     assert_eq!(errors.matches("socks: auto-approved").count(), 2);
     assert!(!errors.contains("[y/N]"), "{errors:?}");
+}
+
+/// Two socks running at once (#116) each ask in their own name: every
+/// approval, result and report line says which run it is.
+#[tokio::test]
+async fn crew_members_running_at_once_are_named_apart() {
+    #[derive(Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct FetchInput {
+        url: String,
+    }
+
+    let server = MockServer::start().await;
+    let brief = |goal: &str| {
+        json!({"agent":"socks", "goal":goal, "context":"c", "done":"d", "report":"r"}).to_string()
+    };
+    let (first, second) = (brief("first"), brief("second"));
+    Mock::given(method("POST"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body = String::from_utf8_lossy(&request.body);
+            let output = match (
+                body.contains("test socks"),
+                body.contains("function_call_output"),
+            ) {
+                (false, false) => vec![
+                    call("one", "delegate", &first),
+                    call("two", "delegate", &second),
+                ],
+                (true, false) => {
+                    let page = if body.contains("first") { "one" } else { "two" };
+                    let url = format!("https://example.test/{page}");
+                    vec![call(page, "web_fetch", &json!({ "url": url }).to_string())]
+                }
+                (_, true) => vec![text()],
+            };
+            ok(output)
+        })
+        // Mr. Pip's two requests and two for each socks.
+        .expect(6)
+        .mount(&server)
+        .await;
+
+    let (confirmation, mut prompts) = Approvals::new();
+    let mut root = ToolRegistry::default();
+    register_delegate(&mut root).unwrap();
+    let mut fetch = ToolRegistry::default();
+    fetch
+        .register(
+            "web_fetch",
+            "Fake local fetch",
+            |input: FetchInput, ctx| async move {
+                match ctx.confirm(format!("web_fetch:\nGET {}", input.url)).await {
+                    Approval::Approved => ToolOutcome::Success {
+                        output: json!({"content":"local result"}),
+                    },
+                    approval => ToolOutcome::Rejected {
+                        reason: format!("{approval:?}"),
+                    },
+                }
+            },
+        )
+        .unwrap();
+    let mut ctx = context();
+    ctx.confirmation = Some(Arc::new(confirmation));
+    let mut agent = agent(&server, root, ctx);
+    agent.set_crew(vec![Role {
+        name: "socks",
+        instructions: "test socks".into(),
+        model: None,
+        registry: Some(fetch),
+    }]);
+
+    let (line, mut input) = tokio::sync::mpsc::channel(1);
+    line.send(Ok(TerminalInput::Line("go".into())))
+        .await
+        .unwrap();
+    drop(line);
+    let mut options = ChatOptions {
+        style: Style {
+            tty: true,
+            ..Style::default()
+        },
+        settings: json!({"approve":"guarded"}),
+        ..ChatOptions::default()
+    };
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    run_chat_with_prompts(
+        &mut agent,
+        &mut input,
+        &mut prompts,
+        &mut output,
+        &mut errors,
+        std::future::pending(),
+        &mut options,
+    )
+    .await
+    .unwrap();
+    let errors = String::from_utf8(errors).unwrap();
+    for (label, page) in [("socks#1", "one"), ("socks#2", "two")] {
+        for line in [
+            format!(
+                "    ⎿ {label}: auto-approved (--purr):\n      | web_fetch:\n      | GET https://example.test/{page}\n"
+            ),
+            format!("      {label}: result: ok (12 bytes)\n"),
+            format!("    result: ok ({label})\n"),
+        ] {
+            assert!(errors.contains(&line), "{line:?} in {errors:?}");
+        }
+    }
 }
 
 /// The bar shows the session's cost as each request is counted, between tool

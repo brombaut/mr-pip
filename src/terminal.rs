@@ -62,14 +62,15 @@ fn fresh_banner(info: &[String], session: Option<&str>) -> Vec<String> {
 /// How long a tool's line is held back (#94) before it prints anyway.
 const HOLD: Duration = Duration::from_millis(300);
 
-/// A tool's `tool:` line, held back on a terminal (#94): an approval prompt
-/// that follows shows the same action, so it replaces the line. Anything else
-/// printed first lets it out, as does the tool running past `HOLD`.
-type Held = RefCell<Option<(Instant, Vec<u8>)>>;
+/// A tool's `tool:` line, held back on a terminal (#94), and the crew member
+/// whose it is: an approval prompt from the same asker that follows shows the
+/// same action, so it replaces the line. Anything else printed first lets it
+/// out, as does the tool running past `HOLD`.
+type Held = RefCell<Option<(Instant, Option<String>, Vec<u8>)>>;
 
 fn release(held: &Held, errors: &mut impl Write) -> io::Result<()> {
     match held.take() {
-        Some((_, line)) => {
+        Some((_, _, line)) => {
             errors.write_all(&line)?;
             errors.flush()
         }
@@ -532,9 +533,6 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // The reply being received, drawn as it arrives (#62).
         let stream = RefCell::new(ReplyStream::default());
         let held = Held::default();
-        // Crew identity outlives the held request line: spinner redraws or
-        // queued input may release that line before its approval arrives.
-        let active_crew = RefCell::new(None::<String>);
         let turn = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
@@ -573,15 +571,6 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     AgentEvent::Tool(ToolEvent::Requested(call)) => {
                         spinner.set((shown, running_label(&call.name)));
                     }
-                    AgentEvent::Crew(name, inner) => match **inner {
-                        AgentEvent::Tool(ToolEvent::Requested(_)) => {
-                            *active_crew.borrow_mut() = Some((*name).to_owned());
-                        }
-                        AgentEvent::Tool(ToolEvent::Finished(_, _)) => {
-                            active_crew.borrow_mut().take();
-                        }
-                        _ => {}
-                    },
                     _ => {}
                 }
                 // Anything printed replaces the spinner line; the next tick redraws it.
@@ -615,7 +604,11 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 if style.tty && requested {
                     let mut line = Vec::new();
                     display_event(event, style, *output, &mut line)?;
-                    *held.borrow_mut() = Some((Instant::now(), line));
+                    let asker = match event {
+                        AgentEvent::Crew(label, _) => Some(label.to_owned()),
+                        _ => None,
+                    };
+                    *held.borrow_mut() = Some((Instant::now(), asker, line));
                     return Ok(());
                 }
                 display_event(event, style, *output, *errors)
@@ -721,7 +714,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         let (_, errors) = &mut *terminal.borrow_mut();
                         frame += 1;
                         // A tool running a while shows what it is running.
-                        if held.borrow().as_ref().is_some_and(|(at, _)| at.elapsed() > HOLD) {
+                        if held.borrow().as_ref().is_some_and(|(at, _, _)| at.elapsed() > HOLD) {
                             if spinner.get().0 {
                                 spinner.set((false, spinner.get().1));
                                 write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
@@ -734,10 +727,13 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         if interrupted || prompt.is_closed() {
                             continue;
                         }
-                        // Tools run one at a time, so this asks about the held
-                        // line's action: the block below shows it instead (#94).
-                        held.take();
-                        let crew = active_crew.borrow().clone();
+                        // The held line from the same asker is this action's: the
+                        // block below shows it instead (#94). Another crew
+                        // member's (#116) prints first.
+                        if held.borrow().as_ref().is_some_and(|(_, asker, _)| *asker == prompt.agent) {
+                            held.take();
+                        }
+                        let crew = prompt.agent.clone();
                         let crew = crew.as_deref().filter(|_| style.tty);
                         let (gutter, indent) = match (style.tty, crew) {
                             (_, Some(_)) => ("    ⎿ ", "    "),
@@ -761,6 +757,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 spinner.set((false, spinner.get().1));
                                 write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                             }
+                            release(&held, errors)?;
                             let text = prompt_text(&prompt.action, style.color);
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
                             // This replaces the tool line, so use the same gutter on a terminal.
@@ -782,6 +779,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 spinner.set((false, spinner.get().1));
                                 write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
                             }
+                            release(&held, errors)?;
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }

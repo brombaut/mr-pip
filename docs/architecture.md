@@ -127,7 +127,7 @@ The pieces of that, in order:
 | **Staging** | The agent does not touch history when a turn starts. It works on a staged copy with the user's message appended. With the optional router (#85, `src/router.rs`), the agent first picks the turn's model from the message (and strips a `!strong`/`!weak` override); after each tool round it may move a weak turn to strong. The crew builds its own requests, so the router never touches them. |
 | **Inference** | One request, one reply, no automatic retry. The request carries the system prompt, the full staged history, and the declaration of every registered tool. |
 | **Reading the reply** | The reply is a list of items. If none is a tool call, the reply is the answer: the staged history plus the reply becomes the history, and the turn is over. If any is, the agent enters a tool round. |
-| **Tool round** | Text that came with the calls is shown immediately. The registry runs the calls one at a time, in the order the model gave them. When every call has a result, the model's reply and all the results are committed to history together, and the loop sends the next request. |
+| **Tool round** | Text that came with the calls is shown immediately. The registry runs the calls one at a time, in the order the model gave them, except that delegations in a row to read-only crew members run together ([the crew](#the-crew), #116). When every call has a result, the model's reply and all the results are committed to history together, and the loop sends the next request. |
 | **Settling** | When the agent returns, the chat rules *finish* the turn: decide whether a cancelled turn is kept or undone, write the closing `turn` line to the log, and hand the frontend an outcome to display. |
 
 Three details behind that table:
@@ -156,7 +156,9 @@ There is no await between collecting a round's results and committing it. If the
 
 ## The crew
 
-`delegate` is declared like any tool, but the loop in `src/agent.rs` runs it itself: it starts the same loop again for a crew member (`socks`, `mittens`, `garfield` or `cheshire`) with a fresh history, that role's prompt, model and tools, and returns the last message as the tool result. The crew member's events are passed up wrapped in `AgentEvent::Crew(name, event)`, so the display nests them, the session log tags them and the token totals include them, while the main history gains only the call and its result. A role's registry never holds `delegate`, so delegation is one level deep. See [The crew](reference/tools.md#the-crew-delegate-76) in the reference.
+`delegate` is declared like any tool, but the loop in `src/agent.rs` runs it itself: it starts the same loop again for a crew member (`socks`, `mittens`, `garfield` or `cheshire`) with a fresh history, that role's prompt, model and tools, and returns the last message as the tool result. The crew member's events are passed up wrapped in `AgentEvent::Crew(name, event)`, so the display nests them, the session log tags them and the token totals include them, while the main history gains only the call and its result. A role's registry never holds `delegate`, so delegation is one level deep.
+
+Delegations in a row to roles without `bash` or `edit_file` run at the same time (#116): `rounds()` polls them together on the same task (`join_all`), passing their events through one `RefCell`, and puts the results back in call order. Any other call runs alone. When one role is named twice in a batch, its runs are labelled `socks#1`, `socks#2`. The label is the `name` in `AgentEvent::Crew`, and each run's approvals go through `Confirmation::confirm_for` with that label, so a prompt names its asker rather than whoever last started a tool. See [The crew](reference/tools.md#the-crew-delegate-76) in the reference.
 
 ## Tools and authorization
 

@@ -25,6 +25,8 @@ use tokio::sync::{
 /// closed and can no longer approve anything.
 pub struct Prompt {
     pub action: String,
+    /// The crew member asking, as labelled on screen (#116); `None`: Mr. Pip.
+    pub agent: Option<String>,
     reply: oneshot::Sender<Approval>,
 }
 
@@ -56,18 +58,33 @@ impl Approvals {
         let (sender, receiver) = mpsc::channel(1);
         (Self(sender), receiver)
     }
-}
 
-impl Confirmation for Approvals {
-    fn confirm(&self, action: String) -> ToolFuture<Approval> {
+    /// Prompts queue here one at a time, so crew members asking at once
+    /// (#116) each wait their turn.
+    fn ask(&self, agent: Option<String>, action: String) -> ToolFuture<Approval> {
         let sender = self.0.clone();
         Box::pin(async move {
             let (reply, answer) = oneshot::channel();
-            if sender.send(Prompt { action, reply }).await.is_err() {
+            let prompt = Prompt {
+                action,
+                agent,
+                reply,
+            };
+            if sender.send(prompt).await.is_err() {
                 return Approval::Unavailable;
             }
             answer.await.unwrap_or(Approval::Unavailable)
         })
+    }
+}
+
+impl Confirmation for Approvals {
+    fn confirm(&self, action: String) -> ToolFuture<Approval> {
+        self.ask(None, action)
+    }
+
+    fn confirm_for(&self, agent: &str, action: String) -> ToolFuture<Approval> {
+        self.ask(Some(agent.to_owned()), action)
     }
 }
 
@@ -337,10 +354,12 @@ impl Stats {
         match event {
             // The crew's tokens and calls count (#76), but the context gauge
             // (`last`, `largest`) is the orchestrator's alone.
-            AgentEvent::Crew(name, inner) => {
+            AgentEvent::Crew(label, inner) => {
+                // `socks#2` is socks running alongside another (#116).
+                let name = label.split('#').next().unwrap_or(label);
                 // Each delegation ends with one transcript (#105).
                 if let AgentEvent::Transcript(_) = **inner {
-                    self.crew.entry((*name).to_owned()).or_default().delegations += 1;
+                    self.crew.entry(name.to_owned()).or_default().delegations += 1;
                 }
                 let gauge = (self.last, self.largest);
                 let cost = self.count(name, inner);
@@ -2406,9 +2425,10 @@ mod tests {
             json!({"input_tokens": 500_000, "output_tokens": 0, "input_tokens_details": {"cached_tokens": 100}}),
         );
         stats.record(&AgentEvent::Response(&own));
-        for _ in 0..2 {
-            stats.record(&AgentEvent::Crew("socks", &AgentEvent::Response(&crew)));
-            stats.record(&AgentEvent::Crew("socks", &AgentEvent::Transcript(&[])));
+        // A numbered run (#116) counts as socks.
+        for label in ["socks", "socks#2"] {
+            stats.record(&AgentEvent::Crew(label, &AgentEvent::Response(&crew)));
+            stats.record(&AgentEvent::Crew(label, &AgentEvent::Transcript(&[])));
         }
         let text = stats.crew(&agent);
         let rows: Vec<Vec<&str>> = text

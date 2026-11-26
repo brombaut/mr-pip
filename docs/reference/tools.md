@@ -356,18 +356,25 @@ context; only the report does.
   `model.garfield` or `model.cheshire` is set (env: `MRPIP_MODEL_SOCKS`, ...).
   `model.summarize` does the same for `/compact`.
 - **Rules in code:** a crew member cannot delegate. It gets at most 40 requests
-  per delegation, then stops with "ran out of turns". Delegations run one at a
-  time, so there is never more than one writer. Approvals, `--purr`, workspace
-  checks and Esc/Ctrl-C work for the crew as for Mr. Pip. Nobody on the crew
-  has `remember`.
+  per delegation, then stops with "ran out of turns". Approvals, `--purr`,
+  workspace checks and Esc/Ctrl-C work for the crew as for Mr. Pip. Nobody on
+  the crew has `remember`.
+- **At the same time (#116):** `delegate` calls in a row in one reply to
+  `socks`, `garfield` or `cheshire` run at once. `mittens` always runs alone,
+  so there is never more than one writer. When one crew member is named more
+  than once in a batch, its runs are numbered in call order: `socks#1`,
+  `socks#2`. Approvals from runs at once wait their turn, one prompt at a time.
 - **A failure** (an API error, out of turns) comes back to Mr. Pip as a plain
   error. Nothing is retried.
-- **On screen** the crew member's tool lines are nested under the delegation
-  and named, e.g. `socks: read_file path="src/main.rs"`. An approval prompt
-  for a crew member's action appears right under its tool line.
+- **On screen** the crew member's tool and result lines are nested under the
+  delegation and named, e.g. `socks: read_file path="src/main.rs"` then
+  `socks: result: ok (1234 bytes)`. An approval prompt names the crew member
+  asking. The delegation's own result line names the run that reported:
+  `result: ok (socks#2)`.
 - **In the session log** agent-event lines (`request`, `response`,
   `assistant_text`, `tool_call`, `tool_result` and `transcript`) have an `agent`
-  field (`mrpip` or the crew member's name). Each delegation ends with a `transcript` line
+  field (`mrpip` or the crew member's name, numbered as on screen). Each delegation ends with a `transcript` line
   holding that crew member's whole history. `/usage` totals include the crew;
-  the context gauge counts Mr. Pip's own requests only.
+  `/crew` counts `socks#2` as `socks`. The context gauge counts Mr. Pip's own
+  requests only.
 - The role prompts are `prompts/crew/<name>.md`, compiled in like the others.

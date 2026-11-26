@@ -3,14 +3,14 @@ use crate::{
     responses::{self, ResponsesClient},
     router::{self, Router},
     tools::{
-        Cancellation, ToolCall, ToolContext, ToolDefinition, ToolEvent, ToolOutcome, ToolRegistry,
-        ToolResult,
+        Approval, Cancellation, Confirmation, ToolCall, ToolContext, ToolDefinition, ToolEvent,
+        ToolFuture, ToolOutcome, ToolRegistry, ToolResult,
     },
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, future::Future};
+use std::{cell::RefCell, collections::HashSet, future::Future, sync::Arc, task::Poll};
 
 /// Small test seam around inference, not a generalized provider abstraction.
 pub trait ModelClient {
@@ -459,26 +459,56 @@ async fn rounds<C: ModelClient>(
         for text in output_text(&reply.output) {
             events(AgentEvent::AssistantText(text));
         }
-        // One call at a time, so there is never more than one writer (#76).
+        let so_far: Vec<&Item> = pending.input.iter().chain(&reply.output).collect();
+        // Delegations in a row to crew members who only read run at the same
+        // time (#116); any other call runs alone, so there is never more than
+        // one writer (#76).
         let mut results = Vec::with_capacity(calls.len());
-        for call in &calls {
+        let mut rest = &calls[..];
+        while let Some(first) = rest.first() {
+            let parallel = |call: &ToolCall| reads_only(crew, call);
+            let size = match parallel(first) {
+                true => rest.iter().take_while(|call| parallel(call)).count(),
+                false => 1,
+            };
+            let (batch, tail) = rest.split_at(size);
+            rest = tail;
             // Let terminal shutdown signal the token even when preceding
             // handlers complete immediately.
             tokio::task::yield_now().await;
-            events(AgentEvent::Tool(ToolEvent::Requested(call)));
-            let result =
-                if call.name == "delegate" && !crew.is_empty() && !cancellation.is_cancelled() {
-                    let so_far: Vec<&Item> = pending.input.iter().chain(&reply.output).collect();
-                    let outcome = delegate(client, crew, call, &pending, &so_far, &context, events);
+            for call in batch {
+                events(AgentEvent::Tool(ToolEvent::Requested(call)));
+            }
+            let labels = labels(batch);
+            let shared = RefCell::new(&mut *events);
+            let (shared, context, pending, so_far) = (&shared, &context, &pending, &so_far);
+            let runs = batch.iter().zip(&labels).map(|(call, label)| async move {
+                let mut events = |event: AgentEvent<'_>| (shared.borrow_mut())(event);
+                let result = if call.name == "delegate"
+                    && !crew.is_empty()
+                    && !cancellation.is_cancelled()
+                {
+                    let outcome = delegate(
+                        client,
+                        crew,
+                        call,
+                        label,
+                        pending,
+                        so_far,
+                        context,
+                        &mut events,
+                    );
                     ToolResult {
                         call_id: call.call_id.clone(),
                         outcome: outcome.await,
                     }
                 } else {
-                    registry.dispatch(call, &context).await
+                    registry.dispatch(call, context).await
                 };
-            events(AgentEvent::Tool(ToolEvent::Finished(call, &result.outcome)));
-            results.push(result);
+                events(AgentEvent::Tool(ToolEvent::Finished(call, &result.outcome)));
+                result
+            });
+            results.extend(join_all(runs).await);
         }
         // No await between finalization and the complete-round commit.
         pending.input.extend(reply.output);
@@ -516,6 +546,87 @@ pub struct Role {
 
 /// The most inference requests one delegation may make.
 pub const MAX_CREW_ROUNDS: usize = 40;
+
+/// Tools that change things. A crew member with one runs alone (#116).
+const WRITERS: [&str; 2] = ["bash", "edit_file"];
+
+/// A `delegate` call to a crew member without `WRITERS`, which may run
+/// alongside others (#116).
+fn reads_only(crew: &[Role], call: &ToolCall) -> bool {
+    let Ok(input) = serde_json::from_str::<Value>(&call.arguments) else {
+        return false;
+    };
+    call.name == "delegate"
+        && crew.iter().any(|role| {
+            input["agent"] == role.name
+                && role
+                    .registry
+                    .iter()
+                    .flat_map(ToolRegistry::definitions)
+                    .all(|tool| !WRITERS.contains(&tool.name.as_str()))
+        })
+}
+
+/// Who each call in `batch` delegates to, numbered `socks#1`, `socks#2`...
+/// in call order when one crew member is named more than once (#116), so the
+/// screen and the log tell the runs apart.
+fn labels(batch: &[ToolCall]) -> Vec<String> {
+    let names: Vec<String> = batch
+        .iter()
+        .map(|call| {
+            serde_json::from_str::<Value>(&call.arguments)
+                .ok()
+                .and_then(|input| input["agent"].as_str().map(str::to_owned))
+                .unwrap_or_default()
+        })
+        .collect();
+    let count = |names: &[String], name: &String| names.iter().filter(|n| *n == name).count();
+    names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| match count(&names, name) {
+            1 => name.clone(),
+            _ => format!("{name}#{}", count(&names[..=index], name)),
+        })
+        .collect()
+}
+
+/// Polls each future on this task until all are done; the outputs come back
+/// in order. Tokio's joins need `Send + 'static` futures, which these aren't.
+async fn join_all<F: Future>(futures: impl Iterator<Item = F>) -> Vec<F::Output> {
+    let mut futures: Vec<_> = futures.map(|future| (Box::pin(future), None)).collect();
+    std::future::poll_fn(|cx| {
+        let mut waiting = false;
+        for (future, output) in &mut futures {
+            if output.is_none() {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(value) => *output = Some(value),
+                    Poll::Pending => waiting = true,
+                }
+            }
+        }
+        if waiting {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    futures
+        .into_iter()
+        .filter_map(|(_, output)| output)
+        .collect()
+}
+
+/// A crew member's approvals, asked in its name (#116): with several running
+/// at once, the prompt says whose action it is.
+struct Asker(String, Arc<dyn Confirmation>);
+
+impl Confirmation for Asker {
+    fn confirm(&self, action: String) -> ToolFuture<Approval> {
+        self.1.confirm_for(&self.0, action)
+    }
+}
 
 #[derive(Deserialize, JsonSchema, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
@@ -592,10 +703,13 @@ fn transcript(items: &[&Item]) -> String {
 
 /// Run one crew member to completion in its own context and return its last
 /// message. Any failure is a plain error for the orchestrator to deal with.
+/// `label` names this run in its events, approvals and report (#116).
+#[allow(clippy::too_many_arguments)]
 async fn delegate<C: ModelClient>(
     client: &C,
     crew: &[Role],
     call: &ToolCall,
+    label: &str,
     parent: &Request,
     so_far: &[&Item],
     context: &ToolContext,
@@ -655,13 +769,18 @@ async fn delegate<C: ModelClient>(
         max_output_tokens: parent.max_output_tokens,
         input: Vec::new(),
     };
-    let mut tagged = |event: AgentEvent<'_>| events(AgentEvent::Crew(name, &event));
+    let mut tagged = |event: AgentEvent<'_>| events(AgentEvent::Crew(label, &event));
+    let mut context = context.clone();
+    context.confirmation = context
+        .confirmation
+        .take()
+        .map(|inner| -> Arc<dyn Confirmation> { Arc::new(Asker(label.to_owned(), inner)) });
     // Boxed: `rounds` calls this function.
     let reply = Box::pin(rounds(
         client,
         &mut request,
         message,
-        role.registry.as_ref().map(|registry| (registry, context)),
+        role.registry.as_ref().map(|registry| (registry, &context)),
         &[],
         MAX_CREW_ROUNDS,
         &context.cancellation,
@@ -673,7 +792,7 @@ async fn delegate<C: ModelClient>(
     match reply {
         Ok(reply) => ToolOutcome::Success {
             output: json!({
-                "agent": name,
+                "agent": label,
                 "report": output_text(&reply.output).collect::<Vec<_>>().join("\n"),
             }),
         },
@@ -969,15 +1088,107 @@ mod crew_tests {
         assert!(of("cheap").iter().all(|(_, tools)| tools == &["read_file"]));
         assert!(of("wise").iter().all(|(_, tools)| tools.is_empty()));
         assert_eq!(of("critic").len(), MAX_CREW_ROUNDS);
+        // All four ran at once (#116); the refused brief also named socks,
+        // so the socks that ran is the second.
+        for event in [
+            "socks#2 delegate",
+            "socks#2 transcript 4",
+            "cheshire transcript 2",
+        ] {
+            assert!(crew_events.contains(&event.into()), "{crew_events:?}");
+        }
+    }
+    /// Delegations in a row to read-only crew members run at the same time
+    /// (#116), numbered when one is named twice; mittens runs alone, after
+    /// them, and the delegation after mittens starts once mittens is done.
+    #[tokio::test]
+    async fn read_only_delegations_run_at_once_and_mittens_alone() {
+        /// Crew members briefed "together" wait for each other: run one at a
+        /// time, none of them finishes.
+        struct Gate(tokio::sync::Barrier);
+        impl ModelClient for Gate {
+            async fn create(&self, _: &Request) -> Result<Response, ApiError> {
+                unreachable!("every role here has tools")
+            }
+            async fn create_with_tools(
+                &self,
+                request: &Request,
+                _: &ToolRegistry,
+            ) -> Result<Response, ApiError> {
+                let brief = |agent: &str, goal: &str| json!({"agent":agent, "goal":goal, "context":"c", "done":"d", "report":"r"});
+                let output = match (request.model.as_str(), request.input.len()) {
+                    ("main", 1) => json!([
+                        call("a", "delegate", brief("socks", "together")),
+                        call(
+                            "b",
+                            "delegate",
+                            json!({"agent":"garfield", "artifact":"together"})
+                        ),
+                        call("c", "delegate", brief("socks", "together")),
+                        call("d", "delegate", brief("mittens", "alone")),
+                        call("e", "delegate", brief("socks", "alone")),
+                    ]),
+                    ("main", _) => text("all done"),
+                    (model, _) => {
+                        if request.input[0].to_string().contains("together") {
+                            self.0.wait().await;
+                        }
+                        text(model)
+                    }
+                };
+                Ok(serde_json::from_value(reply(output)).unwrap())
+            }
+        }
+        let mut agent = Agent::new(Gate(tokio::sync::Barrier::new(3)), "main", 256);
+        agent.tools = Some((
+            registry(&["read_file", "delegate"]),
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        let role = |name, tools: &[&str]| Role {
+            name,
+            instructions: format!("{name} rules"),
+            model: Some(name.into()),
+            registry: Some(registry(tools)),
+        };
+        agent.set_crew(vec![
+            role("socks", &["read_file"]),
+            role("mittens", &["read_file", "bash", "edit_file"]),
+            role("garfield", &["read_file"]),
+        ]);
+        let mut finished = Vec::new();
+        let mut events = |event: AgentEvent<'_>| {
+            if let AgentEvent::Crew(label, AgentEvent::Transcript(_)) = event {
+                finished.push(label.to_owned());
+            }
+        };
+        let turn = agent.send_message_with_events("go", Cancellation::default(), &mut events);
+        tokio::time::timeout(std::time::Duration::from_secs(5), turn)
+            .await
+            .expect("the read-only delegations ran one at a time")
+            .unwrap();
+        finished[..3].sort();
         assert_eq!(
-            crew_events[..3],
-            [
-                "socks delegate",
-                "socks transcript 4",
-                "cheshire transcript 2"
-            ]
+            finished,
+            ["garfield", "socks#1", "socks#2", "mittens", "socks"]
+        );
+        let reports: Vec<Value> = agent.history()[6..11]
+            .iter()
+            .map(|item| serde_json::from_str(item["output"].as_str().unwrap()).unwrap())
+            .collect();
+        let agents: Vec<&str> = reports
+            .iter()
+            .map(|report| report["output"]["agent"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            agents,
+            ["socks#1", "garfield", "socks#2", "mittens", "socks"]
         );
     }
+
     /// The router (#85) picks each turn's model, strips an override before
     /// it reaches history, escalates a stuck weak turn to strong, never
     /// touches a crew member's own model, and stops when a model is pinned.
