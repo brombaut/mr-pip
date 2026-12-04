@@ -51,7 +51,8 @@ struct Word {
     text: String,
     /// Holds a `$` expansion or a command substitution: its value is unknown.
     dynamic: bool,
-    quoted: bool,
+    /// Where in `text` the first quoting started, if any.
+    quoted: Option<usize>,
 }
 
 /// One simple command and the character that ended it (`\0` at the end of the
@@ -118,12 +119,13 @@ fn guard_at(command: &str, depth: usize, floor: bool) -> Option<String> {
 
 /// The words from the program name on: leading keywords and `NAME=value` dropped.
 fn command_words(mut words: &[Word]) -> &[Word] {
-    while let Some(first) = words.first()
-        && !first.quoted
-    {
+    while let Some(first) = words.first() {
+        // Quoting stops a keyword, but an assignment only before its value (#124).
+        let bare = first.quoted.is_none();
+        let name = &first.text[..first.quoted.unwrap_or(first.text.len())];
         words = match &*first.text {
-            "function" => &words[words.len().min(2)..],
-            text if KEYWORDS.contains(&text) || assignment(text) => &words[1..],
+            "function" if bare => &words[words.len().min(2)..],
+            text if bare && KEYWORDS.contains(&text) || assignment(name) => &words[1..],
             _ => break,
         };
     }
@@ -411,15 +413,15 @@ impl Scan {
                         '\n' => {}
                         c => {
                             let word = word.get_or_insert_default();
+                            word.quoted.get_or_insert(word.text.len());
                             word.text.push(c);
-                            word.quoted = true;
                         }
                     }
                     continue;
                 }
                 Some('\'') => {
                     let word = word.get_or_insert_default();
-                    word.quoted = true;
+                    word.quoted.get_or_insert(word.text.len());
                     loop {
                         match self.next().ok_or(UNFINISHED)? {
                             '\'' => break,
@@ -430,7 +432,7 @@ impl Scan {
                 }
                 Some('"') => {
                     let word = word.get_or_insert_default();
-                    word.quoted = true;
+                    word.quoted.get_or_insert(word.text.len());
                     loop {
                         match self.next().ok_or(UNFINISHED)? {
                             '"' => break,
@@ -485,16 +487,19 @@ impl Scan {
             }
             // `c` ends the word. Digits right before a redirect are its fd (`2>`).
             let fd = matches!(c, Some('<' | '>'))
-                && word
-                    .as_ref()
-                    .is_some_and(|w| !w.quoted && w.text.chars().all(|c| c.is_ascii_digit()));
+                && word.as_ref().is_some_and(|w| {
+                    w.quoted.is_none() && w.text.chars().all(|c| c.is_ascii_digit())
+                });
             if let Some(word) = word.take().filter(|_| !fd) {
                 match redirect.take() {
                     Some('>') if device(&word.text) => {
                         return Err(format!("writes to a device: {}", word.text));
                     }
                     Some('>' | '<') => {}
-                    Some(kind) => self.heredocs.push((word.text, word.quoted, kind == 't')),
+                    Some(kind) => {
+                        self.heredocs
+                            .push((word.text, word.quoted.is_some(), kind == 't'))
+                    }
                     None => words.push(word),
                 }
             }
@@ -751,6 +756,27 @@ mod tests {
         );
         asks("eval 'rm -rf x'", "recursive delete");
         asks("exec shutdown now", "shuts the machine down");
+    }
+
+    /// #124: `NAME=` with a quoted value is an assignment, not a program.
+    #[test]
+    fn quoted_assignments_are_not_programs() {
+        allows("config=\"$HOME/.mrpip/config\"; printf '%s\\n' \"$config\"");
+        allows("config=\"$HOME/.mrpip/config\"");
+        allows("A='x y' B=\"$HOME\"/bin C=a\\ b cargo test");
+        allows("at=\"$(git rev-parse HEAD)\"");
+        // What follows or sits inside one is still checked.
+        asks("X=\"1\" rm -rf a", "recursive delete");
+        asks("X=\"$HOME\" git reset --hard", "git reset --hard");
+        asks("X=\"$(rm -rf a)\"", "recursive delete");
+        asks("X=\"`rm -rf a`\"", "recursive delete");
+        asks("X=\"1\" $CMD", "cannot tell which program");
+        asks("c=\"rm\"; \"$c\" -rf a", "cannot tell which program");
+        assert!(floor("X='1' rm -rf /").is_some());
+        // Quoting in the name or the `=` makes it a program name.
+        asks("\"X=$HOME\"", "cannot tell which program");
+        asks("X\"=$HOME\"", "cannot tell which program");
+        asks("\\X=$HOME", "cannot tell which program");
     }
 
     #[test]
