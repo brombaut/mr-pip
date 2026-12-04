@@ -164,6 +164,7 @@ async fn session_in(
             tty,
             ..Style::default()
         },
+        detail: true,
         settings: json!({"approve": match answer {
             Answer::Auto(level) => level,
             Answer::Guarded(_) => "guarded",

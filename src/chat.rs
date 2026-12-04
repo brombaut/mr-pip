@@ -1407,7 +1407,8 @@ const HELP: &str = "\
 /<skill> [task]    the same as /skill <skill> [task], unless a command has that name
 /compact           replace the history with a summary of it, to free context
 /exit              quit (alias /quit)
-Start a message with // to send one that begins with /.";
+Start a message with // to send one that begins with /.
+Keys: esc stops the work, ctrl+o shows or hides every tool call.";
 
 /// Every command name, aliases too, in `/help` order.
 pub const COMMANDS: [&str; 16] = [

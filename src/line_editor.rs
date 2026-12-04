@@ -56,6 +56,8 @@ pub enum Key {
     /// Ctrl-D: end of input when the line is empty.
     Eof,
     Esc,
+    /// Ctrl-O: show or hide every tool call (#119); the chat loop handles it.
+    Detail,
 }
 
 /// Raw mode for stdin until dropped. Output processing (`\n` → `\r\n`) and
@@ -151,6 +153,7 @@ fn decode(
         0x0e => Key::Down,
         0x15 => Key::Clear,
         0x04 => Key::Eof,
+        0x0f => Key::Detail,
         b'\t' => Key::Tab,
         0x1b if !pending() => Key::Esc,
         0x1b => {

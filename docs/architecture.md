@@ -191,7 +191,7 @@ Two run-only flags let an approval be answered without asking. Both act in the t
 | `--purr` | Edits, web fetches and notes to memory are approved unasked. A `bash` command is first passed to the **command guard**; if the guard has no objection it is approved unasked, otherwise the user is asked as usual, with the guard's reason shown. |
 | `--dangerously-purr` | Every prompt is approved unasked, except a `bash` command on the guard's short floor of catastrophes (`guard::floor`, #113), which asks with the reason. |
 
-The tools do not know these modes exist: `bash`, `edit_file`, `web_fetch` and `remember` request approval exactly as before, and each action is still shown and logged. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
+The tools do not know these modes exist: `bash`, `edit_file`, `web_fetch` and `remember` request approval exactly as before, and each action is still logged, and shown when the detail is on. Only who answers changes. That keeps the fail-closed path above intact, and means a frontend without this flag would simply ask.
 
 The **command guard** is a pure function from command text to "ask, because …" or "no objection":
 
@@ -263,7 +263,7 @@ The last row is a design choice worth noticing: a session log write is treated l
 | Standard output | Replies. |
 | Standard error | Tool activity, the spinner, approval prompts, warnings and errors. |
 
-Each tool call is one line naming the tool and its listed inputs (the command, the search pattern, the path or URL), followed by a result line with a status and a count, never the tool's output.
+On a terminal, tool calls are summed up by default and Ctrl-O shows them all (#119). In full, each tool call is one line naming the tool and its listed inputs (the command, the search pattern, the path or URL), followed by a result line with a status and a count, never the tool's output.
 
 With a terminal on both ends the frontend adds a live region (input box, spinner, status bar); without one it degrades to plain prompt-and-reply lines suitable for pipes and scripts. The core does not know which is in use.
 

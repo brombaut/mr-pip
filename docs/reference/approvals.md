@@ -53,9 +53,13 @@ slowed down notes made in the open.
   A resumed session does not get the flag back; pass it again. Both flags
   need tools (`--no-tools` is an error). With `api = anthropic` there are no
   tools, so they have no effect.
-- Each action is still shown, under
+- Each action is still logged. It is shown under
   `auto-approved (--purr):` or `auto-approved (--dangerously-purr):`
-  instead of `confirm:`, with the same command text or diff and no question.
+  instead of `confirm:`, with the same command text or diff and no question,
+  when output is piped or the detail is on (Ctrl-O). By default a terminal
+  shows only [a summary](chat.md#tool-activity-on-screen-70) of these (#119):
+  commands and fetches as a count, edits by file, and of the crew's only the
+  edits. Notes saved by `remember` always show in full.
   Workspace path checks, limits and timeouts are unchanged: only the question
   is skipped.
 - When the guard flags a command, `--purr asks first: <reason>` (or

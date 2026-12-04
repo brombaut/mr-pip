@@ -41,6 +41,9 @@ pub struct ChatOptions {
     /// a second in a row exits; during a turn one still interrupts and exits.
     /// Without it (pipes, tests) `shutdown` alone ends the chat.
     pub interrupts: Option<Signal>,
+    /// On a terminal, every tool call prints in full (#119) instead of a short
+    /// live view and a summary line. Ctrl-O changes it; `--verbose` starts with it.
+    pub detail: bool,
     /// Rereads `~/.mrpip/config` between turns when it changes (#87).
     pub reload: Option<chat::Reload>,
     /// The start screen's info lines; when set, `/new` clears the screen and
@@ -94,10 +97,28 @@ fn wipe(
     Ok(())
 }
 
+/// Ctrl-O (#119): from now on every tool call prints in full, starting with
+/// this turn's so far (or the last one's), or only the short view is shown.
+fn toggle_detail(
+    detail: &Cell<bool>,
+    hidden: &RefCell<Vec<u8>>,
+    style: Style,
+    errors: &mut impl Write,
+) -> io::Result<()> {
+    detail.set(!detail.get());
+    errors.write_all(&hidden.take())?;
+    let note = match detail.get() {
+        true => "every tool call is shown from here on (ctrl+o hides them)",
+        false => "tool calls are summed up from here on (ctrl+o shows them)",
+    };
+    writeln!(errors, "{}  {note}{}", style.paint(DIM), style.paint(RESET))?;
+    errors.flush()
+}
+
 /// Status bar hints (#53), by what keys do right now.
 const IDLE_HINT: &str = "/help for commands";
 const LEAVING_HINT: &str = "ctrl+c again to exit";
-const BUSY_HINT: &str = "enter to queue";
+const BUSY_HINT: &str = "enter to queue · ctrl+o for detail";
 const APPROVAL_HINT: &str = "y/n · esc to cancel";
 
 /// The status bar's lines: where (model, workspace or tools off, session),
@@ -353,6 +374,10 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
     let mut queue: VecDeque<String> = VecDeque::new();
     let mut input_open = true;
     let mut first = true;
+    // Whether tool calls print in full (#119), and the lines that didn't
+    // since the last turn started, for when the user asks.
+    let detail = Cell::new(options.detail);
+    let hidden: RefCell<Vec<u8>> = RefCell::default();
     let prompt = format!("{}>{} ", style.paint(USER), style.paint(RESET));
     loop {
         let queued = queue.pop_front();
@@ -400,6 +425,13 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 };
                 let edited = match item.transpose()? {
                     Some(Input::Line(line)) => break Some(line),
+                    Some(Input::Key(Key::Detail)) => {
+                        write!(output, "{}{CLEAR_LIVE}", up(editor.box_row()))?;
+                        output.flush()?;
+                        toggle_detail(&detail, &hidden, style, errors)?;
+                        editor.forget_screen();
+                        Edit::Continue
+                    }
                     Some(Input::Key(key)) => edit(&mut editor, key),
                     Some(Input::Paste(text)) => {
                         editor.paste(&text);
@@ -532,6 +564,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 continue;
             }
         };
+        hidden.take();
         let before = agent.history().len();
         // The bar's usage follows each request as it is counted (#102).
         let items = RefCell::new(status_items(agent, options));
@@ -594,6 +627,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     if !text.is_empty() {
                         wipe(&spinner, &live_rows, errors)?;
                         release(&held, errors)?;
+                        write!(errors, "{}", view.borrow_mut().settle(style, width()))?;
+                        errors.flush()?;
                         write!(output, "{text}")?;
                         output.flush()?;
                     }
@@ -605,6 +640,29 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         spinner.set((spinner.get().0, running_label(&call.name)));
                     }
                     _ => {}
+                }
+                // With the detail hidden (#119) only failures print.
+                let tool = match &event {
+                    AgentEvent::Crew(_, inner) => matches!(inner, AgentEvent::Tool(_)),
+                    event => matches!(event, AgentEvent::Tool(_)),
+                };
+                if tool && style.tty && !detail.get() {
+                    let print = view.borrow_mut().tool(&event, style)?;
+                    display_event(event, style, *output, &mut *hidden.borrow_mut())?;
+                    // His own calls are summed up before the crew starts.
+                    let mut lines = String::new();
+                    if !print.is_empty()
+                        || matches!(&event, AgentEvent::Tool(ToolEvent::Requested(call)) if call.name == "delegate")
+                    {
+                        lines = view.borrow_mut().settle(style, width());
+                    }
+                    if !lines.is_empty() || !print.is_empty() {
+                        wipe(&spinner, &live_rows, errors)?;
+                        write!(errors, "{lines}")?;
+                        errors.write_all(&print)?;
+                        errors.flush()?;
+                    }
+                    return Ok(());
                 }
                 // Anything printed replaces the spinner line; the next tick redraws it.
                 let silent = |event: &AgentEvent<'_>| {
@@ -727,6 +785,14 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 spinner.set((spinner.get().0, "cancelling"));
                             }
                         }
+                        Some(Ok(Input::Key(Key::Detail))) => {
+                            let (_, errors) = &mut *terminal.borrow_mut();
+                            wipe(&spinner, &live_rows, errors)?;
+                            release(&held, errors)?;
+                            view.borrow_mut().forget_tools();
+                            toggle_detail(&detail, &hidden, style, errors)?;
+                            draw_live(&mut editor, errors, frame, queue.len())?;
+                        }
                         Some(Ok(Input::Key(key))) => {
                             if let Edit::Submit(line) = edit(&mut editor, key)
                                 && !line.trim().is_empty()
@@ -784,21 +850,35 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             (Some(_), Some(command)) => guard::floor(command),
                             _ => None,
                         };
+                        let quiet = style.tty && !detail.get();
+                        if quiet {
+                            let shown = crew.is_none() && (auto.is_none() || flagged.is_some());
+                            view.borrow_mut().asked(&prompt.action, shown);
+                        }
                         // Show the action, then approve it unasked. Type-ahead
                         // is kept: there is no question for it to answer.
                         // Notes to memory included (#96): the flag already lets
                         // edit_file and bash write those files unasked.
                         if let Some(flag) = auto.filter(|_| flagged.is_none()) {
-                            let (_, errors) = &mut *terminal.borrow_mut();
-                            wipe(&spinner, &live_rows, errors)?;
-                            release(&held, errors)?;
                             let text = prompt_text(&prompt.action, style.color);
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
                             // This replaces the tool line, so use the same gutter on a terminal.
                             let owner = crew.map_or(String::new(), |name| format!("{name}: "));
-                            writeln!(errors, "{}{gutter}{owner}auto-approved ({flag}):{}", style.paint(DIM), style.paint(RESET))?;
+                            let mut block = Vec::new();
+                            writeln!(block, "{}{gutter}{owner}auto-approved ({flag}):{}", style.paint(DIM), style.paint(RESET))?;
                             for line in shown.split('\n').skip(1) {
-                                writeln!(errors, "{indent}{line}")?;
+                                writeln!(block, "{indent}{line}")?;
+                            }
+                            // A note steers every later session, so it always
+                            // shows (#96); the rest only with the detail (#119).
+                            if quiet && !prompt.action.starts_with("remember") {
+                                hidden.borrow_mut().extend(block);
+                            } else {
+                                let (_, errors) = &mut *terminal.borrow_mut();
+                                wipe(&spinner, &live_rows, errors)?;
+                                release(&held, errors)?;
+                                errors.write_all(&block)?;
+                                errors.flush()?;
                             }
                             prompt.answer(Approval::Approved, flag, session)?;
                             continue;
@@ -811,6 +891,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             let (_, errors) = &mut *terminal.borrow_mut();
                             wipe(&spinner, &live_rows, errors)?;
                             release(&held, errors)?;
+                            write!(errors, "{}", view.borrow_mut().settle(style, width()))?;
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
                             }

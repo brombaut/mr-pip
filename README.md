@@ -117,7 +117,7 @@ mrpip --dangerously-purr               # almost no approval prompts (read the wa
 mrpip --no-tools                       # just chat
 ```
 
-By default he asks before every `bash` command, file edit and web fetch. Two flags skip the asking; each action is still shown, and each trades safety for convenience:
+By default he asks before every `bash` command, file edit and web fetch. Two flags skip the asking. What runs unasked is summed up on screen (Ctrl-O shows every command and edit in full), and each flag trades safety for convenience:
 
 | Flag | `web_fetch` | `edit_file` | `bash` |
 |---|---|---|---|
@@ -139,6 +139,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `y` or `yes` at an approval prompt | Run the command, apply the edit or fetch the URL. Anything else denies it; Esc also stops the turn. |
 | Enter while a turn runs | Queue the message you typed; it is sent when the turn ends. |
 | **Esc** | Stop the running turn, crew included, also at an approval prompt. Whatever you typed or queued stays in the input box; with nothing typed and nothing done yet, your message comes back to edit. |
+| Ctrl-O | Show every tool call in full, starting with this turn's (or the last one's). Press it again to go back to summaries. |
 | Tab | Complete the slash command you are typing, shown dim after the cursor; the status bar lists the other matches. |
 | Up / Down | Step through this session's earlier messages. |
 | Ctrl-C | At the prompt: clear the input; press it again to quit. During a turn: stop and quit. |
@@ -164,7 +165,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 
 To send a message that starts with `/`, type `//`.
 
-Each tool call shows as a dim `tool:` line with its inputs, such as `tool: bash command="cargo test"` or `tool: code_search pattern="fn main" path="src"`. Values that look like credentials are replaced with `[redacted]`: anything after a name ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` (so `MRPIP_API_KEY=…` and `.env` lines), authorization headers, and well-known token formats. This is best-effort tidying of the display, not a security boundary: a secret it does not recognize is shown, approval prompts always show the exact command, and the session log keeps the real inputs. `--verbose` adds the raw inputs and outputs. The rules are in [docs/reference/chat.md](docs/reference/chat.md#tool-activity-on-screen-70).
+By default you see what matters: your goals, who is working on what, Mr. Pip's last few calls while he works, and then one line such as `read 6 files, ran 3 commands, edited src/chat.rs +12 −3`. Failures always show. With Ctrl-O, or when output is piped, each tool call shows as a dim `tool:` line with its inputs, such as `tool: bash command="cargo test"` or `tool: code_search pattern="fn main" path="src"`. Values that look like credentials are replaced with `[redacted]`: anything after a name ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` (so `MRPIP_API_KEY=…` and `.env` lines), authorization headers, and well-known token formats. This is best-effort tidying of the display, not a security boundary: a secret it does not recognize is shown, approval prompts always show the exact command, and the session log keeps the real inputs. `--verbose` adds the raw inputs and outputs. The rules are in [docs/reference/chat.md](docs/reference/chat.md#tool-activity-on-screen-70).
 
 ## Learn more
 

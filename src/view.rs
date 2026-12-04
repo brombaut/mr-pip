@@ -1,10 +1,15 @@
 //! The orchestrator view: the rows above the input box with the user's goals
-//! (#123) and who on the crew is working on what (#120). Pure: the chat loop in
+//! (#123) and who on the crew is working on what (#120). With the detail
+//! hidden (#119), also Mr. Pip's last few tool calls and, once he moves on, the
+//! one line that stays of them. Pure: the chat loop in
 //! `terminal.rs` feeds it events and decides when to draw.
 use crate::agent::AgentEvent;
 use crate::goals::{self, Goal, Status};
 use crate::redact::redact;
-use crate::render::{ACCENT, DIM, RESET, Style, hidden};
+use crate::render::{ACCENT, DIM, RESET, Style, display_event, hidden};
+use crate::tools::{ToolCall, ToolEvent, ToolOutcome};
+use std::collections::VecDeque;
+use std::io;
 use std::time::{Duration, Instant};
 
 /// One crew member's run, by id (`socks#1`).
@@ -18,11 +23,23 @@ struct Run {
 
 /// How many finished goals stay on screen, checked off (#123).
 const DONE_SHOWN: usize = 3;
+/// How many of Mr. Pip's calls show while he works (#119).
+const RECENT_SHOWN: usize = 3;
 
 #[derive(Default)]
 pub(crate) struct View {
     goals: Vec<Goal>,
     crew: Vec<Run>,
+    /// Mr. Pip's last few calls, one short line each (#119).
+    recent: VecDeque<String>,
+    /// His calls that worked since the last summary line, by tool.
+    counts: Vec<(String, usize)>,
+    /// What was edited since then, by anyone: verb, path, lines added, removed.
+    edits: Vec<(&'static str, String, usize, usize)>,
+    /// The edit approved last, until its result.
+    asked: Option<(&'static str, String, usize, usize)>,
+    /// Mr. Pip's current call was shown in an approval prompt.
+    prompted: bool,
 }
 
 impl View {
@@ -55,6 +72,126 @@ impl View {
             }
             _ => {}
         }
+    }
+
+    /// A tool call or result (a crew member's too) while the detail is hidden
+    /// (#119): what must print now, which is only Mr. Pip's calls that failed
+    /// or were cut off. A crew member's are theirs to deal with.
+    pub(crate) fn tool(&mut self, event: &AgentEvent<'_>, style: Style) -> io::Result<Vec<u8>> {
+        let mut print = Vec::new();
+        let (tool, own) = match event {
+            AgentEvent::Tool(tool) => (tool, true),
+            AgentEvent::Crew(_, AgentEvent::Tool(tool)) => (tool, false),
+            _ => return Ok(print),
+        };
+        // What was edited is worth a word whoever did it.
+        if let ToolEvent::Finished(call, outcome) = tool
+            && call.name == "edit_file"
+            && let Some((verb, path, plus, minus)) = self.asked.take()
+            && let ToolOutcome::Success { .. } = outcome
+        {
+            match self.edits.iter_mut().find(|edit| edit.1 == path) {
+                Some(edit) => (edit.2, edit.3) = (edit.2 + plus, edit.3 + minus),
+                None => self.edits.push((verb, path, plus, minus)),
+            }
+        }
+        // The goals and the crew have rows of their own.
+        match tool {
+            ToolEvent::Requested(call) if own => {
+                self.prompted = false;
+                match call.name.as_str() {
+                    "goals" => {}
+                    "delegate" => self.recent.clear(),
+                    _ => self.recent.push_back(short(call)?),
+                }
+                if self.recent.len() > RECENT_SHOWN {
+                    self.recent.pop_front();
+                }
+            }
+            ToolEvent::Finished(call, outcome)
+                if own && !["goals", "delegate"].contains(&&*call.name) =>
+            {
+                match outcome {
+                    ToolOutcome::Success { .. } if call.name == "edit_file" => {}
+                    ToolOutcome::Success { .. } => {
+                        match self.counts.iter_mut().find(|(name, _)| *name == call.name) {
+                            Some((_, count)) => *count += 1,
+                            None => self.counts.push((call.name.clone(), 1)),
+                        }
+                    }
+                    ToolOutcome::Failed { .. }
+                    | ToolOutcome::Error { .. }
+                    | ToolOutcome::Interrupted {
+                        side_effects_uncertain: true,
+                        ..
+                    } => {
+                        if !self.prompted {
+                            let asked = AgentEvent::Tool(ToolEvent::Requested(call));
+                            display_event(asked, style, &mut io::sink(), &mut print)?;
+                        }
+                        display_event(*event, style, &mut io::sink(), &mut print)?;
+                    }
+                    // The user said no, or stopped it before it ran.
+                    ToolOutcome::Rejected { .. } | ToolOutcome::Interrupted { .. } => {}
+                }
+            }
+            _ => {}
+        }
+        Ok(print)
+    }
+
+    /// An action that needs approval; `shown`: Mr. Pip's, in a prompt on screen.
+    pub(crate) fn asked(&mut self, action: &str, shown: bool) {
+        self.prompted |= shown;
+        let Some((head, diff)) = action
+            .strip_prefix("edit_file ")
+            .and_then(|edit| edit.split_once(":\n"))
+        else {
+            return;
+        };
+        let (verb, path) = match head.strip_prefix("create ") {
+            Some(path) => ("created", path),
+            None => ("edited", head),
+        };
+        let lines = |sign| diff.lines().filter(|line| line.starts_with(sign)).count();
+        self.asked = Some((verb, one_line(path), lines('+'), lines('-')));
+    }
+
+    /// The detail now prints (#119): nothing is left to sum up.
+    pub(crate) fn forget_tools(&mut self) {
+        self.recent.clear();
+        self.counts.clear();
+        self.edits.clear();
+    }
+
+    /// `read 6 files, ran 3 commands, edited src/chat.rs +12 −3`.
+    fn summary(&self) -> String {
+        let mut parts: Vec<String> = self
+            .counts
+            .iter()
+            .map(|(name, count)| {
+                let (verb, one, many) = match name.as_str() {
+                    "read_file" => ("read", "file", "files"),
+                    "list_files" => ("listed", "folder", "folders"),
+                    "code_search" => ("ran", "code search", "code searches"),
+                    "bash" => ("ran", "command", "commands"),
+                    "web_search" => ("ran", "web search", "web searches"),
+                    "web_fetch" => ("fetched", "page", "pages"),
+                    "remember" => ("saved", "note", "notes"),
+                    "skill" => ("loaded", "skill", "skills"),
+                    _ => ("made", "other call", "other calls"),
+                };
+                format!("{verb} {count} {}", if *count == 1 { one } else { many })
+            })
+            .collect();
+        parts.extend(self.edits.iter().map(|(verb, path, plus, minus)| {
+            let minus = match minus {
+                0 => String::new(),
+                minus => format!(" −{minus}"),
+            };
+            format!("{verb} {path} +{plus}{minus}")
+        }));
+        parts.join(", ")
     }
 
     /// Rows of at most `width` columns and at most `limit` of them, so the
@@ -105,6 +242,14 @@ impl View {
             }
         }
         rows.append(&mut crew);
+        // Mr. Pip's calls come first but give way first.
+        let room = limit.saturating_sub(rows.len()).min(self.recent.len());
+        let recent = self.recent.iter().skip(self.recent.len() - room);
+        let recent = recent.map(|call| {
+            let row = clip(&format!("    ⎿ {call}"), width);
+            format!("{dim}{row}{reset}")
+        });
+        rows.splice(..0, recent);
         if rows.len() > limit {
             let more = rows.len() - limit.saturating_sub(1);
             rows.truncate(limit.saturating_sub(1));
@@ -116,14 +261,21 @@ impl View {
         rows
     }
 
-    /// The runs that ended, as lines that stay in scrollback, once nobody is
-    /// working; their live rows go.
+    /// What stays in scrollback once nobody on the crew is working: the calls
+    /// and edits since the last time, summed up (#119), and the runs that
+    /// ended. Their live rows go.
     pub(crate) fn settle(&mut self, style: Style, width: usize) -> String {
         if self.crew.iter().any(|run| run.ended.is_none()) {
             return String::new();
         }
-        crew_rows(&std::mem::take(&mut self.crew), "  ", width)
-            .iter()
+        let summary = match self.summary() {
+            none if none.is_empty() => None,
+            summary => Some(format!("  ⎿ {summary}")),
+        };
+        self.forget_tools();
+        crew_rows(&std::mem::take(&mut self.crew), "  ⎿ ", width)
+            .into_iter()
+            .chain(summary)
             .map(|row| format!("{}{row}{}\n", style.paint(DIM), style.paint(RESET)))
             .collect()
     }
@@ -146,7 +298,7 @@ fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
     let time = times.iter().map(|time| time.chars().count()).max();
     // The task gives way first: who is working and whether they are done
     // matter more on a narrow terminal.
-    let room = width.saturating_sub(indent.len() + names + 4 + time.unwrap_or(0));
+    let room = width.saturating_sub(indent.chars().count() + names + 4 + time.unwrap_or(0));
     let tasks = longest(|run| &run.task).min(room);
     crew.iter()
         .zip(times)
@@ -158,6 +310,14 @@ fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// A call as its `tool:` line shows it, without the label or color.
+fn short(call: &ToolCall) -> io::Result<String> {
+    let (mut line, event) = (Vec::new(), AgentEvent::Tool(ToolEvent::Requested(call)));
+    display_event(event, Style::default(), &mut io::sink(), &mut line)?;
+    let line = String::from_utf8_lossy(&line);
+    Ok(one_line(line.trim_start_matches("tool: ")))
 }
 
 fn seconds(time: Duration) -> String {
@@ -198,6 +358,49 @@ mod tests {
 
     fn crew(view: &mut View, id: &str, event: AgentEvent<'_>) {
         view.event(&AgentEvent::Crew(id, &event));
+    }
+
+    #[test]
+    fn hidden_detail_leaves_recent_calls_a_summary_and_failures() {
+        let (mut view, plain) = (View::default(), Style::default());
+        let ok = ToolOutcome::Success {
+            output: serde_json::json!({}),
+        };
+        let run = |view: &mut View, name: &str, arguments: &str, outcome: &ToolOutcome| {
+            let call = ToolCall {
+                call_id: "c".into(),
+                name: name.into(),
+                arguments: arguments.into(),
+            };
+            let requested = AgentEvent::Tool(ToolEvent::Requested(&call));
+            assert!(view.tool(&requested, plain).unwrap().is_empty());
+            if name == "edit_file" {
+                view.asked("edit_file a.rs:\n  x\n- b\n+ c\n+ d", false);
+            }
+            let finished = AgentEvent::Tool(ToolEvent::Finished(&call, outcome));
+            String::from_utf8(view.tool(&finished, plain).unwrap()).unwrap()
+        };
+        for path in ["1", "2", "3", "4"] {
+            let input = format!(r#"{{"path":"{path}"}}"#);
+            assert_eq!(run(&mut view, "read_file", &input, &ok), "");
+        }
+        assert_eq!(view.rows(plain, 80, 2)[0], "    ⎿ read_file path=\"3\"");
+        assert_eq!(view.rows(plain, 80, 9).len(), 3);
+        run(&mut view, "edit_file", r#"{"path":"a.rs"}"#, &ok);
+        run(&mut view, "edit_file", r#"{"path":"a.rs"}"#, &ok);
+        let failed = ToolOutcome::Failed {
+            output: serde_json::json!({"exit_code": 1}),
+        };
+        assert_eq!(
+            run(&mut view, "bash", r#"{"command":"false"}"#, &failed),
+            "tool: bash command=\"false\"\nresult: failed (exit_code=1)\n"
+        );
+        assert_eq!(
+            view.settle(plain, 80),
+            "  ⎿ read 4 files, edited a.rs +4 −2\n"
+        );
+        assert_eq!(view.settle(plain, 80), "");
+        assert!(view.rows(plain, 80, 9).is_empty());
     }
 
     #[test]

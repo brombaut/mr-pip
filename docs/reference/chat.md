@@ -11,7 +11,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   orange tabby, next to the version, model, workspace and session id. While a
   request or tool runs, a spinner on stderr shows what's happening and the elapsed
   time. Messages are separated by blank lines; each reply starts with an orange
-  `●` and its lines are indented beside it, and tool lines hang dim under the turn
+  `●` and its lines are indented beside it, and tool lines (summed up unless [the detail is on](#tool-activity-on-screen-70)) hang dim under the turn
   (`⎿`), with only the keywords colored: the tool name in Pip's orange, `ok` tan,
   `failed`/`error` red, `rejected`/`interrupted`/`cancelled` pink (#64). `/help` lists
   its command names in the same orange. Each turn ends with a dim caption: tokens in, tokens out and time. The prompt
@@ -33,7 +33,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   approval prompt is only styled by tinting edit diff lines red and green.
 - On a terminal the input line is editable: Left/Right (Ctrl-B/F), Home/End
   (Ctrl-A/E), Backspace/Delete, Ctrl-U to clear, Up/Down (Ctrl-P/N) for this
-  session's earlier messages. A newline inside a message: Shift+Enter where the
+  session's earlier messages, Ctrl-O for [every tool call](#tool-activity-on-screen-70). A newline inside a message: Shift+Enter where the
   terminal reports it (mrpip asks for xterm modifyOtherKeys; inside tmux that
   needs `extended-keys on`), Alt+Enter, or `\` then Enter, which works anywhere.
   A known slash command is colored as soon as its name is complete (#81);
@@ -187,8 +187,29 @@ Reply text is shown while the model writes it, not after the request ends.
 
 ## Tool activity on screen (#70)
 
-Tool activity is always visible on **stderr**: one `tool:` line per requested call,
-followed by a `result:` or `error:` line. The `tool:` line shows the call's
+On a terminal, tool calls are summed up by default (#119). While Mr. Pip works,
+his last 3 calls show under the spinner, one short line each, and the crew's
+tasks show instead of their calls (see [who is working](tools.md#the-crew-delegate-76)).
+When he replies, or hands work to the crew, one line stays:
+
+```
+  ⎿ read 6 files, ran 3 commands, edited src/chat.rs +12 −3
+```
+
+Edits are listed by file, the crew's too; their other calls are not counted.
+These always print in full:
+
+- approval prompts;
+- Mr. Pip's calls that fail or are cut off, with their `tool:` line. A crew
+  member's failed call is theirs to deal with, but a run that fails says so;
+- notes saved by `remember` unasked (#96).
+
+**Ctrl-O** prints every call of the current turn so far (or of the last one, at
+the prompt) and then shows every call as it happens, until Ctrl-O again.
+`--verbose` starts that way. The session log has every call in either case.
+
+With the detail on, and always when output is piped, each requested call is one
+`tool:` line on **stderr**, followed by a `result:` or `error:` line. The `tool:` line shows the call's
 inputs (#70), JSON-quoted with terminal controls neutralized:
 
 | Tool | Shown |

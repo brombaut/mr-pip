@@ -418,7 +418,8 @@ context; only the report does.
   that ended says `done`, `failed` or `stopped` (Esc). When Mr. Pip carries on,
   the rows become lines in scrollback. A short screen shows fewer rows and how
   many more there are; piped output has none.
-- **On screen** the crew member's tool and result lines are nested under the
+- **Their calls** don't print on a terminal unless [the detail is on](chat.md#tool-activity-on-screen-70)
+  (#119). Then, and in piped output, the crew member's tool and result lines are nested under the
   delegation and named by run id, e.g. `socks#1: read_file path="src/main.rs"`
   then `socks#1: result: ok (1234 bytes)`. An approval prompt names the run
   asking. The delegation's own result line names the run that reported:

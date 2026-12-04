@@ -302,6 +302,7 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
             tty: true,
             ..Style::default()
         },
+        detail: true,
         settings: json!({"approve":"guarded"}),
         ..ChatOptions::default()
     };
@@ -420,6 +421,7 @@ async fn crew_members_running_at_once_are_named_apart() {
             tty: true,
             ..Style::default()
         },
+        detail: true,
         settings: json!({"approve":"guarded"}),
         ..ChatOptions::default()
     };
@@ -489,6 +491,7 @@ async fn tty_status_bar_shows_cost_between_tool_rounds() {
             tty: true,
             ..Style::default()
         },
+        detail: true,
         ..ChatOptions::default()
     };
     let (_, mut prompts) = Approvals::new();
