@@ -793,7 +793,8 @@ fn table(header: &str, delimiter: &str, rows: &[&str], width: usize) -> String {
 /// The only tool names ever echoed, with their spinner labels. A name the
 /// model invents is never shown. Adding a tool means adding it here.
 /// Every tool `main.rs` can register; anything else shows as unrecognized.
-const TOOLS: [(&str, &str); 10] = [
+const TOOLS: [(&str, &str); 11] = [
+    ("goals", "planning"),
     ("delegate", "delegating"),
     ("skill", "loading a skill"),
     ("remember", "saving a note"),
@@ -941,12 +942,18 @@ pub(crate) fn display_event(
                 "web_search" => &["query"],
                 "remember" => &["scope"],
                 "delegate" => &["agent", "goal", "question"],
+                "goals" => &["goals"],
                 _ => &[],
             };
             let input = serde_json::from_str::<serde_json::Value>(&call.arguments).ok();
             let mut shown = false;
             for (index, key) in keys.iter().enumerate() {
-                match input.as_ref().and_then(|input| input.get(key)) {
+                // The goals list (#123) reads as one line of text.
+                let goals = crate::goals::parse(&call.arguments)
+                    .filter(|_| *key == "goals")
+                    .map(|goals| crate::goals::text(&goals, "; ").into());
+                let value = input.as_ref().and_then(|input| input.get(key));
+                match goals.as_ref().or(value) {
                     Some(serde_json::Value::String(value)) => {
                         // Likely credentials are hidden (#70), long values cut.
                         // JSON quoting keeps even newline/tab values on one line.

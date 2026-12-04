@@ -9,6 +9,7 @@ use mr_pip::{
         web_search,
     },
     edit_file::register_edit_file,
+    goals::register_goals,
     line_editor::{RawMode, spawn_input, spawn_keys},
     list_files::register_list_files,
     read_file::register_read_file,
@@ -58,7 +59,7 @@ Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew
   the others need a restart.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
-Tools are on by default: read_file, list_files, code_search, bash, edit_file, web_fetch, remember and delegate (responses API; Linux kernel 5.6+).
+Tools are on by default: read_file, list_files, code_search, bash, edit_file, web_fetch, remember, goals and delegate (responses API; Linux kernel 5.6+).
   With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
   bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
 --no-tools: text-only chat.
@@ -198,6 +199,7 @@ fn registry<'a>(
             "remember" => {
                 register_remember(&mut registry, std::env::var_os("HOME").map(Into::into))?
             }
+            "goals" => register_goals(&mut registry)?,
             "delegate" => register_delegate(&mut registry)?,
             "skill" => register_skill(
                 &mut registry,
@@ -259,7 +261,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             &workspace,
             READ_ONLY
                 .iter()
-                .chain(&["bash", "edit_file", "remember", "delegate"])
+                .chain(&["bash", "edit_file", "remember", "goals", "delegate"])
                 .copied()
                 .chain(search)
                 .chain(skill),
@@ -300,11 +302,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "model.strong": router.as_ref().map(|router| &router.strong),
         "model.weak": router.as_ref().map(|router| &router.weak),
     });
-    let (mut history, mut stats) = (Vec::new(), Stats::new(file.prices().clone()));
+    let (mut history, mut goals) = (Vec::new(), Vec::new());
+    let mut stats = Stats::new(file.prices().clone());
     let session = match (&options.resume, save) {
         (Some(id), _) => {
             let resumed = chat::resume(id, &settings)?;
             history = resumed.history;
+            goals = resumed.goals;
             stats = Stats::resumed(file.prices().clone(), &resumed.usage);
             Some(resumed.session)
         }
@@ -351,6 +355,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut agent = Agent::new(client, config.default_model, max_tokens);
             agent.set_instructions(chat::system_prompt(None, &session::today()));
             agent.set_history(history);
+            agent.set_goals(goals);
             run_chat(
                 agent,
                 &mut prompts,
@@ -427,6 +432,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             agent.set_router(router);
             agent.set_instructions(prompt);
             agent.set_history(history);
+            agent.set_goals(goals);
             run_chat(
                 agent,
                 &mut prompts,

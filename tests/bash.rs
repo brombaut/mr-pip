@@ -412,7 +412,7 @@ async fn esc_after_an_approved_command_started_keeps_the_turn_and_sends_nothing_
     )
     .await;
     assert!(
-        errors.contains("cancelled; kept in history because bash or edit_file already ran"),
+        errors.contains("cancelled; Mr. Pip remembers what you asked and what was done"),
         "{errors:?}"
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 1);

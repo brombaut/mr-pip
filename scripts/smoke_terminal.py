@@ -36,14 +36,32 @@ def reply(text, input_tokens=10, output_tokens=5):
     }
 
 
+def calls(*tools):
+    """A body like `reply`'s with these (name, arguments) tool calls instead of text."""
+    body = reply("")
+    calls.made = getattr(calls, "made", 0) + 1
+    body["output"] = [{
+        "id": f"fc_{calls.made}_{i}", "type": "function_call", "call_id": f"call_{calls.made}_{i}",
+        "name": name, "arguments": json.dumps(arguments),
+    } for i, (name, arguments) in enumerate(tools)]
+    return body
+
+
 def mock(replies):
-    """Serve `replies` in order on 127.0.0.1, repeating the last; returns (server, requests)."""
+    """Serve `replies` in order on 127.0.0.1, repeating the last; returns (server, requests).
+
+    A reply of None never comes: that request hangs until the client goes away.
+    """
     requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            body = json.dumps(replies[min(len(requests), len(replies)) - 1]).encode()
+            answer = replies[min(len(requests), len(replies)) - 1]
+            if answer is None:
+                self.connection.recv(1)
+                return
+            body = json.dumps(answer).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))

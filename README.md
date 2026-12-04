@@ -26,6 +26,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep in the directory you start him in. File reads and listings are confined there; search paths are checked before ripgrep runs, with a [concurrent symlink-swap caveat](docs/reference/tools.md#code_search-18).
 - 🛠️ **Run commands and edit files.** He uses `bash` and `edit_file`, but only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
+- 🎯 **Keep your goals in sight.** For bigger jobs he works out what you're after and keeps the list on screen, checking goals off as he goes, with what each of his crew is working on. If he has it wrong, press Esc and tell him.
 - 🐈 **Delegate to his crew.** Socks scouts, Mittens makes the change, Garfield picks holes in a plan, Cheshire gives a second opinion. Each works in a separate context, on its own model if you set one, so Mr. Pip's stays small.
 - 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.agents/AGENTS.md`, asking first unless you started him with `--purr`. `/memory` browses what is loaded.
 - 📜 **Skills.** Keep a workflow in `.agents/skills/<name>/SKILL.md` (or `~/.agents/skills/`). He sees each skill's name and description and loads one when it fits; `/<name>` (or `/skill <name>`) runs it yourself.
@@ -33,7 +34,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 - 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.
 - ⌨️ **Slash commands.** Start a new session, switch models, check token usage or compact the conversation without leaving the chat.
-- 🛑 **Change your mind.** Press **Esc** mid-turn to cancel. Your message comes back to edit and resend.
+- 🛑 **Change your mind.** Press **Esc** mid-turn to stop him and his crew. If he'd barely started, your message comes back to edit; otherwise he remembers what you asked, so just say what to change.
 - 🐈 **Look good doing it.** Pip greets you at startup, a spinner shows what he's up to, and each turn ends with a token count. Markdown replies are styled, and the input line has editing and history.
 
 ## Install
@@ -135,9 +136,9 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 
 | Key | What it does |
 |---|---|
-| `y` or `yes` at an approval prompt | Run the command, apply the edit or fetch the URL. Anything else denies it. |
+| `y` or `yes` at an approval prompt | Run the command, apply the edit or fetch the URL. Anything else denies it; Esc also stops the turn. |
 | Enter while a turn runs | Queue the message you typed; it is sent when the turn ends. |
-| **Esc** | Cancel the running turn and get your message back to edit. Queued messages are dropped (Up recalls them). |
+| **Esc** | Stop the running turn, crew included, also at an approval prompt. Whatever you typed or queued stays in the input box; with nothing typed and nothing done yet, your message comes back to edit. |
 | Tab | Complete the slash command you are typing, shown dim after the cursor; the status bar lists the other matches. |
 | Up / Down | Step through this session's earlier messages. |
 | Ctrl-C | At the prompt: clear the input; press it again to quit. During a turn: stop and quit. |

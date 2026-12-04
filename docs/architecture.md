@@ -177,7 +177,7 @@ Approval travels on a channel that crosses the core/frontend boundary:
 
 1. The tool asks its context to confirm an action and waits.
 2. The chat rules turn that into a prompt carrying the action text and a one-shot reply slot, and queue it for the frontend.
-3. The terminal discards anything typed before the prompt appeared, shows the action, and reads a fresh answer. Only `y` or `yes` approves. Esc, anything else, or end of input does not.
+3. The terminal discards anything typed before the prompt appeared, shows the action, and reads a fresh answer. Only `y` or `yes` approves. Anything else, or end of input, does not; Esc also stops the turn.
 4. The decision is logged alongside the action it answers and who made it (the user, or a flag), then delivered to the waiting tool.
 
 The path fails closed at every step: no confirmation handler, a closed channel, a cancelled turn, or a frontend that goes away all resolve to "not approved", and the tool reports that to the model without acting. If the tool stops waiting, its prompt is invalidated, so a late answer can never approve something.
@@ -238,7 +238,7 @@ There is one cancellation token per turn, shared by the frontend, the agent, app
 | Where the turn is | What cancelling does |
 | --- | --- |
 | Waiting on the model | The request is dropped. Nothing was committed, so nothing needs undoing. |
-| Waiting on an approval | The wait resolves as not approved. |
+| Waiting on an approval | The wait resolves as not approved, and the turn stops. |
 | Running a tool | The tool is told, cleans up (a shell command's whole process group is killed), and reports an interrupted result. Calls not yet started get a "not executed" result. The round is still committed whole. |
 
 The rule underneath is that dispatch is never abandoned: the frontend signals cancellation and then keeps waiting for the turn to finish. Walking away from a running tool could not truthfully say what happened on disk.
@@ -249,8 +249,8 @@ How a turn ends, and what is left behind (the [history diagram](#the-history-inv
 | --- | --- | --- | --- |
 | Reply | Model answered | Turn committed | Continues |
 | Failed | API or validation error | Complete tool rounds so far are kept; a failure on the first request leaves no trace | Error shown; continues |
-| Cancelled, nothing changed | Esc, before `bash`, `edit_file` or `remember` ran | Turn removed entirely; the message is put back in the input line | Continues |
-| Cancelled, something changed | Esc, after `bash`, `edit_file` or `remember` ran (or may have) | Kept, so the model knows what it did | Continues |
+| Cancelled, nothing to keep | Esc, before `bash`, `edit_file`, `remember` or `goals` ran, with nothing typed meanwhile | Turn removed entirely; the message is put back in the input line | Continues |
+| Cancelled, kept | Esc, after `bash`, `edit_file`, `remember` or `goals` ran (or may have), or with the next message already typed or queued (#123) | Kept, with a note that the user stopped it, so the model knows what was asked and what it did. What was typed is in the input line | Continues |
 | Interrupted | Ctrl-C during a turn | Whatever was committed is logged | Exits after cleanup |
 | Write failure | The log or the display can't be written | Turn is cancelled and settled | Stops with the error |
 
@@ -281,6 +281,7 @@ Start from the entry point named here rather than reading a whole module; `src/r
 | Slash-command parsing, completion and dispatch | `src/chat.rs` (`COMMANDS`, `parse`, `completions`, `command`) |
 | Banner, wrapping and status bar layout | `src/render.rs` (`banner`, `reply_block`, `status_bar`); the status values come from `src/terminal.rs::status_items` |
 | Tool lines and approval prompts | `src/render.rs` (`display_event`, `TOOLS`, `prompt_text`) |
+| The goals and crew rows above the input box | `src/view.rs` |
 | Skill and memory browser | `src/explorer.rs` |
 | Usage counters and session cost | `src/chat.rs` (`Stats`, `cost`) |
 | Turn start and settling, system prompt | `src/chat.rs` (`turn`, `finish`, `system_prompt`, `instruction_files`) |
@@ -292,5 +293,5 @@ Start from the entry point named here rather than reading a whole module; `src/r
 | Model clients | `src/responses.rs`, `src/api.rs` |
 | Tool plumbing | `src/tools.rs` |
 | Workspace confinement | `src/workspace.rs` |
-| Individual tools | `src/bash.rs`, `src/edit_file.rs`, `src/web_fetch.rs`, `src/web_search.rs`, `src/remember.rs`, `src/read_file.rs`, `src/list_files.rs`, `src/code_search.rs` |
+| Individual tools | `src/bash.rs`, `src/edit_file.rs`, `src/web_fetch.rs`, `src/web_search.rs`, `src/remember.rs`, `src/goals.rs`, `src/read_file.rs`, `src/list_files.rs`, `src/code_search.rs` |
 | Session log | `src/session.rs` |

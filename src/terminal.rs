@@ -14,7 +14,7 @@ use crate::render::{
 use crate::session::Session;
 use crate::skills;
 use crate::tools::{Approval, Cancellation, ToolEvent};
-use crate::view::View;
+use crate::view::{View, clip};
 use serde_json::Value;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -96,11 +96,9 @@ fn wipe(
 
 /// Status bar hints (#53), by what keys do right now.
 const IDLE_HINT: &str = "/help for commands";
-/// The box at the prompt: nothing above it.
-const IDLE: (&str, &str) = ("", IDLE_HINT);
 const LEAVING_HINT: &str = "ctrl+c again to exit";
-const BUSY_HINT: &str = "enter to queue · esc to cancel";
-const APPROVAL_HINT: &str = "y/n · esc denies";
+const BUSY_HINT: &str = "enter to queue";
+const APPROVAL_HINT: &str = "y/n · esc to cancel";
 
 /// The status bar's lines: where (model, workspace or tools off, session),
 /// then how much (tokens and context share).
@@ -211,6 +209,21 @@ fn draw_box(
     );
     // "> " is two columns; its color codes take none.
     editor.draw_box(output, &rule, prompt, 2, width, &bottom)
+}
+
+/// The box at the prompt: only the goals (#123) above it.
+fn draw_idle<C: ModelClient>(
+    editor: &mut Editor,
+    output: &mut impl Write,
+    prompt: &str,
+    agent: &Agent<C>,
+    options: &ChatOptions,
+) -> io::Result<()> {
+    let view = View::new(agent.goals());
+    let goals = view.rows(options.style, width(), view_limit()).join("\n");
+    let items = status_items(agent, options);
+    let above = (&*goals, IDLE_HINT);
+    draw_box(editor, output, options.style, prompt, &items, above)
 }
 
 /// The message as it stays in scrollback: a plain `> ` line where the box was.
@@ -357,14 +370,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 // No box: the queued message is shown as if just entered.
                 Some(line) => echo(&editor, output, &prompt, line)?,
                 // Shows anything typed while the last turn ran.
-                None => draw_box(
-                    &mut editor,
-                    output,
-                    style,
-                    &prompt,
-                    &status_items(agent, options),
-                    IDLE,
-                )?,
+                None => draw_idle(&mut editor, output, &prompt, agent, options)?,
             }
         } else {
             write!(output, "You: ")?;
@@ -382,12 +388,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         if editor.interrupt() {
                             break None;
                         }
-                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options), IDLE)?;
+                        draw_idle(&mut editor, output, &prompt, agent, options)?;
                         continue;
                     }
                     _ = signalled(&mut winch) => {
                         // Rewrap the box for the new width.
-                        draw_box(&mut editor, output, style, &prompt, &status_items(agent, options), IDLE)?;
+                        draw_idle(&mut editor, output, &prompt, agent, options)?;
                         continue;
                     }
                     item = input.recv() => item,
@@ -407,14 +413,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         break Some(line);
                     }
                     Edit::Eof => break None,
-                    Edit::Continue | Edit::Esc => draw_box(
-                        &mut editor,
-                        output,
-                        style,
-                        &prompt,
-                        &status_items(agent, options),
-                        IDLE,
-                    )?,
+                    Edit::Continue | Edit::Esc => {
+                        draw_idle(&mut editor, output, &prompt, agent, options)?;
+                    }
                 }
             }
         };
@@ -555,8 +556,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // The reply being received, drawn as it arrives (#62).
         let stream = RefCell::new(ReplyStream::default());
         let held = Held::default();
-        let view = RefCell::new(View::default());
-        let turn = {
+        let view = RefCell::new(View::new(agent.goals()));
+        let mut turn = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
             let terminal = RefCell::new((&mut *output, &mut *errors));
@@ -665,19 +666,28 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     // Whatever was printed since took the old region's place.
                     editor.forget_screen();
                 }
+                // Here, not on the bar, which drops a hint that doesn't fit:
+                // how to stop him is always on screen (#123).
+                let esc = match label {
+                    "cancelling" => "",
+                    _ => " · esc to cancel",
+                };
                 let line = format!(
-                    "{}  {} {label}… {:.1}s{}",
-                    style.paint(DIM),
+                    "  {} {label}… {:.1}s{esc}",
                     SPINNER[frame % SPINNER.len()],
                     started.elapsed().as_secs_f32(),
-                    style.paint(RESET),
+                );
+                let line = format!(
+                    "{}{}{}",
+                    style.paint(DIM),
+                    clip(&line, width()),
+                    style.paint(RESET)
                 );
                 let mut above = vec![line];
                 above.extend(view.borrow().rows(style, width(), view_limit()));
                 let hint = match queued {
                     0 => BUSY_HINT.to_owned(),
-                    // Short enough to fit a narrow bar, which drops a hint that doesn't.
-                    queued => format!("{queued} queued · esc to cancel"),
+                    queued => format!("{queued} queued"),
                 };
                 draw_box(
                     editor,
@@ -832,6 +842,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         }
                         // A fresh editor: nothing typed before the prompt can answer it.
                         let ended = Cell::new(false);
+                        let stopped = Cell::new(false);
                         let answer = async {
                             let mut answer = Editor::default();
                             loop {
@@ -849,10 +860,12 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                         ended.set(true);
                                         return Some(line);
                                     }
-                                    // Esc denies (#40); it can never approve.
+                                    // Esc stops the turn here too (#123); it can
+                                    // never approve.
                                     Edit::Esc => {
                                         let _ = writeln!(errors);
                                         ended.set(true);
+                                        stopped.set(true);
                                         return Some(String::new());
                                     }
                                     Edit::Eof => return None,
@@ -876,7 +889,15 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             }
                             // The tool stopped waiting: this prompt can no longer approve anything.
                             _ = prompt.closed() => Approval::Cancelled,
-                            line = answer => Approval::from_answer(line.as_deref()),
+                            line = answer => match stopped.get() {
+                                false => Approval::from_answer(line.as_deref()),
+                                true => {
+                                    cancellation.cancel();
+                                    ending = Ending::Cancelled;
+                                    spinner.set((false, "cancelling"));
+                                    Approval::Cancelled
+                                }
+                            },
                         };
                         let (_, errors) = &mut *terminal.borrow_mut();
                         if style.tty {
@@ -894,6 +915,14 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 }
             }
         };
+        if ending == Ending::Cancelled {
+            // Esc stops the work, so nothing queued behind it starts by itself:
+            // it goes back in the input line, before anything typed since (#123).
+            queue.push_back(editor.text());
+            queue.retain(|text| !text.trim().is_empty());
+            editor.set(&queue.drain(..).collect::<Vec<_>>().join("\n"));
+            turn.keep |= !editor.is_empty();
+        }
         let tokens = turn.tokens;
         let outcome = chat::finish(agent, session, turn, ending)?;
         if spinner.get().0 {
@@ -903,27 +932,20 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         write!(errors, "{}", view.borrow_mut().settle(style, width()))?;
         let response = match outcome {
             Outcome::Cancelled { kept } => {
-                // The message goes back in the input line, replacing anything typed meanwhile.
-                editor.set(&line);
-                if kept {
-                    writeln!(
-                        errors,
-                        "cancelled; kept in history because bash or edit_file already ran, so the model knows what changed"
-                    )?;
-                } else {
-                    writeln!(errors, "cancelled; your message is back in the input line")?;
-                }
-                // Esc stops the work, so nothing queued behind it starts by itself.
-                if !queue.is_empty() {
-                    writeln!(
-                        errors,
-                        "dropped {} queued message(s); Up recalls them",
-                        queue.len()
-                    )?;
-                    for queued in queue.drain(..) {
-                        editor.remember(&queued);
+                let note = match (kept, editor.is_empty()) {
+                    // Nothing happened yet: the message comes back to edit.
+                    (false, _) => {
+                        editor.set(&line);
+                        "your message is back in the input line"
                     }
-                }
+                    (true, true) => {
+                        "Mr. Pip remembers what you asked and what was done: say what to change (Up for your message)"
+                    }
+                    (true, false) => {
+                        "Mr. Pip remembers what you asked; what you typed is in the input line"
+                    }
+                };
+                writeln!(errors, "cancelled; {note}")?;
                 errors.flush()?;
                 continue;
             }
@@ -1137,7 +1159,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn enter_during_a_turn_queues_messages_in_order_and_esc_drops_the_rest() {
+    async fn enter_during_a_turn_queues_messages_in_order_and_esc_hands_back_the_rest() {
         let (started_one, one_started) = oneshot::channel();
         let (release_one, release) = oneshot::channel();
         let (started_two, two_started) = oneshot::channel();
@@ -1212,10 +1234,20 @@ mod tests {
         for expected in [
             "queued: two\n",
             "queued: three\n",
-            "dropped 1 queued message(s); Up recalls them",
+            "what you typed is in the input line",
         ] {
             assert!(errors.contains(expected), "{expected}: {errors:?}");
         }
+        // "three" is in the box to send, so "two" stays in history (#123).
+        let (_, after) = output.rsplit_once("\n> ").unwrap();
+        assert!(after.starts_with("three\n"), "{output:?}");
+        assert_eq!(
+            agent.history()[2..],
+            [
+                crate::api::user_message("two"),
+                crate::api::user_message(chat::STOPPED_NOTE)
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1430,6 +1462,9 @@ mod tests {
             text_reply("a4"),
         ]);
         let mut agent = Agent::new(client.clone(), "test", 100);
+        agent.set_goals(
+            crate::goals::parse(r#"{"goals":[{"goal":"Ship it","status":"active"}]}"#).unwrap(),
+        );
         let lines = ["one", "two", "three", "four"];
         let (output, errors) = chat_with_window(&mut agent, &lines, Some(100)).await;
         assert!(errors.contains("compacted (context 90% full)"), "{errors}");
@@ -1445,7 +1480,15 @@ mod tests {
         // Note, summary, turns two and three verbatim, then the message.
         let last = &requests[4].input;
         assert_eq!(last.len(), 7);
-        assert_eq!(last[0], crate::api::user_message(chat::COMPACT_NOTE));
+        // The goals word for word, and still kept (#123).
+        assert_eq!(
+            last[0],
+            crate::api::user_message(format!(
+                "{}\n\nThe goals list at that point:\n[active] Ship it",
+                chat::COMPACT_NOTE
+            ))
+        );
+        assert_eq!(agent.goals().len(), 1);
         assert_eq!(last[2], crate::api::user_message("two"));
         assert_eq!(last[6], crate::api::user_message("four"));
     }

@@ -93,8 +93,12 @@ impl Confirmation for Approvals {
 pub struct Turn {
     committed: usize,
     response: Result<Response, ApiError>,
-    /// bash or edit_file ran (or may have): the turn can't be taken back (#40).
-    changed: bool,
+    /// The message sent; `None` for `/compact`.
+    message: Option<String>,
+    /// If cancelled, the turn stays in history instead of being taken back:
+    /// something changed (#40), Mr. Pip set goals from it, or (set by the
+    /// frontend) the user already typed what to do instead (#123).
+    pub keep: bool,
     /// The first failed log or display write; it cancelled the turn.
     failed: Option<io::Error>,
     /// A `/compact` that replaced history (#46).
@@ -117,7 +121,8 @@ pub enum Ending {
 pub enum Outcome {
     Reply(Response),
     Failed(ApiError),
-    /// `kept`: the turn stayed in history because something already changed.
+    /// `kept`: the turn stayed in history (`Turn::keep`), with a note that it
+    /// was stopped.
     /// Otherwise it was removed whole and the message can be given back.
     Cancelled {
         kept: bool,
@@ -789,6 +794,8 @@ pub enum Ask<'a> {
 
 const COMPACT_PROMPT: &str = include_str!("../prompts/compact.md").trim_ascii_end();
 
+/// Ends a cancelled turn that stays in history (#123).
+pub(crate) const STOPPED_NOTE: &str = include_str!("../prompts/stopped-note.md").trim_ascii_end();
 pub(crate) const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md").trim_ascii_end();
 
 const SYSTEM: &str = include_str!("../prompts/system.md").trim_ascii_end();
@@ -1197,7 +1204,7 @@ pub async fn turn<C: ModelClient>(
         .filter(|window| *window > 0)
         .map(|window| stats.last * 100 / window)
         .filter(|percent| *percent >= COMPACT_AT_PERCENT);
-    let (changed, tokens) = (Cell::new(false), Cell::new((0, 0)));
+    let (keep, tokens) = (Cell::new(false), Cell::new((0, 0)));
     let mut failed = None;
     let mut observe = |event: AgentEvent<'_>| {
         let cost = stats.record(&event);
@@ -1215,7 +1222,7 @@ pub async fn turn<C: ModelClient>(
                 ));
             }
             AgentEvent::Tool(ToolEvent::Finished(call, outcome))
-                if APPROVED_TOOLS.contains(&call.name.as_str())
+                if (APPROVED_TOOLS.contains(&call.name.as_str()) || call.name == "goals")
                     && match outcome {
                         ToolOutcome::Success { .. } | ToolOutcome::Failed { .. } => true,
                         ToolOutcome::Interrupted {
@@ -1225,7 +1232,7 @@ pub async fn turn<C: ModelClient>(
                         ToolOutcome::Error { .. } | ToolOutcome::Rejected { .. } => false,
                     } =>
             {
-                changed.set(true);
+                keep.set(true);
             }
             _ => {}
         }
@@ -1259,14 +1266,14 @@ pub async fn turn<C: ModelClient>(
             };
             // Read-only rounds of the refused turn go; anything that changed
             // something stays, and is summarized with the rest.
-            let keep = if changed.get() {
+            let turns = if keep.get() {
                 0
             } else {
                 agent.truncate_history(committed);
                 KEEP_TURNS
             };
             let reason = "the provider refused the request as too long";
-            match auto_compact(agent, keep, reason, cancellation, &mut observe).await {
+            match auto_compact(agent, turns, reason, cancellation, &mut observe).await {
                 Ok(()) => committed = agent.history().len(),
                 Err(ApiError::Cancelled) => break 'message Err(ApiError::Cancelled),
                 Err(_) => break 'message Err(error),
@@ -1291,14 +1298,18 @@ pub async fn turn<C: ModelClient>(
         committed,
         compacted: matches!(ask, Ask::Compact) && response.is_ok(),
         response,
-        changed: changed.get(),
+        message: match ask {
+            Ask::Message(text) => Some(text.to_owned()),
+            Ask::Compact => None,
+        },
+        keep: keep.get(),
         failed,
         tokens: tokens.get(),
     })
 }
 
-/// Settle a turn: a cancelled turn that changed nothing is removed from
-/// history, and the session log gets a `turn` line with what was committed.
+/// Settle a turn: a cancelled turn is removed from history, or stays with a
+/// note that the user stopped it (`Turn::keep`), and the session log gets a `turn` line with what was committed.
 pub fn finish<C: ModelClient>(
     agent: &mut Agent<C>,
     session: Option<&Session>,
@@ -1308,10 +1319,16 @@ pub fn finish<C: ModelClient>(
     let outcome = match (ending, turn.response) {
         (Ending::Interrupted, _) => Outcome::Interrupted,
         (Ending::Cancelled, Err(ApiError::Cancelled)) => {
-            if !turn.changed {
+            if !turn.keep {
                 agent.truncate_history(turn.committed);
+            } else if let Some(message) = &turn.message {
+                // Stopped before its first round was committed.
+                if agent.history().len() == turn.committed {
+                    agent.note(message);
+                }
+                agent.note(STOPPED_NOTE);
             }
-            Outcome::Cancelled { kept: turn.changed }
+            Outcome::Cancelled { kept: turn.keep }
         }
         (_, Ok(reply)) => Outcome::Reply(reply),
         (_, Err(error)) => Outcome::Failed(error),
@@ -1725,6 +1742,7 @@ pub async fn command<C: ModelClient>(
                     resumed.history.len()
                 );
                 agent.set_history(resumed.history);
+                agent.set_goals(resumed.goals);
                 *stats = Stats::resumed(stats.prices.clone(), &resumed.usage);
                 *session = Some(resumed.session);
                 text

@@ -1,5 +1,6 @@
 use crate::api::{AnthropicClient, ApiError, Item, Request, Response, output_text, user_message};
 use crate::{
+    goals::{self, Goal},
     responses::{self, ResponsesClient},
     router::{self, Router},
     tools::{
@@ -117,6 +118,9 @@ pub struct Agent<C> {
     router: Option<Router>,
     /// The crew's histories, for follow-ups (#116).
     kept: RefCell<Kept>,
+    /// The user's goals as Mr. Pip last set them (#123). Outside history, so
+    /// cancelling and compacting leave them alone.
+    goals: Vec<Goal>,
 }
 
 impl Agent<ResponsesClient> {
@@ -156,6 +160,7 @@ impl<C: ModelClient> Agent<C> {
             summarize: None,
             router: None,
             kept: RefCell::default(),
+            goals: Vec::new(),
         }
     }
 
@@ -223,9 +228,25 @@ impl<C: ModelClient> Agent<C> {
 
     /// Continue a saved session (#41). History is native to one wire protocol.
     /// The crew's histories go: nothing in `items` can follow them up (#116).
+    /// So do the goals; a resumed session sets its own (#123).
     pub fn set_history(&mut self, items: Vec<Item>) {
         self.request.input = items;
         self.kept.take();
+        self.goals.clear();
+    }
+
+    /// Add a user message that gets no reply of its own (#123).
+    pub fn note(&mut self, text: &str) {
+        self.request.input.push(user_message(text));
+    }
+
+    /// The user's goals for this session (#123).
+    pub fn goals(&self) -> &[Goal] {
+        &self.goals
+    }
+
+    pub fn set_goals(&mut self, goals: Vec<Goal>) {
+        self.goals = goals;
     }
 
     /// Empty when tools are off.
@@ -294,6 +315,14 @@ impl<C: ModelClient> Agent<C> {
                 "the summary was cut off (raise max_tokens); history is unchanged",
             ));
         }
+        // The goals word for word, not as the summary tells them (#123).
+        let note = match self.goals.is_empty() {
+            true => note.to_owned(),
+            false => format!(
+                "{note}\n\nThe goals list at that point:\n{}",
+                goals::text(&self.goals, "\n")
+            ),
+        };
         self.request.input = vec![user_message(note)];
         self.request.input.extend(reply.output.iter().cloned());
         self.request.input.extend(kept);
@@ -351,6 +380,13 @@ impl<C: ModelClient> Agent<C> {
             .tools
             .as_ref()
             .map(|(registry, context)| (registry, context));
+        let goals = &mut self.goals;
+        let mut events = |event: AgentEvent<'_>| {
+            if let Some(list) = goals::set_by(&event) {
+                *goals = list;
+            }
+            events(event);
+        };
         let mut escalated = None;
         let reply = rounds(
             &self.client,
@@ -360,7 +396,7 @@ impl<C: ModelClient> Agent<C> {
             (&self.crew, &self.kept),
             usize::MAX,
             &cancellation,
-            events,
+            &mut events,
             escalate.as_deref().map(|strong| (strong, &mut escalated)),
         )
         .await;
@@ -385,12 +421,19 @@ fn kept_turns(items: &[Item], keep: usize, note: &str) -> usize {
         return items.len();
     };
     let summary_only =
-        starts[0] == 0 && starts.get(1) == Some(&start) && items[0] == user_message(note);
+        starts[0] == 0 && starts.get(1) == Some(&start) && is_summary_note(&items[0], note);
     if keep == 0 || start == 0 || summary_only {
         items.len()
     } else {
         start
     }
+}
+
+/// `note` opens a compacted history, with the goals after it if any (#123).
+fn is_summary_note(item: &Item, note: &str) -> bool {
+    item["content"][0]["text"]
+        .as_str()
+        .is_some_and(|text| text.starts_with(note))
 }
 
 /// One inference request; only it is dropped on cancellation.
@@ -1448,6 +1491,10 @@ mod compact_tests {
             reply(),
         ];
         assert_eq!(kept_turns(&summarized, 2, "note"), summarized.len());
+        // The same with the goals after the note (#123).
+        let mut goals = summarized.clone();
+        goals[0] = user("note\n\nThe goals");
+        assert_eq!(kept_turns(&goals, 2, "note"), goals.len());
         assert_eq!(kept_turns(&summarized, 1, "note"), 4);
     }
 }

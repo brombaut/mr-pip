@@ -7,9 +7,10 @@ Static model-facing instructions compiled into the harness with `include_str!` (
 | `system.md` | Every request: the system prompt (`instructions` on Responses, `system` on Anthropic), followed by an `# Environment` section built in `chat::system_prompt` (workspace, OS, date; with tools, the approval level from `chat::approvals`, the CLI tools found on `PATH` from `chat::cli_tools` and a git snapshot from `chat::git_snapshot`), then with tools a `# Project instructions` section of AGENTS.md/CLAUDE.md files from `chat::project_instructions` |
 | `system-tools.md` | Every request while tools are on: added after `system.md` |
 | `compact.md` | `/compact`: appended as the last user message to ask for a summary |
-| `compact-note.md` | After `/compact`: the note that replaces the old history, followed by the summary |
+| `compact-note.md` | After `/compact`: the note that replaces the old history, with the goals list if there is one, followed by the summary |
+| `stopped-note.md` | After Esc, when the turn stays in history: the note that ends it (#123) |
 | `crew/<name>.md` | A crew member's system prompt (`socks`, `mittens`, `garfield`, `cheshire`), sent when Mr. Pip delegates to it (#76) |
-| `tools/<name>.md` | Tool description, in every request while tools are on (`read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `remember`, `delegate`, and `web_search` when it is `local`) |
+| `tools/<name>.md` | Tool description, in every request while tools are on (`read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `remember`, `goals`, `delegate`, and `web_search` when it is `local`) |
 
 Tool *parameter* descriptions are `///` doc comments on each tool's `Input` struct in `src/` (schemars turns them into the JSON schema; it can't take them from a file).
 

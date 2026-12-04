@@ -211,7 +211,7 @@ async fn real_binary_read_file_roundtrip_with_and_without_git() {
                 "\n- Approvals: the user approves each bash, edit_file, web_fetch and remember call.\n- CLI tools found on PATH: "
             ));
             assert!(instructions.ends_with("\n- Git: not a git repository"));
-            assert_eq!(body["tools"].as_array().unwrap().len(), 8);
+            assert_eq!(body["tools"].as_array().unwrap().len(), 9);
             assert_eq!(body["tools"][0]["name"], "read_file");
             assert_eq!(body["tools"][1]["name"], "list_files");
             assert_eq!(body["tools"][2]["name"], "code_search");
@@ -367,6 +367,7 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
                     "bash",
                     "edit_file",
                     "remember",
+                    "goals",
                     "delegate"
                 ]
             );
@@ -815,8 +816,8 @@ async fn real_binary_hosted_web_search_is_declared_shown_and_replayed() {
     let bodies = bodies(&server).await;
     for body in &bodies {
         let tools = body["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
-        assert_eq!(tools[8], json!({"type":"web_search"}));
+        assert_eq!(tools.len(), 10);
+        assert_eq!(tools[9], json!({"type":"web_search"}));
     }
     assert_eq!(bodies[1]["input"][1]["type"], "web_search_call");
     assert_eq!(bodies[1]["input"][1]["id"], "ws_1");

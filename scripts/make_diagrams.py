@@ -348,7 +348,7 @@ def history():
           "copy, so an error or Esc leaves history untouched. During a tool round the reply and its calls are also "
           "only staged. Once every call has a result, the message, the reply with its calls and the results are "
           "committed together. The final text reply is committed when it arrives. After Esc, the turn is kept if "
-          "bash, edit_file or remember ran, otherwise it is removed and the message returns to the input line.")
+          "bash, edit_file, remember or goals ran or you already typed your next message, otherwise it is removed and the message returns to the input line.")
     X = [236, 318, 400, 498, 580]
     CW = [76, 76, 92, 76, 60]
     NAMES = ["earlier", "message", "reply + calls", "results", "reply"]
@@ -388,7 +388,7 @@ def history():
     d.add('<rect x="32" y="504" width="816" height="56" rx="10" class="panel"/>')
     d.add('<rect x="48" y="522" width="34" height="20" rx="5" class="card"/>')
     d.text(65, 536, "Esc", "si m")
-    d.text(94, 527, "After Esc, the turn is kept if bash, edit_file or remember ran (or may have), so the model knows.", "si")
+    d.text(94, 527, "After Esc, the turn is kept if bash, edit_file, remember or goals ran, or you typed what's next.", "si")
     d.text(94, 545, "Otherwise the whole turn is removed and your message goes back to the input line.", "si")
     return d
 

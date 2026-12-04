@@ -57,7 +57,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `remember` and `delegate` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
+The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `remember`, `goals` and `delegate` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
 
 ## `read_file` boundary
 
@@ -336,6 +336,35 @@ they print as before.
 - It draws on the terminal's alternate screen, so the chat and scrollback
   are untouched when it closes. It redraws on resize; Ctrl-C closes it.
 
+## The goals: `goals` (#123)
+
+Mr. Pip keeps a short list of what you are trying to get done, worked out from
+what you tell him, and directs his own work and the crew by it. He sets it with
+`goals(goals)`, where each goal has a `goal` (a few words) and a `status`:
+`open`, `active` or `done`. Each call replaces the whole list. A blank goal or
+more than one active goal is refused and the list stays as it was. It changes
+nothing on disk and never asks.
+
+On a terminal the list is always above the input box, with the crew's tasks
+under the active goal while they work:
+
+```
+  Goals
+    ✓ Find where tool lines are printed
+    ● Quieter terminal output
+        socks#1  Finding where tool lines are printed  38s
+    ○ Update the docs
+```
+
+The last 3 finished goals stay, checked off; older ones are hidden. He doesn't
+ask you to confirm the list. If it's wrong, tell him, pressing **Esc** first to
+stop him (see [Esc](chat.md)).
+
+The list lasts for the session. It is kept outside history, so Esc and
+compaction leave it alone: after a compaction the model gets it word for word
+next to the summary. `/resume` and `--resume` restore it from the log's `goals`
+calls. `/new` clears it.
+
 ## The crew: `delegate` (#76)
 
 Mr. Pip is the orchestrator: he talks to you and holds the plan. The `delegate`
@@ -379,12 +408,12 @@ context; only the report does.
   long it has been going:
 
   ```
-    ⠹ delegating… 42.0s
+    ⠹ delegating… 42.0s · esc to cancel
       socks#1     Finding where tool lines are printed  38s
       garfield#1  Reviewing the plan                    done · 21s
   ```
 
-  The task is the `task` Mr. Pip puts in the `delegate` call, follow-ups
+  With [goals](#the-goals-goals-123) set, they hang under the active one. The task is the `task` Mr. Pip puts in the `delegate` call, follow-ups
   included (without one, the start of the goal, question or message). A run
   that ended says `done`, `failed` or `stopped` (Esc). When Mr. Pip carries on,
   the rows become lines in scrollback. A short screen shows fewer rows and how

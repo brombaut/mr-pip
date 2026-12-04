@@ -11,6 +11,7 @@
 use crate::{
     agent::AgentEvent,
     api::{Cost, Item, Usage},
+    goals::{self, Goal},
     tools::{Approval, ToolEvent},
 };
 use serde_json::{Value, json};
@@ -38,6 +39,9 @@ pub struct Resumed {
     pub session: Session,
     pub start: Value,
     pub history: Vec<Item>,
+    /// The goals as last set (#123), from the log's own `goals` calls: they
+    /// outlive the history they were set in.
+    pub goals: Vec<Goal>,
     pub usage: Vec<Logged>,
 }
 
@@ -87,7 +91,7 @@ impl Session {
         let mut text = String::new();
         file.read_to_string(&mut text)
             .map_err(|_| SessionError::Unreadable)?;
-        let (start, history, usage) = parse(&text)?;
+        let (start, history, usage, goals) = parse(&text)?;
         // A crash can leave a partial last line; don't glue the next record onto it.
         if !text.is_empty() && !text.ends_with('\n') {
             file.write_all(b"\n")
@@ -97,6 +101,7 @@ impl Session {
             session: Self { file, id },
             start,
             history,
+            goals,
             usage,
         })
     }
@@ -194,15 +199,18 @@ impl Session {
     }
 }
 
+type Parsed = (Value, Vec<Item>, Vec<Logged>, Vec<Goal>);
+
 /// First line must be `session_start`; history is every `turn`'s items in
 /// order. Only an unterminated last line (a crash mid-write) may be malformed.
 /// Usage is only for display, so a `response` line without it is skipped; a
 /// missing or `null` cost is unknown, never zero.
-fn parse(text: &str) -> Result<(Value, Vec<Item>, Vec<Logged>), SessionError> {
+fn parse(text: &str) -> Result<Parsed, SessionError> {
     let mut lines = text.split_terminator('\n').peekable();
     let mut start = None;
     let mut history = Vec::new();
     let mut usage = Vec::new();
+    let mut goals = Vec::new();
     while let Some(line) = lines.next() {
         let last_partial = lines.peek().is_none() && !text.ends_with('\n');
         let value: Value = match serde_json::from_str(line) {
@@ -222,6 +230,11 @@ fn parse(text: &str) -> Result<(Value, Vec<Item>, Vec<Logged>), SessionError> {
                 history = serde_json::from_value::<Vec<Item>>(value["items"].clone())
                     .map_err(|_| SessionError::Corrupt)?;
             }
+            (Some("tool_call"), Some(_)) if value["name"] == "goals" => {
+                if let Some(list) = value["arguments"].as_str().and_then(goals::parse) {
+                    goals = list;
+                }
+            }
             (Some("response"), Some(_)) => {
                 if let Ok(logged) = serde_json::from_value(value["reply"]["usage"].clone()) {
                     usage.push((logged, serde_json::from_value(value["cost"].clone()).ok()));
@@ -230,7 +243,7 @@ fn parse(text: &str) -> Result<(Value, Vec<Item>, Vec<Logged>), SessionError> {
             _ => {}
         }
     }
-    Ok((start.ok_or(SessionError::Corrupt)?, history, usage))
+    Ok((start.ok_or(SessionError::Corrupt)?, history, usage, goals))
 }
 
 /// Session ids, oldest first: stems start with a UTC timestamp, so they sort by time.
@@ -352,7 +365,7 @@ mod tests {
         let text = format!(
             "{start}\n{{\"type\":\"user\",\"text\":\"hi\"}}\n{turn}\n{turn}\n{{\"type\":\"tu"
         );
-        let (value, history, _) = parse(&text).unwrap();
+        let (value, history, ..) = parse(&text).unwrap();
         assert_eq!(value["api"], "responses");
         assert_eq!(history.len(), 2);
         assert_eq!(history[0], crate::api::user_message("hi"));
@@ -376,7 +389,7 @@ mod tests {
             "{\"type\":\"response\",\"reply\":{}}\n",
             "{\"type\":\"response\",\"reply\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}},\"cost\":null}\n",
         );
-        let (_, _, usage) = parse(text).unwrap();
+        let (_, _, usage, _) = parse(text).unwrap();
         assert_eq!(usage.len(), 2);
         assert_eq!(
             usage[0].1,
@@ -398,7 +411,14 @@ mod tests {
             turn("old"),
             turn("new")
         );
-        let (_, history, _) = parse(&text).unwrap();
+        // Goals outlive the compaction (#123); a list the tool refused is not one.
+        let goals = |text: &str| {
+            let arguments = json!({"goals": [{"goal": text, "status": "done"}]}).to_string();
+            json!({"type": "tool_call", "name": "goals", "arguments": arguments})
+        };
+        let text = text.replacen('\n', &format!("\n{}\n{}\n", goals("Ship"), goals(" ")), 1);
+        let (_, history, _, kept) = parse(&text).unwrap();
+        assert_eq!(goals::text(&kept, ""), "[done] Ship");
         assert_eq!(
             history,
             [

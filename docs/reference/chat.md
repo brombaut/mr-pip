@@ -54,8 +54,8 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   approval prompt, which hides the box and starts empty. Enter during a turn queues that message (#82): it is shown as
   `queued: …`, the status bar counts the queue, and each queued message (or
   slash command) starts by itself, in order, when the turn before it ends,
-  failed turns included. Esc cancels the running turn and drops the rest of the
-  queue; Up recalls the dropped messages. Replies get markdown styling (#66): headings, bullets (nested ones
+  failed turns included. Esc cancels the running turn and puts the rest of the
+  queue back in the input box, before anything typed since. Replies get markdown styling (#66): headings, bullets (nested ones
   keep their indent, with a marker per level), bold, inline code, fenced
   blocks, `>` quotes, `---` rules, `[text](url)` links (shown as underlined
   text followed by the URL, never hidden behind it) and GitHub tables. A table
@@ -68,12 +68,19 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   is styled, so the only escape sequences are mrpip's own colors. The terminal is in raw mode while mrpip runs
   (Ctrl-C still works) and is restored on exit.
 - **Esc** while a turn runs cancels it (#40): the request is aborted and a running
-  command is killed, using the same path as Ctrl-C, but mrpip keeps running and
-  your message comes back in the input line to edit and resend. The turn is
-  dropped from history, unless `bash`, `edit_file` or `remember` already ran (or may have):
-  then it stays, with the unfinished parts marked interrupted, so the model knows
-  what changed. Read-only tools don't count. Either way the session log records
-  it as a `cancelled` turn. Esc at an approval prompt denies.
+  command is killed, using the same path as Ctrl-C, every crew member working is stopped, but mrpip
+  keeps running. The spinner row always says `esc to cancel`. What happens to
+  the turn (#123):
+  - Nothing to keep yet: the turn is dropped from history and your message
+    comes back in the input line to edit and resend.
+  - `bash`, `edit_file`, `remember` or `goals` already ran (or may have), or
+    you had already typed or queued your next message: the turn stays in
+    history, with the unfinished parts marked interrupted and a note that you
+    stopped it. The input line holds what you typed, so press Enter to send the
+    correction; Up recalls the original message. Other tools don't count.
+
+  Either way the session log records it as a `cancelled` turn. Esc at an
+  approval prompt denies the action and cancels the turn too; `n` only denies.
 - **Slash commands** (#44), typed at `You:`, run locally and are never sent to
   the model:
 
