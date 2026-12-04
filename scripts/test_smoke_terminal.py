@@ -79,6 +79,18 @@ class SmokeTerminalTests(unittest.TestCase):
             self.assertIn("Update the docs", json.dumps(requests[-1]["input"]))
             self.assertEqual(len(requests), 4, "nothing else was sent")
 
+    def test_queued_messages_are_pinned_above_the_box_until_they_are_sent(self):
+        with terminal([None, reply("NEVER")]) as (pty, requests):
+            pty.send("one\r")
+            pty.expect("esc to cancel")
+            pty.send("two\rthree\r")
+            pty.expect("2 queued")
+            self.assertRegex(pty.text(), r"queued: two\s+queued: three\s+─")
+            pty.send("\x1b")
+            pty.expect("cancelled;")
+            self.assertNotIn("queued:", pty.text()[pty.text().rindex("cancelled;"):])
+            self.assertEqual(len(requests), 1)
+
     def test_esc_at_an_approval_prompt_stops_the_turn(self):
         replies = [calls(("delegate", MITTENS)), calls(("bash", {"command": "touch ran"})), reply("NEVER")]
         with terminal(replies) as (pty, requests):

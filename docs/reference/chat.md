@@ -51,10 +51,13 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   bracketed paste still send at the first pasted newline.
   The input box stays on screen while a turn runs, under the spinner, and
   keys typed then edit the next message in it; they can never answer an
-  approval prompt, which hides the box and starts empty. Enter during a turn queues that message (#82): it is shown as
-  `queued: …`, the status bar counts the queue, and each queued message (or
-  slash command) starts by itself, in order, when the turn before it ends,
-  failed turns included. Esc cancels the running turn and puts the rest of the
+  approval prompt, which hides the box and starts empty. Enter during a turn queues that message (#82): it is
+  pinned as `queued: …` right above the input box, below the spinner, goals and
+  crew, one row per message in the order they go (#129), and the status bar
+  counts the queue. Each queued message (or slash command) starts by itself when
+  the turn before it ends, failed turns included; its row goes and it becomes an
+  ordinary `> message` line. On a short screen the last rows become
+  `… N more queued`. Esc cancels the running turn and puts the rest of the
   queue back in the input box, before anything typed since. Replies get markdown styling (#66): headings, bullets (nested ones
   keep their indent, with a marker per level), bold, inline code, fenced
   blocks, `>` quotes, `---` rules, `[text](url)` links (shown as underlined

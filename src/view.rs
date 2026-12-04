@@ -309,6 +309,30 @@ impl View {
     }
 }
 
+/// The messages waiting for the turn to end (#129), the next to go first: a
+/// row each, at most `limit`.
+pub(crate) fn queued_rows(
+    queue: &VecDeque<String>,
+    style: Style,
+    width: usize,
+    limit: usize,
+) -> Vec<String> {
+    let mut rows: Vec<String> = queue
+        .iter()
+        .map(|line| format!("  queued: {}", one_line(line)))
+        .collect();
+    if rows.len() > limit {
+        rows.truncate(limit.saturating_sub(1));
+        if limit > 0 {
+            rows.push(format!("  … {} more queued", queue.len() - rows.len()));
+        }
+    }
+    let (dim, reset) = (style.paint(DIM), style.paint(RESET));
+    rows.iter()
+        .map(|row| format!("{dim}{}{reset}", clip(row, width)))
+        .collect()
+}
+
 /// `socks#1  Finding the tool lines  38s · 12.4k tokens`, in columns.
 fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
     let longest = |text: fn(&Run) -> &str| {
@@ -456,6 +480,19 @@ mod tests {
         );
         assert_eq!(view.settle(plain, 80), "");
         assert!(view.rows(plain, 80, 9).is_empty());
+    }
+
+    #[test]
+    fn queued_messages_take_a_row_each_in_the_order_they_go() {
+        let queue = VecDeque::from(["one\ntwo", "three", "four"].map(String::from));
+        let rows = |width, limit| queued_rows(&queue, Style::default(), width, limit);
+        assert_eq!(
+            rows(80, 3),
+            ["  queued: one two", "  queued: three", "  queued: four"]
+        );
+        assert_eq!(rows(80, 2), ["  queued: one two", "  … 2 more queued"]);
+        assert_eq!(rows(12, 3)[0], "  queued: o…");
+        assert!(rows(80, 0).is_empty());
     }
 
     #[test]

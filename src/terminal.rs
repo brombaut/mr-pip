@@ -14,7 +14,7 @@ use crate::render::{
 use crate::session::Session;
 use crate::skills;
 use crate::tools::{Approval, Cancellation, ToolEvent};
-use crate::view::{View, clip};
+use crate::view::{View, clip, queued_rows};
 use serde_json::Value;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -718,47 +718,52 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut frame = 0;
             // Spinner row, input box, bar; the cursor stays in the box.
-            let draw_live = |editor: &mut Editor, errors: &mut E, frame: usize, queued: usize| {
-                let (shown, label) = spinner.get();
-                if !shown {
-                    // Whatever was printed since took the old region's place.
-                    editor.forget_screen();
-                }
-                // Here, not on the bar, which drops a hint that doesn't fit:
-                // how to stop him is always on screen (#123).
-                let esc = match label {
-                    "cancelling" => "",
-                    _ => " · esc to cancel",
+            let draw_live =
+                |editor: &mut Editor, errors: &mut E, frame: usize, queue: &VecDeque<String>| {
+                    let (shown, label) = spinner.get();
+                    if !shown {
+                        // Whatever was printed since took the old region's place.
+                        editor.forget_screen();
+                    }
+                    // Here, not on the bar, which drops a hint that doesn't fit:
+                    // how to stop him is always on screen (#123).
+                    let esc = match label {
+                        "cancelling" => "",
+                        _ => " · esc to cancel",
+                    };
+                    let line = format!(
+                        "  {} {label}… {:.1}s{esc}",
+                        SPINNER[frame % SPINNER.len()],
+                        started.elapsed().as_secs_f32(),
+                    );
+                    let line = format!(
+                        "{}{}{}",
+                        style.paint(DIM),
+                        clip(&line, width()),
+                        style.paint(RESET)
+                    );
+                    let mut above = vec![line];
+                    // What waits to be sent sits right above the box (#129).
+                    let waiting = queued_rows(queue, style, width(), view_limit());
+                    let room = view_limit() - waiting.len();
+                    above.extend(view.borrow().rows(style, width(), room));
+                    above.extend(waiting);
+                    let hint = match queue.len() {
+                        0 => BUSY_HINT.to_owned(),
+                        queued => format!("{queued} queued"),
+                    };
+                    draw_box(
+                        editor,
+                        errors,
+                        style,
+                        &prompt,
+                        &items.borrow(),
+                        (&above.join("\n"), &hint),
+                    )?;
+                    live_rows.set(editor.box_row());
+                    spinner.set((true, label));
+                    io::Result::Ok(())
                 };
-                let line = format!(
-                    "  {} {label}… {:.1}s{esc}",
-                    SPINNER[frame % SPINNER.len()],
-                    started.elapsed().as_secs_f32(),
-                );
-                let line = format!(
-                    "{}{}{}",
-                    style.paint(DIM),
-                    clip(&line, width()),
-                    style.paint(RESET)
-                );
-                let mut above = vec![line];
-                above.extend(view.borrow().rows(style, width(), view_limit()));
-                let hint = match queued {
-                    0 => BUSY_HINT.to_owned(),
-                    queued => format!("{queued} queued"),
-                };
-                draw_box(
-                    editor,
-                    errors,
-                    style,
-                    &prompt,
-                    &items.borrow(),
-                    (&above.join("\n"), &hint),
-                )?;
-                live_rows.set(editor.box_row());
-                spinner.set((true, label));
-                io::Result::Ok(())
-            };
             loop {
                 let interrupted = ending == Ending::Interrupted;
                 tokio::select! {
@@ -791,27 +796,22 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             release(&held, errors)?;
                             view.borrow_mut().forget_tools();
                             toggle_detail(&detail, &hidden, style, errors)?;
-                            draw_live(&mut editor, errors, frame, queue.len())?;
+                            draw_live(&mut editor, errors, frame, &queue)?;
                         }
                         Some(Ok(Input::Key(key))) => {
                             if let Edit::Submit(line) = edit(&mut editor, key)
                                 && !line.trim().is_empty()
                             {
-                                let (_, errors) = &mut *terminal.borrow_mut();
-                                wipe(&spinner, &live_rows, errors)?;
-                                release(&held, errors)?;
-                                let text = display_text(&line).replace('\n', "\n          ");
-                                writeln!(errors, "{}  queued: {text}{}", style.paint(DIM), style.paint(RESET))?;
                                 queue.push_back(line);
                             }
                             // Typing shows at once, not at the next tick.
                             let (_, errors) = &mut *terminal.borrow_mut();
-                            draw_live(&mut editor, errors, frame, queue.len())?;
+                            draw_live(&mut editor, errors, frame, &queue)?;
                         }
                         Some(Ok(Input::Paste(text))) => {
                             editor.paste(&text);
                             let (_, errors) = &mut *terminal.borrow_mut();
-                            draw_live(&mut editor, errors, frame, queue.len())?;
+                            draw_live(&mut editor, errors, frame, &queue)?;
                         }
                         Some(Ok(Input::Line(_))) => {}
                         Some(Err(_)) | None => input_open = false,
@@ -824,7 +824,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             wipe(&spinner, &live_rows, errors)?;
                             release(&held, errors)?;
                         }
-                        draw_live(&mut editor, errors, frame, queue.len())?;
+                        draw_live(&mut editor, errors, frame, &queue)?;
                     }
                     Some(mut prompt) = prompts.recv() => {
                         if interrupted || prompt.is_closed() {
@@ -1313,12 +1313,15 @@ mod tests {
         assert!(errors.contains("thinking… "), "{errors:?}");
         assert!(errors.contains("\n> two\n"), "{errors:?}");
         for expected in [
-            "queued: two\n",
-            "queued: three\n",
+            // Pinned right above the box's rule, in the order they go (#129).
+            "\n  queued: two\n  queued: three\n─",
             "what you typed is in the input line",
         ] {
             assert!(errors.contains(expected), "{expected}: {errors:?}");
         }
+        // Sent, it is an ordinary message and no longer waits.
+        let (_, second) = errors.rsplit_once("queued: three").unwrap();
+        assert!(!second.contains("queued: two"), "{errors:?}");
         // "three" is in the box to send, so "two" stays in history (#123).
         let (_, after) = output.rsplit_once("\n> ").unwrap();
         assert!(after.starts_with("three\n"), "{output:?}");

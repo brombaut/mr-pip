@@ -137,7 +137,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | Key | What it does |
 |---|---|
 | `y` or `yes` at an approval prompt | Run the command, apply the edit or fetch the URL. Anything else denies it; Esc also stops the turn. |
-| Enter while a turn runs | Queue the message you typed; it is sent when the turn ends. |
+| Enter while a turn runs | Queue the message you typed; it waits above the input box and is sent when the turn ends. |
 | **Esc** | Stop the running turn, crew included, also at an approval prompt. Whatever you typed or queued stays in the input box; with nothing typed and nothing done yet, your message comes back to edit. |
 | Ctrl-O | Show every tool call in full, starting with this turn's (or the last one's). Press it again to go back to summaries. |
 | Tab | Complete the slash command you are typing, shown dim after the cursor; the status bar lists the other matches. |
