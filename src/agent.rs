@@ -84,6 +84,11 @@ pub enum AgentEvent<'a> {
     /// Something a crew member did during a delegation (#76): its name and
     /// the event. Consumers tag or nest it; it never changes the main history.
     Crew(&'a str, &'a AgentEvent<'a>),
+    /// A crew member's run starts, on this short task for the screen (#120).
+    /// Shown, never logged: the `delegate` call has it.
+    Task(&'a str),
+    /// The run is over: `done`, `failed` or `stopped` (#120).
+    Stopped(&'static str),
     /// A crew member's whole history when it stops. Logged, never shown.
     Transcript(&'a [Item]),
     /// History was compacted automatically before or during a turn (#112):
@@ -655,6 +660,10 @@ enum Cat {
 struct Delegation {
     /// Who gets the task.
     agent: Cat,
+    /// Always: what they are doing, in three to eight words, for the user's
+    /// screen ("Finding where tool lines are printed"). They don't see it.
+    #[serde(default)]
+    task: String,
     /// socks, mittens: what to find out or change.
     #[serde(default)]
     goal: String,
@@ -769,6 +778,11 @@ async fn delegate<C: ModelClient>(
     let Some(role) = crew.iter().find(|role| role.name == name) else {
         return ToolOutcome::error(format!("{name} is not available"));
     };
+    let task = [&brief.task, &brief.goal, &brief.question, &brief.message]
+        .into_iter()
+        .find(|text| !text.trim().is_empty())
+        .map_or("Reviewing", |text| text.trim())
+        .to_owned();
     let (id, mut request, message) = if brief.follow_up.is_empty() {
         let message = match brief.agent {
             Cat::Socks | Cat::Mittens => format!(
@@ -803,6 +817,7 @@ async fn delegate<C: ModelClient>(
     request.model = role.model.clone().unwrap_or_else(|| parent.model.clone());
     request.max_output_tokens = parent.max_output_tokens;
     let mut tagged = |event: AgentEvent<'_>| events(AgentEvent::Crew(&id, &event));
+    tagged(AgentEvent::Task(&task));
     let mut context = context.clone();
     context.confirmation = context
         .confirmation
@@ -822,6 +837,11 @@ async fn delegate<C: ModelClient>(
     ))
     .await;
     tagged(AgentEvent::Transcript(&request.input));
+    tagged(AgentEvent::Stopped(match &reply {
+        Ok(_) => "done",
+        Err(ApiError::Cancelled) => "stopped",
+        Err(_) => "failed",
+    }));
     kept.borrow_mut().runs.insert(id.clone(), request);
     match reply {
         Ok(reply) => ToolOutcome::Success {

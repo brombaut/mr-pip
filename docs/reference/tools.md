@@ -374,6 +374,21 @@ context; only the report does.
   picked up. `/new` and `/resume` drop every kept history.
 - **A failure** (an API error, out of turns) comes back to Mr. Pip as a plain
   error. Nothing is retried.
+- **Who is working (#120):** on a terminal, while anyone on the crew works, the
+  rows between the spinner and the input box name each run, its task and how
+  long it has been going:
+
+  ```
+    ⠹ delegating… 42.0s
+      socks#1     Finding where tool lines are printed  38s
+      garfield#1  Reviewing the plan                    done · 21s
+  ```
+
+  The task is the `task` Mr. Pip puts in the `delegate` call, follow-ups
+  included (without one, the start of the goal, question or message). A run
+  that ended says `done`, `failed` or `stopped` (Esc). When Mr. Pip carries on,
+  the rows become lines in scrollback. A short screen shows fewer rows and how
+  many more there are; piped output has none.
 - **On screen** the crew member's tool and result lines are nested under the
   delegation and named by run id, e.g. `socks#1: read_file path="src/main.rs"`
   then `socks#1: result: ok (1234 bytes)`. An approval prompt names the run

@@ -853,7 +853,11 @@ pub(crate) fn display_event(
                 model,
                 reason,
             } => Some(format!("route {tier} {model} ({reason})")),
-            AgentEvent::Crew(..) | AgentEvent::Transcript(_) | AgentEvent::Compacted { .. } => None,
+            AgentEvent::Crew(..)
+            | AgentEvent::Task(_)
+            | AgentEvent::Stopped(_)
+            | AgentEvent::Transcript(_)
+            | AgentEvent::Compacted { .. } => None,
         };
         if let Some(line) = line {
             let dim = match &event {
@@ -878,6 +882,8 @@ pub(crate) fn display_event(
         AgentEvent::Request(_)
         | AgentEvent::Response(_)
         | AgentEvent::TextDelta(_)
+        | AgentEvent::Task(_)
+        | AgentEvent::Stopped(_)
         | AgentEvent::Transcript(_)
         | AgentEvent::Route { .. } => Ok(()),
         // Of what a crew member does (#76), only its tool lines show, nested
@@ -895,8 +901,11 @@ pub(crate) fn display_event(
             let mut lines = Vec::new();
             display_event(*inner, style, &mut io::sink(), &mut lines)?;
             let text = String::from_utf8_lossy(&lines).replacen(from, &to, 1);
-            for line in text.lines() {
-                writeln!(errors, "{}{line}", if style.tty { "  " } else { "" })?;
+            // A result's reset comes after its newline: not a line of its own.
+            let reset = style.paint(RESET);
+            for line in text.lines().filter(|line| *line != reset) {
+                let indent = if style.tty { "  " } else { "" };
+                writeln!(errors, "{indent}{line}{reset}")?;
             }
             errors.flush()
         }

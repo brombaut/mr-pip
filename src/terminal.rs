@@ -14,6 +14,7 @@ use crate::render::{
 use crate::session::Session;
 use crate::skills;
 use crate::tools::{Approval, Cancellation, ToolEvent};
+use crate::view::View;
 use serde_json::Value;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -76,6 +77,21 @@ fn release(held: &Held, errors: &mut impl Write) -> io::Result<()> {
         }
         None => Ok(()),
     }
+}
+
+/// Erases the live region, if it is on screen: what prints next takes its
+/// place and the next tick redraws it below.
+fn wipe(
+    spinner: &Cell<(bool, &'static str)>,
+    live_rows: &Cell<usize>,
+    errors: &mut impl Write,
+) -> io::Result<()> {
+    let (shown, label) = spinner.get();
+    if shown {
+        spinner.set((false, label));
+        write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
+    }
+    Ok(())
 }
 
 /// Status bar hints (#53), by what keys do right now.
@@ -155,9 +171,15 @@ fn edit(editor: &mut Editor, key: Key) -> Edit {
     editor.key(key)
 }
 
+/// The most rows the view may take: what the rest of the live region leaves
+/// on a short screen, half of a tall one.
+fn view_limit() -> usize {
+    height().saturating_sub(10).min(height() / 2)
+}
+
 /// The chat input box (#53): a rule, the wrapped prompt line, a rule, the bar.
-/// `above` is a row over the box (the spinner while a turn runs; none when
-/// empty) and `hint` what the bar says when no command is being completed.
+/// `above` is the rows over the box (the spinner and the crew while a turn
+/// runs; none when empty) and `hint` what the bar says when no command is being completed.
 fn draw_box(
     editor: &mut Editor,
     output: &mut impl Write,
@@ -533,6 +555,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
         // The reply being received, drawn as it arrives (#62).
         let stream = RefCell::new(ReplyStream::default());
         let held = Held::default();
+        let view = RefCell::new(View::default());
         let turn = {
             // Events (while the turn is polled) and prompts (while it waits on an
             // answer) take turns writing; neither borrow outlives its statement.
@@ -540,7 +563,19 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             let mut events = |event: AgentEvent<'_>, stats: &Stats| {
                 items.borrow_mut()[1] = stats.brief(window);
                 let (output, errors) = &mut *terminal.borrow_mut();
-                let (shown, _) = spinner.get();
+                // The crew's rows (#120) stay until the next thing Mr. Pip does.
+                if style.tty {
+                    view.borrow_mut().event(&event);
+                    if let AgentEvent::Request(_) = event {
+                        let lines = view.borrow_mut().settle(style, width());
+                        if !lines.is_empty() {
+                            wipe(&spinner, &live_rows, errors)?;
+                            release(&held, errors)?;
+                            write!(errors, "{lines}")?;
+                            errors.flush()?;
+                        }
+                    }
+                }
                 // Reply text: only what the stream has not drawn yet.
                 let text = match &event {
                     AgentEvent::Request(_) => {
@@ -556,10 +591,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 if let Some(text) = text {
                     // An empty delta leaves the spinner alone: no flicker per token.
                     if !text.is_empty() {
-                        if shown {
-                            spinner.set((false, spinner.get().1));
-                            write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
-                        }
+                        wipe(&spinner, &live_rows, errors)?;
                         release(&held, errors)?;
                         write!(output, "{text}")?;
                         output.flush()?;
@@ -567,9 +599,9 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     return Ok(());
                 }
                 match &event {
-                    AgentEvent::Request(_) => spinner.set((shown, "thinking")),
+                    AgentEvent::Request(_) => spinner.set((spinner.get().0, "thinking")),
                     AgentEvent::Tool(ToolEvent::Requested(call)) => {
-                        spinner.set((shown, running_label(&call.name)));
+                        spinner.set((spinner.get().0, running_label(&call.name)));
                     }
                     _ => {}
                 }
@@ -586,9 +618,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     AgentEvent::Crew(_, inner) => !matches!(inner, AgentEvent::Tool(_)),
                     event => silent(event) && !matches!(event, AgentEvent::TextDelta(_)),
                 };
-                if shown && !quiet {
-                    spinner.set((false, spinner.get().1));
-                    write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
+                if !quiet {
+                    wipe(&spinner, &live_rows, errors)?;
                 }
                 if quiet {
                     return display_event(event, style, *output, *errors);
@@ -641,6 +672,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     started.elapsed().as_secs_f32(),
                     style.paint(RESET),
                 );
+                let mut above = vec![line];
+                above.extend(view.borrow().rows(style, width(), view_limit()));
                 let hint = match queued {
                     0 => BUSY_HINT.to_owned(),
                     // Short enough to fit a narrow bar, which drops a hint that doesn't.
@@ -652,7 +685,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     style,
                     &prompt,
                     &items.borrow(),
-                    (&line, &hint),
+                    (&above.join("\n"), &hint),
                 )?;
                 live_rows.set(editor.box_row());
                 spinner.set((true, label));
@@ -689,10 +722,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                                 && !line.trim().is_empty()
                             {
                                 let (_, errors) = &mut *terminal.borrow_mut();
-                                if spinner.get().0 {
-                                    spinner.set((false, spinner.get().1));
-                                    write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
-                                }
+                                wipe(&spinner, &live_rows, errors)?;
                                 release(&held, errors)?;
                                 let text = display_text(&line).replace('\n', "\n          ");
                                 writeln!(errors, "{}  queued: {text}{}", style.paint(DIM), style.paint(RESET))?;
@@ -715,10 +745,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         frame += 1;
                         // A tool running a while shows what it is running.
                         if held.borrow().as_ref().is_some_and(|(at, _, _)| at.elapsed() > HOLD) {
-                            if spinner.get().0 {
-                                spinner.set((false, spinner.get().1));
-                                write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
-                            }
+                            wipe(&spinner, &live_rows, errors)?;
                             release(&held, errors)?;
                         }
                         draw_live(&mut editor, errors, frame, queue.len())?;
@@ -753,10 +780,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         // edit_file and bash write those files unasked.
                         if let Some(flag) = auto.filter(|_| flagged.is_none()) {
                             let (_, errors) = &mut *terminal.borrow_mut();
-                            if spinner.get().0 {
-                                spinner.set((false, spinner.get().1));
-                                write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
-                            }
+                            wipe(&spinner, &live_rows, errors)?;
                             release(&held, errors)?;
                             let text = prompt_text(&prompt.action, style.color);
                             let shown = text.rsplit_once('\n').map_or(&*text, |(head, _)| head);
@@ -775,10 +799,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         }
                         {
                             let (_, errors) = &mut *terminal.borrow_mut();
-                            if spinner.get().0 {
-                                spinner.set((false, spinner.get().1));
-                                write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
-                            }
+                            wipe(&spinner, &live_rows, errors)?;
                             release(&held, errors)?;
                             if discarded > 0 {
                                 writeln!(errors, "(discarded {discarded} line(s) typed before this prompt)")?;
@@ -879,6 +900,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             write!(errors, "{}{CLEAR_LIVE}", up(live_rows.get()))?;
         }
         release(&held, errors)?;
+        write!(errors, "{}", view.borrow_mut().settle(style, width()))?;
         let response = match outcome {
             Outcome::Cancelled { kept } => {
                 // The message goes back in the input line, replacing anything typed meanwhile.

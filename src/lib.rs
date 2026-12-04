@@ -19,6 +19,7 @@ pub mod session;
 pub mod skills;
 pub mod terminal;
 pub mod tools;
+mod view;
 pub mod web_fetch;
 pub mod web_search;
 mod workspace;
