@@ -411,12 +411,13 @@ impl Stats {
     }
 
     /// The status bar's share (#53): the session's cost (#84), first so a
-    /// narrow terminal cuts the other numbers, its tokens and, with a
-    /// `context_window`, how full the latest request left it.
+    /// narrow terminal cuts the other numbers, its tokens in and out (#126) and,
+    /// with a `context_window`, how full the latest request left it.
     pub fn brief(&self, window: Option<u64>) -> String {
-        let total: u64 = self.models.values().map(|t| t.input + t.output).sum();
+        let sum = |count: fn(&Tokens) -> u64| self.models.values().map(count).sum::<u64>();
         let mut parts: Vec<String> = self.total_spend().brief().into_iter().collect();
-        parts.push(format!("{total} tokens"));
+        parts.push(format!("{} in", sum(|tokens| tokens.input)));
+        parts.push(format!("{} out", sum(|tokens| tokens.output)));
         if let Some(window) = window.filter(|window| *window > 0 && self.last > 0) {
             parts.push(format!("{}% context", self.last * 100 / window));
         }
@@ -2277,7 +2278,7 @@ mod tests {
         };
         let prices: Prices = vec![("cheap".into(), [1.0, 1.0, 1.0, 1.0])];
         let mut stats = Stats::new(prices.clone());
-        assert_eq!(stats.brief(None), "0 tokens");
+        assert_eq!(stats.brief(None), "0 in · 0 out");
         let exact = reply(
             "big",
             json!({"input_tokens": 10, "output_tokens": 10, "cost": 0.25}),
@@ -2289,17 +2290,20 @@ mod tests {
                 exact: true
             })
         );
-        assert_eq!(stats.brief(Some(100)), "$0.25 · 20 tokens · 10% context");
+        assert_eq!(
+            stats.brief(Some(100)),
+            "$0.25 · 10 in · 10 out · 10% context"
+        );
         // A crew member on another model, priced by settings.
         let crew = reply(
             "cheap-1",
             json!({"input_tokens": 500_000, "output_tokens": 0}),
         );
         stats.record(&AgentEvent::Crew("socks", &AgentEvent::Response(&crew)));
-        assert_eq!(stats.brief(None), "~$0.75 · 500020 tokens");
+        assert_eq!(stats.brief(None), "~$0.75 · 500010 in · 10 out");
         let unknown = reply("mystery", json!({"input_tokens": 1, "output_tokens": 1}));
         assert_eq!(stats.record(&AgentEvent::Response(&unknown)), None);
-        assert_eq!(stats.brief(None), "~$0.75+ · 500022 tokens");
+        assert_eq!(stats.brief(None), "~$0.75+ · 500011 in · 11 out");
         let text = stats.usage(None);
         for line in [
             "  big      1 request, 10 in, 10 out, $0.25",
@@ -2312,7 +2316,7 @@ mod tests {
         }
         // /new starts over but keeps the prices.
         let mut fresh = stats.fresh();
-        assert_eq!(fresh.brief(None), "0 tokens");
+        assert_eq!(fresh.brief(None), "0 in · 0 out");
         assert!(fresh.record(&AgentEvent::Response(&crew)).is_some());
         // A resume restores logged costs (not today's prices) and adds live ones.
         let mut resumed = Stats::resumed(
@@ -2325,9 +2329,9 @@ mod tests {
                 }),
             )],
         );
-        assert_eq!(resumed.brief(None), "$0.0040 · 0 tokens");
+        assert_eq!(resumed.brief(None), "$0.0040 · 0 in · 0 out");
         resumed.record(&AgentEvent::Response(&exact));
-        assert_eq!(resumed.brief(None), "$0.25 · 20 tokens");
+        assert_eq!(resumed.brief(None), "$0.25 · 10 in · 10 out");
         assert!(
             resumed
                 .usage(None)
@@ -2503,7 +2507,7 @@ mod tests {
         );
         assert_eq!(rows[4][..5], ["cheshire", "same", "as", "Pip", "none"]);
         // The session's cost is the members' added up, each request once.
-        assert_eq!(stats.brief(None), "~$1.25 · 1000015 tokens");
+        assert_eq!(stats.brief(None), "~$1.25 · 1000010 in · 5 out");
         assert!(stats.fresh().crew(&agent).contains("socks"));
     }
 
@@ -2519,7 +2523,7 @@ mod tests {
         };
         stats.record(&AgentEvent::Response(&reply));
         let brief = stats.brief(Some(100_000));
-        assert_eq!(brief, "$0.23 · 12450 tokens · 12% context");
+        assert_eq!(brief, "$0.23 · 12000 in · 450 out · 12% context");
         let bar = crate::render::status_bar(
             crate::render::Style::detect(false),
             &["m".into(), brief],

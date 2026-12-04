@@ -19,7 +19,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   (the bottom rule and bar move down); after Enter only the plain
   `> message` line stays. A dim two-line status bar sits under the input box, the
   spinner and approval questions: model, workspace (or `tools off`) and session
-  id on the first line; the session's [cost](#session-cost-84), tokens and, with
+  id on the first line; the session's [cost](#session-cost-84), tokens in and out (#126) and, with
   `context_window` set, how full the context is on the second, plus a hint for the keys that work right now. It's redrawn in place (and on resize) rather than printed, so
   scrollback only holds the conversation (#53). `NO_COLOR` (or `TERM=dumb`)
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output

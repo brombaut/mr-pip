@@ -17,8 +17,8 @@ struct Run {
     id: String,
     task: String,
     started: Instant,
-    /// Input and output tokens of this run's requests so far (#120).
-    tokens: u64,
+    /// (input, output) tokens of this run's requests so far (#120, #126).
+    tokens: (u64, u64),
     /// Characters of the reply arriving now, until its usage is known.
     arriving: usize,
     /// How it ended (`done`, `failed`, `stopped`) and how long it took.
@@ -68,7 +68,7 @@ impl View {
                 id: (*id).to_owned(),
                 task: one_line(task),
                 started: Instant::now(),
-                tokens: 0,
+                tokens: (0, 0),
                 arriving: 0,
                 ended: None,
             }),
@@ -76,7 +76,8 @@ impl View {
             AgentEvent::UnseenDelta(chars) => self.arriving(id, *chars),
             AgentEvent::Response(reply) => {
                 if let Some(run) = self.running(id) {
-                    run.tokens += reply.usage.input_tokens + reply.usage.output_tokens;
+                    run.tokens.0 += reply.usage.input_tokens;
+                    run.tokens.1 += reply.usage.output_tokens;
                     run.arriving = 0;
                 }
             }
@@ -333,7 +334,7 @@ pub(crate) fn queued_rows(
         .collect()
 }
 
-/// `socks#1  Finding the tool lines  38s · 12.4k tokens`, in columns.
+/// `socks#1  Finding the tool lines  38s · 12.1k in · 320 out`, in columns.
 fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
     let longest = |text: fn(&Run) -> &str| {
         let lengths = crew.iter().map(|run| text(run).chars().count());
@@ -350,14 +351,20 @@ fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
     let counted: Vec<String> = crew
         .iter()
         .zip(&times)
-        // `~` while a reply arrives: about 4 characters a token, as in `/context`.
-        .map(
-            |(run, time)| match (run.tokens, run.arriving.div_ceil(4) as u64) {
-                (0, 0) => time.clone(),
-                (tokens, 0) => format!("{time} · {} tokens", short_count(tokens)),
-                (tokens, more) => format!("{time} · ~{} tokens", short_count(tokens + more)),
-            },
-        )
+        .map(|(run, time)| {
+            let ((input, output), mut text) = (run.tokens, time.clone());
+            // Not known until the first reply ends.
+            if input > 0 {
+                text += &format!(" · {} in", short_count(input));
+            }
+            // `~` while a reply arrives: about 4 characters a token, as in `/context`.
+            match run.arriving.div_ceil(4) as u64 {
+                0 if run.tokens == (0, 0) => {}
+                0 => text += &format!(" · {} out", short_count(output)),
+                more => text += &format!(" · ~{} out", short_count(output + more)),
+            }
+            text
+        })
         .collect();
     // On a narrow terminal the tokens give way first, then the task: who is
     // working and whether they are done matter more.
@@ -559,6 +566,9 @@ mod tests {
                 "    garfield#1  Reviewing the plan   done · 0s",
             ]
         );
+        // Before the first reply ends only the output can be estimated.
+        crew(&mut view, "socks#1", AgentEvent::UnseenDelta(40));
+        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · ~10 out"));
         // Each reply adds its tokens, on the row of whoever is working.
         let reply: crate::api::Response = serde_json::from_value(serde_json::json!({
             "id": "r", "model": "m", "status": "completed", "output": [],
@@ -571,7 +581,7 @@ mod tests {
         assert_eq!(
             view.rows(plain, 80, 10),
             [
-                "    socks#1     Finding the \u{fffd} lines  0s · 12.4k tokens",
+                "    socks#1     Finding the \u{fffd} lines  0s · 12.0k in · 460 out",
                 "    garfield#1  Reviewing the plan   done · 0s",
             ]
         );
@@ -582,9 +592,12 @@ mod tests {
             "socks#1",
             AgentEvent::TextDelta(&"é".repeat(100)),
         );
-        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · ~12.5k tokens"));
+        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 12.0k in · ~560 out"));
         crew(&mut view, "socks#1", AgentEvent::Response(&reply));
-        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 18.6k tokens"));
+        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 18.0k in · 690 out"));
+        // Too narrow for both, the tokens go before the task.
+        assert!(view.rows(plain, 50, 10)[0].contains("Finding the \u{fffd} lines"));
+        assert!(!view.rows(plain, 50, 10)[0].contains(" in"));
         assert_eq!(short_count(999), "999");
         assert_eq!(short_count(999_999), "999.9k");
         assert_eq!(short_count(1_250_000), "1.2M");
