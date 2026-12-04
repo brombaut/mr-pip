@@ -597,33 +597,12 @@ impl Stats {
         lines.join("\n")
     }
 
-    /// `/crew` (#105): a row per member with its model, tools and live share.
+    /// `/crew` (#105): a row per member with its job, model, tools and live share.
     fn crew<C: ModelClient>(&self, agent: &Agent<C>) -> String {
-        fn reach<'a>(tools: impl Iterator<Item = &'a ToolDefinition>) -> &'static str {
-            let names: Vec<&str> = tools.map(|tool| tool.name.as_str()).collect();
-            match names {
-                _ if names.is_empty() => "none",
-                _ if names.iter().any(|name| WRITERS.contains(name)) => "read+write",
-                _ => "read-only",
-            }
-        }
-        let mut members = vec![(
-            "pip",
-            agent.model().to_owned(),
-            reach(agent.tool_definitions()),
-        )];
-        for role in agent.crew() {
-            members.push((
-                role.name,
-                role.model.clone().unwrap_or_else(|| "same as Pip".into()),
-                role.registry
-                    .as_ref()
-                    .map_or("none", |registry| reach(registry.definitions())),
-            ));
-        }
         let mut rows = vec![
             [
                 "member",
+                "job",
                 "model",
                 "tools",
                 "delegations",
@@ -635,11 +614,12 @@ impl Stats {
             ]
             .map(String::from),
         ];
-        for (name, model, tools) in members {
+        for (name, model, tools) in members(agent) {
             let member = self.crew.get(name).copied().unwrap_or_default();
             let tokens = member.tokens;
             rows.push([
                 name.to_owned(),
+                job(name).to_owned(),
                 model,
                 tools.to_owned(),
                 if name == "pip" {
@@ -656,20 +636,7 @@ impl Stats {
                 member.spend.brief().unwrap_or_else(|| "-".into()),
             ]);
         }
-        let widths: Vec<usize> = (0..rows[0].len())
-            .map(|column| rows.iter().map(|row| row[column].len()).max().unwrap_or(0))
-            .collect();
-        let mut lines: Vec<String> = rows
-            .iter()
-            .map(|row| {
-                let cells: Vec<String> = row
-                    .iter()
-                    .zip(&widths)
-                    .map(|(cell, width)| format!("{cell:<width$}"))
-                    .collect();
-                cells.join("  ").trim_end().to_owned()
-            })
-            .collect();
+        let mut lines = table(&rows);
         if agent.crew().is_empty() {
             lines.push("no crew: delegation needs tools".into());
         }
@@ -814,6 +781,63 @@ pub(crate) const COMPACT_NOTE: &str = include_str!("../prompts/compact-note.md")
 const SYSTEM: &str = include_str!("../prompts/system.md").trim_ascii_end();
 
 const SYSTEM_TOOLS: &str = include_str!("../prompts/system-tools.md").trim_ascii_end();
+
+/// What each member is for, in a few words the user sees (#118).
+fn job(name: &str) -> &'static str {
+    match name {
+        "pip" => "Coordinates the work",
+        "socks" => "Explores the codebase",
+        "mittens" => "Makes and tests changes",
+        "garfield" => "Reviews plans and diffs",
+        "cheshire" => "Advises on tough decisions",
+        _ => "",
+    }
+}
+
+/// Pip, then the crew: name, model and what their tools can do.
+fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'static str)> {
+    fn reach<'a>(tools: impl Iterator<Item = &'a ToolDefinition>) -> &'static str {
+        let names: Vec<&str> = tools.map(|tool| tool.name.as_str()).collect();
+        match names {
+            _ if names.is_empty() => "none",
+            _ if names.iter().any(|name| WRITERS.contains(name)) => "read+write",
+            _ => "read-only",
+        }
+    }
+    let mut members = vec![(
+        "pip",
+        agent.model().to_owned(),
+        reach(agent.tool_definitions()),
+    )];
+    for role in agent.crew() {
+        members.push((
+            role.name,
+            role.model.clone().unwrap_or_else(|| "same as Pip".into()),
+            role.registry
+                .as_ref()
+                .map_or("none", |registry| reach(registry.definitions())),
+        ));
+    }
+    members
+}
+
+/// Rows with their cells lined up in columns.
+fn table<const N: usize>(rows: &[[String; N]]) -> Vec<String> {
+    let widths: [usize; N] = std::array::from_fn(|column| {
+        let cells = rows.iter().map(|row| row[column].chars().count());
+        cells.max().unwrap_or(0)
+    });
+    rows.iter()
+        .map(|row| {
+            let cells: Vec<String> = row
+                .iter()
+                .zip(widths)
+                .map(|(cell, width)| format!("{cell:<width$}"))
+                .collect();
+            cells.join("  ").trim_end().to_owned()
+        })
+        .collect()
+}
 
 /// A crew member's system prompt (#76): its role file and where it works.
 pub fn crew_prompt(name: &str, workspace: &Path, today: &str) -> String {
@@ -1413,7 +1437,7 @@ const HELP: &str = "\
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
 /context           show what fills the context window, by source (estimated)
-/crew              show each crew member's model, tools, delegations, tokens and cost
+/crew              show each crew member's job, model, tools, delegations, tokens and cost
 /tools             show the tools, their limits and this session's calls
 /memory            browse the instruction files loaded as memory (n: just the notes)
 /skill [name] [task]  browse skills, or send one's instructions with a task
@@ -2468,17 +2492,34 @@ mod tests {
         let text = stats.crew(&agent);
         let rows: Vec<Vec<&str>> = text
             .lines()
-            .map(|l| l.split_whitespace().collect())
+            .map(|l| {
+                l.split("  ")
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .collect()
+            })
             .collect();
-        assert_eq!(rows[0][0], "member", "{text}");
+        assert_eq!(rows[0][..2], ["member", "job"], "{text}");
         assert_eq!(
             rows[1],
-            ["pip", "big", "none", "-", "1", "10", "-", "5", "$0.25"]
+            [
+                "pip",
+                "Coordinates the work",
+                "big",
+                "none",
+                "-",
+                "1",
+                "10",
+                "-",
+                "5",
+                "$0.25"
+            ]
         );
         assert_eq!(
             rows[2],
             [
                 "socks",
+                "Explores the codebase",
                 "cheap-1",
                 "read-only",
                 "2",
@@ -2493,9 +2534,8 @@ mod tests {
             rows[3],
             [
                 "mittens",
-                "same",
-                "as",
-                "Pip",
+                "Makes and tests changes",
+                "same as Pip",
                 "read+write",
                 "0",
                 "0",
@@ -2505,7 +2545,15 @@ mod tests {
                 "-"
             ]
         );
-        assert_eq!(rows[4][..5], ["cheshire", "same", "as", "Pip", "none"]);
+        assert_eq!(
+            rows[4][..4],
+            [
+                "cheshire",
+                "Advises on tough decisions",
+                "same as Pip",
+                "none"
+            ]
+        );
         // The session's cost is the members' added up, each request once.
         assert_eq!(stats.brief(None), "~$1.25 · 1000010 in · 5 out");
         assert!(stats.fresh().crew(&agent).contains("socks"));
