@@ -17,6 +17,8 @@ struct Run {
     id: String,
     task: String,
     started: Instant,
+    /// Input and output tokens of this run's requests so far (#120).
+    tokens: u64,
     /// How it ended (`done`, `failed`, `stopped`) and how long it took.
     ended: Option<(&'static str, Duration)>,
 }
@@ -25,6 +27,8 @@ struct Run {
 const DONE_SHOWN: usize = 3;
 /// How many of Mr. Pip's calls show while he works (#119).
 const RECENT_SHOWN: usize = 3;
+/// Columns of a crew member's task that matter more than the token count.
+const TASK_ROOM: usize = 20;
 
 #[derive(Default)]
 pub(crate) struct View {
@@ -62,16 +66,26 @@ impl View {
                 id: (*id).to_owned(),
                 task: one_line(task),
                 started: Instant::now(),
+                tokens: 0,
                 ended: None,
             }),
+            AgentEvent::Response(reply) => {
+                if let Some(run) = self.running(id) {
+                    run.tokens += reply.usage.input_tokens + reply.usage.output_tokens;
+                }
+            }
             AgentEvent::Stopped(how) => {
-                let running = |run: &&mut Run| run.id == *id && run.ended.is_none();
-                if let Some(run) = self.crew.iter_mut().find(running) {
+                if let Some(run) = self.running(id) {
                     run.ended = Some((how, run.started.elapsed()));
                 }
             }
             _ => {}
         }
+    }
+
+    fn running(&mut self, id: &str) -> Option<&mut Run> {
+        let mut runs = self.crew.iter_mut();
+        runs.find(|run| run.id == id && run.ended.is_none())
     }
 
     /// A tool call or result (a crew member's too) while the detail is hidden
@@ -281,25 +295,39 @@ impl View {
     }
 }
 
-/// `socks#1  Finding the tool lines  38s`, in columns.
+/// `socks#1  Finding the tool lines  38s · 12.4k tokens`, in columns.
 fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
     let longest = |text: fn(&Run) -> &str| {
         let lengths = crew.iter().map(|run| text(run).chars().count());
         lengths.max().unwrap_or(0)
     };
     let names = longest(|run| &run.id);
-    let times: Vec<String> = crew
+    let mut times: Vec<String> = crew
         .iter()
         .map(|run| match run.ended {
             Some((how, took)) => format!("{how} · {}", seconds(took)),
             None => seconds(run.started.elapsed()),
         })
         .collect();
-    let time = times.iter().map(|time| time.chars().count()).max();
-    // The task gives way first: who is working and whether they are done
-    // matter more on a narrow terminal.
-    let room = width.saturating_sub(indent.chars().count() + names + 4 + time.unwrap_or(0));
-    let tasks = longest(|run| &run.task).min(room);
+    let counted: Vec<String> = crew
+        .iter()
+        .zip(&times)
+        .map(|(run, time)| match run.tokens {
+            0 => time.clone(),
+            tokens => format!("{time} · {} tokens", short_count(tokens)),
+        })
+        .collect();
+    // On a narrow terminal the tokens give way first, then the task: who is
+    // working and whether they are done matter more.
+    let room = |times: &[String]| {
+        let time = times.iter().map(|time| time.chars().count()).max();
+        width.saturating_sub(indent.chars().count() + names + 4 + time.unwrap_or(0))
+    };
+    let task = longest(|run| &run.task);
+    if room(&counted) >= task.min(TASK_ROOM) {
+        times = counted;
+    }
+    let tasks = task.min(room(&times));
     crew.iter()
         .zip(times)
         .map(|(run, time)| {
@@ -318,6 +346,15 @@ fn short(call: &ToolCall) -> io::Result<String> {
     display_event(event, Style::default(), &mut io::sink(), &mut line)?;
     let line = String::from_utf8_lossy(&line);
     Ok(one_line(line.trim_start_matches("tool: ")))
+}
+
+/// `950`, `12.4k`, `1.2M`.
+fn short_count(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{}.{}k", count / 1_000, count % 1_000 / 100),
+        _ => format!("{}.{}M", count / 1_000_000, count % 1_000_000 / 100_000),
+    }
 }
 
 fn seconds(time: Duration) -> String {
@@ -467,6 +504,25 @@ mod tests {
                 "    garfield#1  Reviewing the plan   done · 0s",
             ]
         );
+        // Each reply adds its tokens, on the row of whoever is working.
+        let reply: crate::api::Response = serde_json::from_value(serde_json::json!({
+            "id": "r", "model": "m", "status": "completed", "output": [],
+            "usage": {"input_tokens": 6000, "output_tokens": 230}
+        }))
+        .unwrap();
+        for id in ["socks#1", "socks#1", "garfield#1"] {
+            crew(&mut view, id, AgentEvent::Response(&reply));
+        }
+        assert_eq!(
+            view.rows(plain, 80, 10),
+            [
+                "    socks#1     Finding the \u{fffd} lines  0s · 12.4k tokens",
+                "    garfield#1  Reviewing the plan   done · 0s",
+            ]
+        );
+        assert_eq!(short_count(999), "999");
+        assert_eq!(short_count(999_999), "999.9k");
+        assert_eq!(short_count(1_250_000), "1.2M");
         for width in 0..60 {
             let rows = view.rows(plain, width, 10);
             assert!(rows.iter().all(|row| row.chars().count() <= width));

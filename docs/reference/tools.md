@@ -352,7 +352,7 @@ under the active goal while they work:
   Goals
     ✓ Find where tool lines are printed
     ● Quieter terminal output
-        socks#1  Finding where tool lines are printed  38s
+        socks#1  Finding where tool lines are printed  38s · 12.4k tokens
     ○ Update the docs
 ```
 
@@ -409,14 +409,17 @@ context; only the report does.
 
   ```
     ⠹ delegating… 42.0s · esc to cancel
-      socks#1     Finding where tool lines are printed  38s
-      garfield#1  Reviewing the plan                    done · 21s
+      socks#1     Finding where tool lines are printed  38s · 12.4k tokens
+      garfield#1  Reviewing the plan                    done · 21s · 8.1k tokens
   ```
 
   With [goals](#the-goals-goals-123) set, they hang under the active one. The task is the `task` Mr. Pip puts in the `delegate` call, follow-ups
   included (without one, the start of the goal, question or message). A run
   that ended says `done`, `failed` or `stopped` (Esc). When Mr. Pip carries on,
-  the rows become lines in scrollback. A short screen shows fewer rows and how
+  the rows become lines in scrollback. The tokens are the input and output of
+  all that run's requests, as the provider reports them, so they go up with each
+  reply the crew member gets; a follow-up starts from zero. A narrow terminal
+  drops them before it cuts the task. A short screen shows fewer rows and how
   many more there are; piped output has none.
 - **Their calls** don't print on a terminal unless [the detail is on](chat.md#tool-activity-on-screen-70)
   (#119). Then, and in piped output, the crew member's tool and result lines are nested under the
