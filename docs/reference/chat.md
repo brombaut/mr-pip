@@ -8,7 +8,9 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   (on a terminal, the prompt is `>` and replies get an orange `●` gutter instead, see below).
   Blank lines are ignored. Piped input is one line per turn; on a terminal a message can span lines (below).
 - On a terminal (stdin, stdout and stderr all TTYs), mrpip opens with Pip, the
-  orange tabby, next to the version, model, workspace and session id. While a
+  orange tabby, next to the version, model, workspace and session id. Under him is
+  the crew (#128), Pip first: each one's model, tools and job, as in `/crew` but
+  without the session's numbers; with tools off there is no crew to show. While a
   request or tool runs, a spinner on stderr shows what's happening and the elapsed
   time. Messages are separated by blank lines; each reply starts with an orange
   `●` and its lines are indented beside it, and tool lines (summed up unless [the detail is on](#tool-activity-on-screen-70)) hang dim under the turn
@@ -90,7 +92,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | Command | Does |
   |---|---|
   | `/help` | list the commands |
-  | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on); on a terminal it clears the screen and redraws the banner |
+  | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on); on a terminal it clears the screen and redraws the banner and the crew |
   | `/resume [id\|last]` | switch to a saved session, with the same checks as `--resume` |
   | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
   | `/model [id]` | show the model and the provider's model list (`*` marks the current one), or switch it from the next request on. The list comes from `GET {base_url}/models` each time; it's what the provider offers, not necessarily what your account can use (Zen lists models that answer 403 when your workspace hasn't enabled them). If the provider has no list, you get the model and a note. `/model <id>` doesn't check the ID against the list (model settings are checked at startup: see [setup](setup.md#model-ids-are-checked-at-startup-111)). With the [router](setup.md#the-strongweak-router-85) on, `/model` also shows its last pick, and takes `auto`, `strong` or `weak` |

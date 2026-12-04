@@ -18,7 +18,7 @@ use mr_pip::{
     responses::ResponsesClient,
     session::{self, Session},
     skills::register_skill,
-    terminal::{ChatOptions, run_chat_with_prompts},
+    terminal::{ChatOptions, roster, run_chat_with_prompts},
     tools::{Cancellation, ToolContext, ToolRegistry},
     web_fetch::register_web_fetch,
     web_search::register_web_search,
@@ -486,6 +486,10 @@ async fn run_chat<C: ModelClient>(
     } else {
         (None, spawn_input(io::BufReader::new(io::stdin()))?)
     };
+    if style.tty {
+        let mut screen = Padded::new(io::stderr(), true, style.color);
+        write!(screen, "{}", roster(&agent, style))?;
+    }
     // Before the first turn, not on the first request that uses a bad ID (#111).
     let router = agent.router().is_some();
     if let Some(warning) = chat::check_models(&agent, &file, &chat::model_keys(router)).await {

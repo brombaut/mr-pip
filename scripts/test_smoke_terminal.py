@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -90,6 +91,21 @@ class SmokeTerminalTests(unittest.TestCase):
             pty.expect("cancelled;")
             self.assertNotIn("queued:", pty.text()[pty.text().rindex("cancelled;"):])
             self.assertEqual(len(requests), 1)
+
+    def test_the_start_screen_shows_the_crew_once_and_again_after_clear(self):
+        row = r"mittens +same as Pip +read\+write +Makes and tests changes"
+        with terminal([reply("NEVER")]) as (pty, _):
+            pty.expect("/help for commands")
+            self.assertRegex(pty.text(), r"pip +smoke-model +read-only +Coordinates the work")
+            self.assertEqual(len(re.findall(row, pty.text())), 1)
+            self.assertNotIn("delegations", pty.text())
+            before = len(pty.text())
+            pty.send("/clear\r")
+            pty.expect("Advises on tough decisions", before)
+            self.assertEqual(len(re.findall(row, pty.text())), 2)
+        with terminal([reply("NEVER")], ["--no-tools"]) as (pty, _):
+            pty.expect("/help for commands")
+            self.assertNotIn("Coordinates the work", pty.text())
 
     def test_esc_at_an_approval_prompt_stops_the_turn(self):
         replies = [calls(("delegate", MITTENS)), calls(("bash", {"command": "touch ran"})), reply("NEVER")]

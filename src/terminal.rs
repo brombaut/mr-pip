@@ -63,6 +63,21 @@ fn fresh_banner(info: &[String], session: Option<&str>) -> Vec<String> {
     info.iter().map(line).collect()
 }
 
+/// The crew under the banner (#128), a dim row each and a blank line after;
+/// nothing without a crew.
+pub fn roster<C: ModelClient>(agent: &Agent<C>, style: Style) -> String {
+    let (dim, reset) = (style.paint(DIM), style.paint(RESET));
+    let rows: String = chat::roster(agent)
+        .iter()
+        .map(|row| clip(&display_text(&format!("  {row}")), width()))
+        .map(|row| format!("{dim}{row}{reset}\n"))
+        .collect();
+    match rows.is_empty() {
+        true => rows,
+        false => rows + "\n",
+    }
+}
+
 /// How long a tool's line is held back (#94) before it prints anyway.
 const HOLD: Duration = Duration::from_millis(300);
 
@@ -548,7 +563,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     Ok(_) if new && !options.banner.is_empty() => {
                         let info =
                             fresh_banner(&options.banner, session.as_ref().map(|s| s.id.as_str()));
-                        format!("{CLEAR_SCREEN}{}", banner(style.color, &info).trim_end())
+                        let screen = banner(style.color, &info) + "\n" + &roster(agent, style);
+                        format!("{CLEAR_SCREEN}{}", screen.trim_end())
                     }
                     Ok(text) if help => help_text(style, &text),
                     Ok(text) => display_text(&text),

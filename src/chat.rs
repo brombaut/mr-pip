@@ -821,6 +821,19 @@ fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'sta
     members
 }
 
+/// Who is on the crew, for the start screen (#128): `/crew` without the
+/// session's numbers. Empty without a crew. What a narrow screen can lose is last.
+pub(crate) fn roster<C: ModelClient>(agent: &Agent<C>) -> Vec<String> {
+    if agent.crew().is_empty() {
+        return Vec::new();
+    }
+    let rows: Vec<_> = members(agent)
+        .into_iter()
+        .map(|(name, model, tools)| [name.into(), model, tools.into(), job(name).into()])
+        .collect();
+    table(&rows)
+}
+
 /// Rows with their cells lined up in columns.
 fn table<const N: usize>(rows: &[[String; N]]) -> Vec<String> {
     let widths: [usize; N] = std::array::from_fn(|column| {
@@ -2557,6 +2570,18 @@ mod tests {
         // The session's cost is the members' added up, each request once.
         assert_eq!(stats.brief(None), "~$1.25 · 1000010 in · 5 out");
         assert!(stats.fresh().crew(&agent).contains("socks"));
+        // The start screen's version (#128) has no session numbers.
+        assert_eq!(
+            roster(&agent),
+            [
+                "pip       big          none        Coordinates the work",
+                "socks     cheap-1      read-only   Explores the codebase",
+                "mittens   same as Pip  read+write  Makes and tests changes",
+                "cheshire  same as Pip  none        Advises on tough decisions",
+            ]
+        );
+        agent.set_crew(Vec::new());
+        assert!(roster(&agent).is_empty());
     }
 
     #[test]

@@ -99,9 +99,9 @@ class Pty:
         """Everything shown so far, escape sequences stripped."""
         return ANSI.sub(b"", self.raw).decode(errors="replace")
 
-    def expect(self, needle):
-        """Read until `needle` is on screen; AssertionError at the deadline."""
-        while needle not in self.text():
+    def expect(self, needle, after=0):
+        """Read until `needle` is shown past `after` characters; AssertionError at the deadline."""
+        while needle not in self.text()[after:]:
             left = self.deadline - time.monotonic()
             if left <= 0 or not select.select([self.master], [], [], left)[0]:
                 raise AssertionError(f"timed out waiting for {needle!r}")
