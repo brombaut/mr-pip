@@ -417,8 +417,11 @@ context; only the report does.
   included (without one, the start of the goal, question or message). A run
   that ended says `done`, `failed` or `stopped` (Esc). When Mr. Pip carries on,
   the rows become lines in scrollback. The tokens are the input and output of
-  all that run's requests, as the provider reports them, so they go up with each
-  reply the crew member gets; a follow-up starts from zero. A narrow terminal
+  all that run's requests, as the provider reports them with each reply. While a
+  reply arrives, its reasoning and tool calls included, an estimate of it (4
+  characters a token) is added and marked `~`, as in `~12.5k tokens`, until the
+  reported number replaces it. A server that does not stream, or streams nothing
+  while the model thinks, gives nothing to estimate; a follow-up starts from zero. A narrow terminal
   drops them before it cuts the task. A short screen shows fewer rows and how
   many more there are; piped output has none.
 - **Their calls** don't print on a terminal unless [the detail is on](chat.md#tool-activity-on-screen-70)

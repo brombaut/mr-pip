@@ -171,7 +171,8 @@ Reply text is shown while the model writes it, not after the request ends.
   itself is the full response inside the final `response.completed` (or
   `response.incomplete`) event, validated exactly as before.
 - Tool calls never stream. They are read only from the completed response, so
-  a call is never shown as text, parsed or run in pieces.
+  a call is never shown as text, parsed or run in pieces. Of their deltas, and
+  of reasoning, only the length is used, for the crew's live token estimate (#120).
 - Text is printed a paragraph at a time, each once the blank line after it
   arrives. A table or code fence is complete by then, so nothing is redrawn
   and the output is byte-for-byte what a non-streamed reply prints. Piped

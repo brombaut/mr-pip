@@ -6,7 +6,7 @@
 //! survive replay because the items are kept whole. Encrypted reasoning only
 //! goes back to the model that wrote it (#90): providers reject another's.
 use crate::{
-    agent::ModelClient,
+    agent::{Delta, ModelClient},
     api::{ApiError, Endpoint, Item, Request, Response, Usage, require_key},
     tools::{ToolCall, ToolDefinition, ToolRegistry, ToolResult},
 };
@@ -63,15 +63,15 @@ impl ResponsesClient {
         self.post(request, &[], &mut |_| {}).await
     }
 
-    /// `text` gets the reply's text as it arrives (#62). Everything else,
-    /// tool calls included, is read only from the event that completes the
+    /// `delta` gets the reply's text as it arrives (#62), and of the rest only
+    /// how much there is (#120). Everything else, tool calls included, is read only from the event that completes the
     /// response, so a call is never seen in pieces. A server that ignores
     /// `stream` and answers with plain JSON works as before, without deltas.
     async fn post(
         &self,
         request: &Request,
         tools: &[Value],
-        text: &mut dyn FnMut(&str),
+        delta: &mut dyn FnMut(Delta<'_>),
     ) -> Result<Response, ApiError> {
         let mut response = self.endpoint.send(&request_body(request, tools)?).await?;
         let streamed = response
@@ -98,11 +98,17 @@ impl ResponsesClient {
                     continue;
                 };
                 match event["type"].as_str() {
-                    Some("response.output_text.delta") => {
-                        let part = (event["output_index"].take(), event["content_index"].take());
-                        if *first.get_or_insert_with(|| part.clone()) == part {
-                            text(event["delta"].as_str().unwrap_or_default());
-                        }
+                    Some(kind) if kind.ends_with(".delta") => {
+                        let shown = kind == "response.output_text.delta" && {
+                            let part =
+                                (event["output_index"].take(), event["content_index"].take());
+                            *first.get_or_insert_with(|| part.clone()) == part
+                        };
+                        let text = event["delta"].as_str().unwrap_or_default();
+                        delta(match shown {
+                            true => Delta::Text(text),
+                            false => Delta::Unseen(text.chars().count()),
+                        });
                     }
                     Some("response.completed" | "response.incomplete") => {
                         let wire = serde_json::from_value(event["response"].take())
@@ -149,10 +155,10 @@ impl ModelClient for ResponsesClient {
         &self,
         request: &Request,
         registry: Option<&ToolRegistry>,
-        text: &mut dyn FnMut(&str),
+        delta: &mut dyn FnMut(Delta<'_>),
     ) -> Result<Response, ApiError> {
         let tools = registry.map_or(Vec::new(), |registry| self.tools(registry));
-        self.post(request, &tools, text).await
+        self.post(request, &tools, delta).await
     }
 
     async fn models(&self) -> Result<Vec<String>, ApiError> {

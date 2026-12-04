@@ -19,6 +19,15 @@ use std::{
     task::Poll,
 };
 
+/// A piece of a reply as it arrives.
+pub enum Delta<'a> {
+    /// Text to show (#62).
+    Text(&'a str),
+    /// This many characters of something never shown in pieces: reasoning, or
+    /// a tool call's arguments (#120).
+    Unseen(usize),
+}
+
 /// Small test seam around inference, not a generalized provider abstraction.
 pub trait ModelClient {
     fn create(&self, request: &Request) -> impl Future<Output = Result<Response, ApiError>>;
@@ -42,13 +51,13 @@ pub trait ModelClient {
     }
 
     /// What the agent calls: `create`, or `create_with_tools` given a
-    /// registry, with the reply's text passed to `text` as it arrives (#62).
+    /// registry, with the reply's pieces passed to `delta` as they arrive (#62).
     /// Clients that cannot stream report nothing; the reply is the same.
     fn stream(
         &self,
         request: &Request,
         registry: Option<&ToolRegistry>,
-        _text: &mut dyn FnMut(&str),
+        _delta: &mut dyn FnMut(Delta<'_>),
     ) -> impl Future<Output = Result<Response, ApiError>> {
         async move {
             match registry {
@@ -77,6 +86,9 @@ pub enum AgentEvent<'a> {
     /// Reply text as it arrives (#62): display only, never logged or kept.
     /// The complete text still follows in `AssistantText` or the reply.
     TextDelta(&'a str),
+    /// This many characters of the reply arrived that are not shown (#120):
+    /// a sign of life, never logged.
+    UnseenDelta(usize),
     /// About to send an inference request carrying this many history items.
     Request(usize),
     /// A received reply, before validation.
@@ -444,11 +456,16 @@ async fn infer<C: ModelClient>(
     cancellation: &Cancellation,
     events: &mut dyn FnMut(AgentEvent<'_>),
 ) -> Result<Response, ApiError> {
-    let mut text = |delta: &str| events(AgentEvent::TextDelta(delta));
+    let mut delta = |delta: Delta<'_>| {
+        events(match delta {
+            Delta::Text(text) => AgentEvent::TextDelta(text),
+            Delta::Unseen(chars) => AgentEvent::UnseenDelta(chars),
+        })
+    };
     tokio::select! {
         biased;
         _ = cancellation.cancelled() => Err(ApiError::Cancelled),
-        reply = client.stream(pending, registry, &mut text) => reply,
+        reply = client.stream(pending, registry, &mut delta) => reply,
     }
 }
 

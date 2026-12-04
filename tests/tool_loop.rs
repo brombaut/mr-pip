@@ -1149,6 +1149,7 @@ async fn streamed_text_arrives_early_and_the_tool_call_only_when_complete() {
         .send_message_with_events("go", Cancellation::default(), &mut |event| {
             seen.push(match event {
                 AgentEvent::TextDelta(text) => format!("delta {text}"),
+                AgentEvent::UnseenDelta(chars) => format!("unseen {chars}"),
                 AgentEvent::AssistantText(text) => format!("text {text}"),
                 AgentEvent::Tool(_) => {
                     format!("tool after {} action(s)", log.lock().unwrap().len())
@@ -1163,6 +1164,8 @@ async fn streamed_text_arrives_early_and_the_tool_call_only_when_complete() {
         [
             "delta Look",
             "delta ing.\n\nNow",
+            "unseen 10",
+            "unseen 13",
             "text Looking.\n\nNow",
             "tool after 0 action(s)",
             "tool after 1 action(s)"

@@ -19,6 +19,8 @@ struct Run {
     started: Instant,
     /// Input and output tokens of this run's requests so far (#120).
     tokens: u64,
+    /// Characters of the reply arriving now, until its usage is known.
+    arriving: usize,
     /// How it ended (`done`, `failed`, `stopped`) and how long it took.
     ended: Option<(&'static str, Duration)>,
 }
@@ -67,19 +69,31 @@ impl View {
                 task: one_line(task),
                 started: Instant::now(),
                 tokens: 0,
+                arriving: 0,
                 ended: None,
             }),
+            AgentEvent::TextDelta(text) => self.arriving(id, text.chars().count()),
+            AgentEvent::UnseenDelta(chars) => self.arriving(id, *chars),
             AgentEvent::Response(reply) => {
                 if let Some(run) = self.running(id) {
                     run.tokens += reply.usage.input_tokens + reply.usage.output_tokens;
+                    run.arriving = 0;
                 }
             }
             AgentEvent::Stopped(how) => {
                 if let Some(run) = self.running(id) {
                     run.ended = Some((how, run.started.elapsed()));
+                    // Cut off: only what was reported counts.
+                    run.arriving = 0;
                 }
             }
             _ => {}
+        }
+    }
+
+    fn arriving(&mut self, id: &str, chars: usize) {
+        if let Some(run) = self.running(id) {
+            run.arriving += chars;
         }
     }
 
@@ -312,10 +326,14 @@ fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
     let counted: Vec<String> = crew
         .iter()
         .zip(&times)
-        .map(|(run, time)| match run.tokens {
-            0 => time.clone(),
-            tokens => format!("{time} · {} tokens", short_count(tokens)),
-        })
+        // `~` while a reply arrives: about 4 characters a token, as in `/context`.
+        .map(
+            |(run, time)| match (run.tokens, run.arriving.div_ceil(4) as u64) {
+                (0, 0) => time.clone(),
+                (tokens, 0) => format!("{time} · {} tokens", short_count(tokens)),
+                (tokens, more) => format!("{time} · ~{} tokens", short_count(tokens + more)),
+            },
+        )
         .collect();
     // On a narrow terminal the tokens give way first, then the task: who is
     // working and whether they are done matter more.
@@ -520,6 +538,16 @@ mod tests {
                 "    garfield#1  Reviewing the plan   done · 0s",
             ]
         );
+        // While a reply arrives, an estimate on top, until its usage replaces it.
+        crew(&mut view, "socks#1", AgentEvent::UnseenDelta(300));
+        crew(
+            &mut view,
+            "socks#1",
+            AgentEvent::TextDelta(&"é".repeat(100)),
+        );
+        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · ~12.5k tokens"));
+        crew(&mut view, "socks#1", AgentEvent::Response(&reply));
+        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 18.6k tokens"));
         assert_eq!(short_count(999), "999");
         assert_eq!(short_count(999_999), "999.9k");
         assert_eq!(short_count(1_250_000), "1.2M");

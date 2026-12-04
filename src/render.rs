@@ -832,7 +832,9 @@ pub(crate) fn display_event(
     if style.verbose {
         // JSON keeps each record on one line; display_text neutralizes controls.
         let line = match &event {
-            AgentEvent::AssistantText(_) | AgentEvent::TextDelta(_) => None,
+            AgentEvent::AssistantText(_)
+            | AgentEvent::TextDelta(_)
+            | AgentEvent::UnseenDelta(_) => None,
             AgentEvent::Request(items) => Some(format!("api request ({items} history items)")),
             AgentEvent::Response(reply) => Some(format!(
                 "api response (status={}, input_tokens={}, output_tokens={}, items={})",
@@ -883,6 +885,7 @@ pub(crate) fn display_event(
         AgentEvent::Request(_)
         | AgentEvent::Response(_)
         | AgentEvent::TextDelta(_)
+        | AgentEvent::UnseenDelta(_)
         | AgentEvent::Task(_)
         | AgentEvent::Stopped(_)
         | AgentEvent::Transcript(_)

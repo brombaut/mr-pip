@@ -157,7 +157,10 @@ impl Session {
     fn record_as(&self, agent: &str, event: &AgentEvent<'_>, cost: Option<Cost>) -> io::Result<()> {
         let (kind, mut fields) = match event {
             AgentEvent::AssistantText(text) => ("assistant_text", json!({"text": text})),
-            AgentEvent::TextDelta(_) | AgentEvent::Task(_) | AgentEvent::Stopped(_) => {
+            AgentEvent::TextDelta(_)
+            | AgentEvent::UnseenDelta(_)
+            | AgentEvent::Task(_)
+            | AgentEvent::Stopped(_) => {
                 return Ok(());
             }
             AgentEvent::Request(items) => ("request", json!({"history_items": items})),
