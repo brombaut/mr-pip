@@ -3,7 +3,7 @@
 //! input, shows events, answers prompts and decides when to cancel; the rules
 //! for history, the session log and approvals live here so every frontend gets
 //! the same ones.
-use crate::agent::{Agent, AgentEvent, ModelClient};
+use crate::agent::{Agent, AgentEvent, ModelClient, WRITERS};
 use crate::api::{ApiError, Cost, Response, Usage};
 use crate::config::{self, ConfigFile, Prices};
 use crate::session::{Resumed, Session};
@@ -602,7 +602,7 @@ impl Stats {
             let names: Vec<&str> = tools.map(|tool| tool.name.as_str()).collect();
             match names {
                 _ if names.is_empty() => "none",
-                _ if names.iter().any(|name| APPROVED_TOOLS.contains(name)) => "read+write",
+                _ if names.iter().any(|name| WRITERS.contains(name)) => "read+write",
                 _ => "read-only",
             }
         }
@@ -705,7 +705,14 @@ impl Stats {
             Some("local") => lines.push("web_search runs without asking (web_search = local); queries go to Exa (exa.ai).".into()),
             _ => {}
         }
-        for tool in agent.tool_definitions() {
+        // Then what only the crew has: mittens' bash and edit_file (#116).
+        let own = agent.tool_definitions().map(|tool| (tool, ""));
+        let crew = agent.crew().iter().flat_map(|role| {
+            let tools = role.registry.iter().flat_map(|tools| tools.definitions());
+            tools.map(|tool| (tool, role.name))
+        });
+        let crew = crew.filter(|(tool, _)| WRITERS.contains(&tool.name.as_str()));
+        for (tool, only) in own.chain(crew) {
             let name = tool.name.as_str();
             let summary = tool.description.split(". ").next().unwrap_or("");
             let approval = if approve == "all" && ASKS_FIRST.contains(&name) {
@@ -720,7 +727,12 @@ impl Stats {
                 "no approval"
             };
             lines.push(format!(
-                "{name} ({approval}): {}",
+                "{name} ({}{approval}): {}",
+                if only.is_empty() {
+                    String::new()
+                } else {
+                    format!("{only} only, ")
+                },
                 summary.trim_end_matches('.')
             ));
             if let Some(limits) = limits(name) {

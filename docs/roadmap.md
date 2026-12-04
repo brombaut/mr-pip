@@ -12,7 +12,7 @@ complexity only for a concrete need; preserve tested safety invariants.
 
 ## Next up
 
-The [firstmate](https://github.com/kunchenguid/firstmate) idea of a lead with workers on different models is now the crew (#76, see [The crew](reference/tools.md#the-crew-delegate-76)). Later: parallel workers in worktrees, and user-defined roles.
+The [firstmate](https://github.com/kunchenguid/firstmate) idea of a lead with workers on different models is now the crew (#76, see [The crew](reference/tools.md#the-crew-delegate-76)). Mr. Pip only coordinates: the crew runs in parallel, can be followed up, and does all commands and edits (#116). Later: delegations in the background, so you can keep talking to him while the crew works; several Mittens at once, each in a worktree; and user-defined roles (#125).
 
 ## Helpful repos for later
 

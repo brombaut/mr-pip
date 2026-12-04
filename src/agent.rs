@@ -621,8 +621,8 @@ pub struct Role {
 /// The most inference requests one delegation may make.
 pub const MAX_CREW_ROUNDS: usize = 40;
 
-/// Tools that change things. A crew member with one runs alone (#116).
-const WRITERS: [&str; 2] = ["bash", "edit_file"];
+/// Tools that change things. Only mittens has them, and runs alone (#116).
+pub const WRITERS: [&str; 2] = ["bash", "edit_file"];
 
 /// A `delegate` call to a crew member without `WRITERS`, which may run
 /// alongside others (#116).

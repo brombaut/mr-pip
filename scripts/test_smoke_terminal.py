@@ -11,6 +11,7 @@ import smoke_terminal
 from smoke_terminal import calls, reply
 
 BINARY = Path("target/debug/mrpip")
+MITTENS = {"agent": "mittens", "task": "t", "goal": "g", "context": "c", "done": "d", "report": "r"}
 
 
 @contextlib.contextmanager
@@ -79,29 +80,40 @@ class SmokeTerminalTests(unittest.TestCase):
             self.assertEqual(len(requests), 4, "nothing else was sent")
 
     def test_esc_at_an_approval_prompt_stops_the_turn(self):
-        with terminal([calls(("bash", {"command": "touch ran"})), reply("NEVER")]) as (pty, requests):
+        replies = [calls(("delegate", MITTENS)), calls(("bash", {"command": "touch ran"})), reply("NEVER")]
+        with terminal(replies) as (pty, requests):
             pty.send("run it\r")
             pty.expect("[y/N]")
             pty.send("\x1b")
             pty.expect("cancelled; your message is back")
-            self.assertEqual(len(requests), 1)
+            self.assertEqual(len(requests), 2)
+            # Only mittens can change things (#116).
+            own, crew = ([tool["name"] for tool in request["tools"]] for request in requests)
+            for name in ("bash", "edit_file"):
+                self.assertNotIn(name, own)
+                self.assertIn(name, crew)
 
     def test_tool_calls_are_summed_up_until_ctrl_o_shows_them(self):
         edit = {"path": "a.txt", "old_str": "", "new_str": "one\ntwo"}
-        work = [
-            ("list_files", {}), ("edit_file", edit), ("bash", {"command": "cat a.txt"}),
-            ("bash", {"command": "exit 3"}), ("read_file", {"path": "a.txt"}),
-        ]
-        # Built twice: a call id is never used again.
-        replies = [calls(*work), reply("DONE_ONE"), calls(*work), reply("DONE_TWO")]
+        def turn(done):
+            # Built for each turn: a call id is never used again.
+            return [
+                calls(("list_files", {}), ("delegate", MITTENS), ("read_file", {"path": "absent"}),
+                      ("read_file", {"path": "a.txt"})),
+                calls(("edit_file", edit), ("bash", {"command": "cat a.txt"})), reply("MADE"), reply(done),
+            ]
+        replies = turn("DONE_ONE") + turn("DONE_TWO")
         with terminal(replies, ["--purr"]) as (pty, _):
             pty.send("go\r")
             pty.expect("DONE_ONE")
             shown = pty.text()
-            self.assertIn("⎿ listed 1 folder, ran 1 command, created a.txt +2", shown)
+            self.assertIn("⎿ listed 1 folder", shown)
+            # Of mittens' calls, only the edits.
+            self.assertIn("⎿ created a.txt +2", shown)
+            self.assertNotIn("cat a.txt", shown)
             # A failure is never hidden, nor what failed.
-            self.assertIn('tool: bash command="exit 3"', shown)
-            self.assertIn("result: failed (exit_code=3)", shown)
+            self.assertIn('tool: read_file path="absent"', shown)
+            self.assertIn("error: tool failed", shown)
             self.assertRegex(shown, r"⎿ read 1 file\s")
             self.assertNotIn("auto-approved", shown)
             self.assertNotIn("result: ok", shown)
@@ -113,7 +125,7 @@ class SmokeTerminalTests(unittest.TestCase):
             pty.send("go\r")
             pty.expect("DONE_TWO")
             self.assertIn("result: ok (exit_code=0)", pty.text()[before:])
-            self.assertNotIn("ran 1 command", pty.text()[before:])
+            self.assertNotIn("listed 1 folder", pty.text()[before:])
 
 
 if __name__ == "__main__":

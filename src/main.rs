@@ -1,5 +1,5 @@
 use mr_pip::{
-    agent::{Agent, ModelClient, Role, register_delegate},
+    agent::{Agent, ModelClient, Role, WRITERS, register_delegate},
     api::AnthropicClient,
     bash::register_bash,
     chat::{self, Approvals, Prompt, Stats},
@@ -59,7 +59,8 @@ Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew
   the others need a restart.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
-Tools are on by default: read_file, list_files, code_search, bash, edit_file, web_fetch, remember, goals and delegate (responses API; Linux kernel 5.6+).
+Tools are on by default (responses API; Linux kernel 5.6+). Mr. Pip coordinates with read_file, list_files, code_search,
+  web_fetch, remember, goals and delegate. Commands and edits are Mittens' job, on his crew: only Mittens has bash and edit_file.
   With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
   bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
 --no-tools: text-only chat.
@@ -182,6 +183,10 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
 /// Tools that only read; the whole toolset of socks and garfield.
 const READ_ONLY: [&str; 4] = ["read_file", "list_files", "code_search", "web_fetch"];
 
+/// What Mr. Pip has besides those. He coordinates: `WRITERS` go to mittens
+/// only, so changes and commands are always delegated (#116).
+const COORDINATE: [&str; 3] = ["remember", "goals", "delegate"];
+
 fn registry<'a>(
     workspace: &std::path::Path,
     names: impl Iterator<Item = &'a str>,
@@ -261,7 +266,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             &workspace,
             READ_ONLY
                 .iter()
-                .chain(&["bash", "edit_file", "remember", "goals", "delegate"])
+                .chain(&COORDINATE)
                 .copied()
                 .chain(search)
                 .chain(skill),
@@ -403,10 +408,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 for name in ["socks", "mittens", "garfield", "cheshire"] {
                     let registry = match name {
                         "socks" | "garfield" => Some(registry(workspace, read_only())?),
-                        "mittens" => Some(registry(
-                            workspace,
-                            read_only().chain(["bash", "edit_file"]),
-                        )?),
+                        "mittens" => Some(registry(workspace, read_only().chain(WRITERS))?),
                         _ => None,
                     };
                     // The critic starts clean: no project instructions.

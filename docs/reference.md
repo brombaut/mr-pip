@@ -5,7 +5,8 @@ The in-depth docs: setup, configuration, each tool's exact behavior and safety b
 A working terminal coding agent. Inference is configured by **wire protocol, not
 provider** ([#34](https://github.com/brombaut/mr-pip/issues/34)): OpenAI Responses or
 Anthropic Messages. **`read_file`, recursive `list_files`, `code_search` (ripgrep),
-and approval-gated `bash`, `edit_file` and `web_fetch` are on by default** on the
+and approval-gated `bash`, `edit_file` and `web_fetch` are on by default** (`bash` and `edit_file` for
+[Mittens](reference/tools.md#the-crew-delegate-76) only, #116) on the
 Responses protocol, on Linux (kernel 5.6+). `--no-tools`, or `api = anthropic`,
 makes chat text-only.
 Every session is saved and can be resumed (see [Saved sessions](reference/chat.md#saved-sessions-41)).

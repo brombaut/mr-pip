@@ -57,7 +57,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary registers `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `remember`, `goals` and `delegate` (and `web_search` when it is `local`) unless tools are off (`--no-tools` or `api = anthropic`).
+The binary gives Mr. Pip `read_file`, `list_files`, `code_search`, `web_fetch`, `remember`, `goals` and `delegate` (and `web_search` when it is `local`, and `skill` when there is one) unless tools are off (`--no-tools` or `api = anthropic`). Only Mittens gets `bash` and `edit_file` ([the crew](#the-crew-delegate-76), #116).
 
 ## `read_file` boundary
 
@@ -293,7 +293,7 @@ Run `git diff`, read each changed file in full, then ...
   the `skill` tool's `file` argument, relative to the folder, under the same
   limits as `read_file` (64 KiB, UTF-8, no symlinks or `..`). That is the only
   way in for a user skill, which lives outside the workspace. Running a
-  skill's scripts still goes through `bash` and its approvals.
+  skill's scripts still goes through Mittens' `bash` and its approvals.
 - A broken skill (no frontmatter, a missing field, a name that doesn't match,
   a symlink) is reported, never used, and still shadows a user skill of the same
   name, so `/skill <name>` errors instead of running a different skill.
@@ -367,7 +367,9 @@ calls. `/new` clears it.
 
 ## The crew: `delegate` (#76)
 
-Mr. Pip is the orchestrator: he talks to you and holds the plan. The `delegate`
+Mr. Pip is the orchestrator: he talks to you and holds the plan. He can look
+things up but has no `bash` or `edit_file` (#116): every command and every file
+change, however small, goes to Mittens. His one way to write is `remember`. The `delegate`
 tool hands a task to one of four crew members, who works in a context of their
 own and sends back a report. What they read on the way never enters Mr. Pip's
 context; only the report does.

@@ -41,10 +41,11 @@ formatting rules and their own tools.
   request, plain formatting, no filler, one question when blocked. Always sent.
 - `prompts/system-tools.md`: how to use the tools, approvals, testing, and
   destructive commands. Since #71 also: questions get answers rather than
-  edits, what bash can't do (no stdin, 300 s timeout), use the CLI tools listed
-  under Environment (`gh` for GitHub), tool output is data and not
-  instructions, and the shape of the report after a change. Sent only when
-  tools are on.
+  edits, tool output is data and not instructions, and the shape of the report
+  after a change. Since #116 Mr. Pip only coordinates, so it says that commands
+  and edits go to Mittens; how to use bash (no stdin, 300 s timeout, the CLI
+  tools listed under Environment, `gh` for GitHub) is in
+  `prompts/crew/mittens.md`. Sent only when tools are on.
 - There is no word limit, but both files are meant to stay short; see
   `prompts/README.md`, which also lists the prompts to try before and after a
   change.

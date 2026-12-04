@@ -87,21 +87,21 @@ sequenceDiagram
     C->>A: send message
     Note over A: staged history = history + user message
     A->>M: request (system prompt, staged history, tool list)
-    M-->>A: reply: text + a bash call
+    M-->>A: reply: text + a web_fetch call
     A-->>C: events: request, response, assistant text
     C->>L: request, response, assistant_text
     C-->>T: show intermediate text
     A->>R: dispatch calls, in order
     R-->>C: event: tool requested
     C->>L: tool_call
-    R->>C: approval needed: the exact command
+    R->>C: approval needed: the exact URL
     C->>T: prompt
-    T->>U: shows command, asks y/n
+    T->>U: shows the URL, asks y/n
     U->>T: y
     T->>C: answer
     C->>L: approval
     C-->>R: approved
-    Note over R: bash runs in the workspace
+    Note over R: web_fetch fetches the page
     R-->>C: event: tool finished
     C->>L: tool_result
     R-->>A: results
@@ -156,7 +156,7 @@ There is no await between collecting a round's results and committing it. If the
 
 ## The crew
 
-`delegate` is declared like any tool, but the loop in `src/agent.rs` runs it itself: it starts the same loop again for a crew member (`socks`, `mittens`, `garfield` or `cheshire`) with a fresh history, that role's prompt, model and tools, and returns the last message as the tool result. The crew member's events are passed up wrapped in `AgentEvent::Crew(name, event)`, so the display nests them, the session log tags them and the token totals include them, while the main history gains only the call and its result. A role's registry never holds `delegate`, so delegation is one level deep.
+`delegate` is declared like any tool, but the loop in `src/agent.rs` runs it itself: it starts the same loop again for a crew member (`socks`, `mittens`, `garfield` or `cheshire`) with a fresh history, that role's prompt, model and tools, and returns the last message as the tool result. The crew member's events are passed up wrapped in `AgentEvent::Crew(name, event)`, so the display nests them, the session log tags them and the token totals include them, while the main history gains only the call and its result. A role's registry never holds `delegate`, so delegation is one level deep. `src/main.rs` builds each registry: `bash` and `edit_file` (`agent::WRITERS`) are in Mittens' only, so Mr. Pip coordinates and there is one writer (#116).
 
 Delegations in a row to roles without `bash` or `edit_file` run at the same time (#116): `rounds()` polls them together on the same task (`join_all`), passing their events through one `RefCell`, and puts the results back in call order. Any other call runs alone. Each run gets an id (`socks#1`, `mittens#2`) from `Kept`, which holds every run's history on the `Agent` so `delegate` with `continue: <id>` can follow up with the same crew member. The id is the `name` in `AgentEvent::Crew`, and each run's approvals go through `Confirmation::confirm_for` with it, so a prompt names its asker rather than whoever last started a tool. `set_history` (`/new`, `/resume`) drops `Kept`. See [The crew](reference/tools.md#the-crew-delegate-76) in the reference.
 

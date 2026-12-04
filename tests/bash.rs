@@ -438,6 +438,17 @@ async fn binary_ctrl_c_during_command_kills_shell_and_descendants() {
     };
     let dir = workspace("ctrlc-binary");
     let server = server("sleep 1000 & echo $! > child.pid; echo $$ > shell.pid; sleep 1000").await;
+    // In the binary only mittens has bash (#116), so the first reply delegates.
+    let brief = json!({"agent":"mittens", "goal":"g", "context":"c", "done":"d", "report":"r"});
+    Mock::given(method("POST"))
+        .respond_with(reply(
+            json!({"type":"function_call", "id":"fc_0", "call_id":"call_0", "name":"delegate",
+            "arguments":brief.to_string(), "status":"completed"}),
+        ))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
     let mut child = Command::new(env!("CARGO_BIN_EXE_mrpip"))
         .current_dir(&dir)
         .env("MRPIP_API", "responses")

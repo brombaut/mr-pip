@@ -211,13 +211,11 @@ async fn real_binary_read_file_roundtrip_with_and_without_git() {
                 "\n- Approvals: the user approves each bash, edit_file, web_fetch and remember call.\n- CLI tools found on PATH: "
             ));
             assert!(instructions.ends_with("\n- Git: not a git repository"));
-            assert_eq!(body["tools"].as_array().unwrap().len(), 9);
+            assert_eq!(body["tools"].as_array().unwrap().len(), 7);
             assert_eq!(body["tools"][0]["name"], "read_file");
             assert_eq!(body["tools"][1]["name"], "list_files");
             assert_eq!(body["tools"][2]["name"], "code_search");
             assert_eq!(body["tools"][3]["name"], "web_fetch");
-            assert_eq!(body["tools"][4]["name"], "bash");
-            assert_eq!(body["tools"][5]["name"], "edit_file");
             assert_eq!(
                 body["tools"][0]["parameters"]["additionalProperties"],
                 false
@@ -364,8 +362,6 @@ async fn real_binary_list_then_read_roundtrip_and_recoverable_listing_errors() {
                     "list_files",
                     "code_search",
                     "web_fetch",
-                    "bash",
-                    "edit_file",
                     "remember",
                     "goals",
                     "delegate"
@@ -816,8 +812,8 @@ async fn real_binary_hosted_web_search_is_declared_shown_and_replayed() {
     let bodies = bodies(&server).await;
     for body in &bodies {
         let tools = body["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 10);
-        assert_eq!(tools[9], json!({"type":"web_search"}));
+        assert_eq!(tools.len(), 8);
+        assert_eq!(tools[7], json!({"type":"web_search"}));
     }
     assert_eq!(bodies[1]["input"][1]["type"], "web_search_call");
     assert_eq!(bodies[1]["input"][1]["id"], "ws_1");
@@ -843,13 +839,20 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     use std::{io::Write, process::Stdio, sync::atomic::AtomicUsize};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
     let server = MockServer::start().await;
+    // Only mittens has bash (#116).
+    let brief = json!({"agent":"mittens", "task":"Making a file", "goal":"g", "context":"c", "done":"d", "report":"r"});
+    let hand = json!({"type":"function_call", "id":"fc_0", "call_id":"c0", "name":"delegate", "arguments":brief.to_string()});
     let call = json!({"type":"function_call", "id":"fc_1", "call_id":"c1", "name":"bash", "arguments":json!({"command":"echo hi > made.txt"}).to_string()});
     // A note to memory is approved like any edit (#96).
     let note = json!({"type":"function_call", "id":"fc_2", "call_id":"c2", "name":"remember", "arguments":json!({"note":"Tabs, not spaces.", "scope":"project"}).to_string()});
     let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"DONE"}]});
     let count = AtomicUsize::new(0);
     Mock::given(method("POST")).respond_with(move |_: &wiremock::Request| {
-        let output = if count.fetch_add(1, Ordering::SeqCst) == 0 { json!([call, note]) } else { json!([text]) };
+        let output = match count.fetch_add(1, Ordering::SeqCst) {
+            0 => json!([hand, note]),
+            1 => json!([call]),
+            _ => json!([text]),
+        };
         ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"auto", "output":output, "usage":{"input_tokens":1,"output_tokens":1}}))
     }).mount(&server).await;
     let scratch = Scratch::new(&server.uri());
@@ -880,11 +883,11 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
     let shown = run(&["--purr"], "run it\n/tools\n");
     assert!(shown.contains("auto-approved (--purr):"), "{shown}");
     assert!(
-        shown.contains("bash (auto-approved by --purr unless the guard asks)"),
+        shown.contains("bash (mittens only, auto-approved by --purr unless the guard asks)"),
         "{shown}"
     );
     assert!(
-        shown.contains("edit_file (auto-approved by --purr)"),
+        shown.contains("edit_file (mittens only, auto-approved by --purr)"),
         "{shown}"
     );
     assert!(
@@ -927,7 +930,7 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
 
     // Resuming without the flag asks again: the saved mode is not authority.
     let shown = run(&["--resume", "last"], "/tools\n");
-    assert!(shown.contains("bash (asks first)"), "{shown}");
+    assert!(shown.contains("bash (mittens only, asks first)"), "{shown}");
     assert!(!shown.contains("(auto-approved by --"), "{shown}");
     assert!(!shown.contains("auto-approved (--"), "{shown}");
     let resume = records()
@@ -938,7 +941,7 @@ async fn approve_level_is_shown_logged_and_not_restored_by_resume() {
 
     let shown = run(&["--dangerously-purr", "--resume", "last"], "/tools\n");
     assert!(
-        shown.contains("bash (auto-approved by --dangerously-purr)"),
+        shown.contains("bash (mittens only, auto-approved by --dangerously-purr)"),
         "{shown}"
     );
     assert!(shown.contains("NOTHING is checked"), "{shown}");
