@@ -234,11 +234,10 @@ impl Split {
     }
 
     /// What follows the input and the output token count: ` ~$0.15`, with `+`
-    /// when some requests have no price, ` $?` when none do.
+    /// when some requests have no price, nothing when none do.
     pub(crate) fn shown(&self) -> [String; 2] {
         self.usd.map(|usd| match (self.priced, self.unpriced) {
-            (0, 0) => String::new(),
-            (0, _) => " $?".into(),
+            (0, _) => String::new(),
             (_, unpriced) => {
                 // Something is never shown as nothing.
                 let usd = if usd > 0.0 { usd.max(0.0001) } else { usd };
@@ -552,11 +551,6 @@ impl Stats {
             if spend.unknown > 0 {
                 lines.push(format!(
                     "{:<10}add price.<model> settings to estimate the rest",
-                    ""
-                ));
-            } else if self.split.unpriced > 0 {
-                lines.push(format!(
-                    "{:<10}add price.<model> settings to estimate input and output apart",
                     ""
                 ));
             }
@@ -2415,12 +2409,11 @@ mod tests {
         );
         assert!(!usage.contains("add price"), "{usage}");
         // No rate for this one: the split covers only part of the tokens.
-        let (brief, usage) = reply(
+        let (brief, _) = reply(
             "other",
             json!({"input_tokens": 1, "output_tokens": 1, "cost": 0.1}),
         );
         assert_eq!(brief, "~$0.70 · 200001 in ~$0.30+ · 10011 out ~$0.10+");
-        assert!(usage.contains("input and output apart"), "{usage}");
         // Too small for four decimals is still not nothing.
         let mut tiny = Split::default();
         let one = self::usage(json!({"input_tokens": 1, "output_tokens": 0}));
@@ -2453,7 +2446,7 @@ mod tests {
         );
         assert_eq!(
             stats.brief(Some(100)),
-            "$0.25 · 10 in $? · 10 out $? · 10% context"
+            "$0.25 · 10 in · 10 out · 10% context"
         );
         // A crew member on another model, priced by settings.
         let crew = reply(
@@ -2498,7 +2491,7 @@ mod tests {
         );
         assert_eq!(resumed.brief(None), "$0.0040 · 0 in · 0 out");
         resumed.record(&AgentEvent::Response(&exact));
-        assert_eq!(resumed.brief(None), "$0.25 · 10 in $? · 10 out $?");
+        assert_eq!(resumed.brief(None), "$0.25 · 10 in · 10 out");
         assert!(
             resumed
                 .usage(None)
@@ -2744,7 +2737,7 @@ mod tests {
         };
         stats.record(&AgentEvent::Response(&reply));
         let brief = stats.brief(Some(100_000));
-        assert_eq!(brief, "$0.23 · 12000 in $? · 450 out $? · 12% context");
+        assert_eq!(brief, "$0.23 · 12000 in · 450 out · 12% context");
         let bar = crate::render::status_bar(
             crate::render::Style::detect(false),
             &["m".into(), brief],

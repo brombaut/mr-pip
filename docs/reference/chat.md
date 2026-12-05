@@ -289,7 +289,7 @@ one, so the two may not add up to it.
 |---|---|
 | `~$0.15` | every request's model has a price |
 | `~$0.15+` | some have none, so the real amount is higher |
-| `$?` | none have one |
+| nothing | none have one: with no `price.<model>` settings, only the token counts show |
 
 They cover the tokens they follow: requests from before a resume are only in the
 total. In a crew row they move when a reply ends.
