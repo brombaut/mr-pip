@@ -13,6 +13,8 @@
 
 The real Pip is a ginger cat with one eye, firm opinions, and no interest in your deadlines. His namesake is a barebones agent harness that lives in your terminal. It reads your code, searches it, runs commands and edits files, and it asks before doing anything with claws.
 
+You shouldn't have to read or write code to develop software with Mr. Pip. You set the goals, make the decisions, and judge the results. The crew handles the code, and you can inspect it whenever you want.
+
 ## How he works
 
 <picture>
