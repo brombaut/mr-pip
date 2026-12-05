@@ -21,7 +21,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   (the bottom rule and bar move down); after Enter only the plain
   `> message` line stays. A dim two-line status bar sits under the input box, the
   spinner and approval questions: model, workspace (or `tools off`) and session
-  id on the first line; the session's [cost](#session-cost-84), tokens in and out (#126) and, with
+  id on the first line; the session's [cost](#session-cost-84), tokens in and out (#126) with what each cost (#130) and, with
   `context_window` set, how full the context is on the second, plus a hint for the keys that work right now. It's redrawn in place (and on resize) rather than printed, so
   scrollback only holds the conversation (#53). `NO_COLOR` (or `TERM=dumb`)
   drops the colors and swaps Pip for ASCII art. When any stream is piped, output
@@ -278,14 +278,31 @@ its running total between tool calls and at approval prompts, before any reply
 | `$0.23+` | some requests have no known cost, so the real total is higher |
 | `cost unknown` | no request has a known cost; nothing is assumed to be free |
 
-`/usage` breaks it down by model and by source.
+**Input and output apart (#130):** the status bar, the crew's rows and `/usage`
+put what the tokens cost after each count, as in
+`$0.23 · 12000 in ~$0.15 · 850 out ~$0.08`. Providers report one total at most,
+so these are always estimates from your `price.<model>` settings, each reply at
+its own model's rates. The total in front stays the provider's when there is
+one, so the two may not add up to it.
+
+| Shown | Meaning |
+|---|---|
+| `~$0.15` | every request's model has a price |
+| `~$0.15+` | some have none, so the real amount is higher |
+| `$?` | none have one |
+
+They cover the tokens they follow: requests from before a resume are only in the
+total. In a crew row they move when a reply ends.
+
+`/usage` breaks the total down by model and by source.
 
 - **Provider-reported** (exact): a numeric `usage.cost` in a reply, as
   OpenRouter sends, is used as is. It is never recomputed from token rates.
 - **Estimated**: otherwise, the reply's model id is matched against the
   `price.<model>` settings ([setup](setup.md)), longest prefix first. Fresh
   input, cached input (Responses `input_tokens_details.cached_tokens`, Anthropic
-  `cache_read_input_tokens`), cache writes (`cache_creation_input_tokens`) and
+  `cache_read_input_tokens`), cache writes (Responses
+  `input_tokens_details.cache_write_tokens`, Anthropic `cache_creation_input_tokens`) and
   output are priced separately. Reasoning tokens are already in the output
   count, so they are not added again. An estimate leaves out anything outside
   token counts, such as hosted web search fees, and it is only as good as the

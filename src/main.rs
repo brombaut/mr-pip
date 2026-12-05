@@ -52,7 +52,8 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is and
               a message at 80% compacts history first (optional; a too-long request compacts either way)
   price.<model>  (file only)  USD per million input, output[, cached input[, cache write]] tokens, e.g.
-              price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it
+              price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it,
+              and what input and output cost apart
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
 Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew>, model.summarize and price.*;

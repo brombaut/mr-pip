@@ -362,7 +362,7 @@ under the active goal while they work:
   Goals
     ✓ Find where tool lines are printed
     ● Quieter terminal output
-        socks#1  Finding where tool lines are printed  38s · 12.1k in · 320 out
+        socks#1  Finding where tool lines are printed  38s · 12.1k in ~$0.02 · 320 out ~$0.01
     ○ Update the docs
 ```
 
@@ -426,8 +426,8 @@ context; only the report does.
 
   ```
     ⠹ delegating… 42.0s · esc to cancel
-      socks#1     Finding where tool lines are printed  38s · 12.1k in · 320 out
-      garfield#1  Reviewing the plan                    done · 21s · 7.8k in · 300 out
+      socks#1     Finding where tool lines are printed  38s · 12.1k in ~$0.02 · 320 out ~$0.01
+      garfield#1  Reviewing the plan                    done · 21s · 7.8k in ~$0.01 · 300 out ~$0.01
   ```
 
   With [goals](#the-goals-goals-123) set, they hang under the active one. The task is the `task` Mr. Pip puts in the `delegate` call, follow-ups
@@ -439,8 +439,9 @@ context; only the report does.
   characters a token) is added to the output and marked `~`, as in
   `12.1k in · ~410 out`, until the reported number replaces it. The input moves
   once per request, when its reply ends, and is not shown before the first. A server that does not stream, or streams nothing
-  while the model thinks, gives nothing to estimate; a follow-up starts from zero. A narrow terminal
-  drops them before it cuts the task. A short screen shows fewer rows and how
+  while the model thinks, gives nothing to estimate; a follow-up starts from zero. After each count
+  comes [what it cost](chat.md#session-cost-84) (#130). A narrow terminal
+  drops the costs first, then the tokens, before it cuts the task. A short screen shows fewer rows and how
   many more there are; piped output has none.
 - **Their calls** don't print on a terminal unless [the detail is on](chat.md#tool-activity-on-screen-70)
   (#119). Then, and in piped output, the crew member's tool and result lines are nested under the
