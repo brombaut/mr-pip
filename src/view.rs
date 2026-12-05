@@ -4,7 +4,6 @@
 //! one line that stays of them. Pure: the chat loop in
 //! `terminal.rs` feeds it events and decides when to draw.
 use crate::agent::AgentEvent;
-use crate::chat::{Split, Stats};
 use crate::goals::{self, Goal, Status};
 use crate::redact::redact;
 use crate::render::{ACCENT, DIM, RESET, Style, display_event, hidden};
@@ -20,8 +19,6 @@ struct Run {
     started: Instant,
     /// (input, output) tokens of this run's requests so far (#120, #126).
     tokens: (u64, u64),
-    /// What those cost (#130).
-    cost: Split,
     /// Characters of the reply arriving now, until its usage is known.
     arriving: usize,
     /// How it ended (`done`, `failed`, `stopped`) and how long it took.
@@ -59,8 +56,7 @@ impl View {
         }
     }
 
-    /// `stats`: for the prices in effect.
-    pub(crate) fn event(&mut self, event: &AgentEvent<'_>, stats: &Stats) {
+    pub(crate) fn event(&mut self, event: &AgentEvent<'_>) {
         if let Some(goals) = goals::set_by(event) {
             self.goals = goals;
         }
@@ -73,7 +69,6 @@ impl View {
                 task: one_line(task),
                 started: Instant::now(),
                 tokens: (0, 0),
-                cost: Split::default(),
                 arriving: 0,
                 ended: None,
             }),
@@ -83,7 +78,6 @@ impl View {
                 if let Some(run) = self.running(id) {
                     run.tokens.0 += reply.usage.input_tokens;
                     run.tokens.1 += reply.usage.output_tokens;
-                    run.cost.add(&reply.model, &reply.usage, stats.prices());
                     run.arriving = 0;
                 }
             }
@@ -340,7 +334,7 @@ pub(crate) fn queued_rows(
         .collect()
 }
 
-/// `socks#1  Finding the tool lines  38s · 12.1k in ~$0.02 · 320 out ~$0.01`, in columns.
+/// `socks#1  Finding the tool lines  38s · 12.1k in · 320 out`, in columns.
 fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
     let longest = |text: fn(&Run) -> &str| {
         let lengths = crew.iter().map(|run| text(run).chars().count());
@@ -354,41 +348,33 @@ fn crew_rows(crew: &[Run], indent: &str, width: usize) -> Vec<String> {
             None => seconds(run.started.elapsed()),
         })
         .collect();
-    let count = |(run, time): (&Run, &String), costs: bool| {
-        let ((input, output), mut text) = (run.tokens, time.clone());
-        let [in_cost, out_cost] = match costs {
-            true => run.cost.shown(),
-            false => Default::default(),
-        };
-        // Not known until the first reply ends.
-        if input > 0 {
-            text += &format!(" · {} in{in_cost}", short_count(input));
-        }
-        // `~` while a reply arrives: about 4 characters a token, as in `/context`.
-        match run.arriving.div_ceil(4) as u64 {
-            0 if run.tokens == (0, 0) => {}
-            0 => text += &format!(" · {} out{out_cost}", short_count(output)),
-            more => text += &format!(" · ~{} out{out_cost}", short_count(output + more)),
-        }
-        text
-    };
-    // On a narrow terminal the costs give way first, then the tokens, then the
-    // task: who is working and whether they are done matter more.
+    let counted: Vec<String> = crew
+        .iter()
+        .zip(&times)
+        .map(|(run, time)| {
+            let ((input, output), mut text) = (run.tokens, time.clone());
+            // Not known until the first reply ends.
+            if input > 0 {
+                text += &format!(" · {} in", short_count(input));
+            }
+            // `~` while a reply arrives: about 4 characters a token, as in `/context`.
+            match run.arriving.div_ceil(4) as u64 {
+                0 if run.tokens == (0, 0) => {}
+                0 => text += &format!(" · {} out", short_count(output)),
+                more => text += &format!(" · ~{} out", short_count(output + more)),
+            }
+            text
+        })
+        .collect();
+    // On a narrow terminal the tokens give way first, then the task: who is
+    // working and whether they are done matter more.
     let room = |times: &[String]| {
         let time = times.iter().map(|time| time.chars().count()).max();
         width.saturating_sub(indent.chars().count() + names + 4 + time.unwrap_or(0))
     };
     let task = longest(|run| &run.task);
-    for costs in [true, false] {
-        let counted: Vec<String> = crew
-            .iter()
-            .zip(&times)
-            .map(|row| count(row, costs))
-            .collect();
-        if room(&counted) >= task.min(TASK_ROOM) {
-            times = counted;
-            break;
-        }
+    if room(&counted) >= task.min(TASK_ROOM) {
+        times = counted;
     }
     let tasks = task.min(room(&times));
     crew.iter()
@@ -457,8 +443,7 @@ mod tests {
     use super::*;
 
     fn crew(view: &mut View, id: &str, event: AgentEvent<'_>) {
-        let stats = Stats::new(vec![("m".into(), [10.0, 100.0, 10.0, 10.0])]);
-        view.event(&AgentEvent::Crew(id, &event), &stats);
+        view.event(&AgentEvent::Crew(id, &event));
     }
 
     #[test]
@@ -596,7 +581,7 @@ mod tests {
         assert_eq!(
             view.rows(plain, 80, 10),
             [
-                "    socks#1     Finding the \u{fffd} lines  0s · 12.0k in ~$0.12 · 460 out ~$0.05",
+                "    socks#1     Finding the \u{fffd} lines  0s · 12.0k in · 460 out",
                 "    garfield#1  Reviewing the plan   done · 0s",
             ]
         );
@@ -607,11 +592,10 @@ mod tests {
             "socks#1",
             AgentEvent::TextDelta(&"é".repeat(100)),
         );
-        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 12.0k in ~$0.12 · ~560 out ~$0.05"));
+        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 12.0k in · ~560 out"));
         crew(&mut view, "socks#1", AgentEvent::Response(&reply));
-        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 18.0k in ~$0.18 · 690 out ~$0.07"));
-        // Too narrow for it all, the costs go first, then the tokens, then the task.
-        assert!(view.rows(plain, 64, 10)[0].ends_with("0s · 18.0k in · 690 out"));
+        assert!(view.rows(plain, 80, 10)[0].ends_with("0s · 18.0k in · 690 out"));
+        // Too narrow for both, the tokens go before the task.
         assert!(view.rows(plain, 50, 10)[0].contains("Finding the \u{fffd} lines"));
         assert!(!view.rows(plain, 50, 10)[0].contains(" in"));
         assert_eq!(short_count(999), "999");

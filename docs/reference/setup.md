@@ -97,8 +97,7 @@ latest request used 80% or more of it compacts history first
 
 `price.<model> = <input> <output> [<cached input> [<cache write>]]` (file only,
 any number of lines) gives your rates in USD per million tokens, so the session
-cost can be estimated when the provider doesn't report one, and input and output
-costs can be shown apart (#130). `<model>` is a
+cost can be estimated when the provider doesn't report one. `<model>` is a
 prefix of the model id the provider replies with; the longest match wins.
 Cached input and cache writes default to the input rate. mrpip ships no price
 table: prices change and depend on the provider. See

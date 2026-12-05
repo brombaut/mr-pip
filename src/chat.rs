@@ -181,23 +181,13 @@ impl Tokens {
 
 /// What one request cost (#84): a numeric `usage.cost` the provider reported
 /// (OpenRouter does, in USD), else an estimate from the longest `price.<model>`
-/// prefix of the replying model. Neither: unknown, never zero.
+/// prefix of the replying model. Neither: unknown, never zero. Responses counts
+/// cache reads and writes inside `input_tokens`, Anthropic counts cache reads and writes
+/// beside it; reasoning is already inside `output_tokens`.
 pub fn cost(model: &str, usage: &Usage, prices: &Prices) -> Option<Cost> {
     if let Some(usd) = usage.extra.get("cost").and_then(Value::as_f64) {
         return Some(Cost { usd, exact: true });
     }
-    let [input, output] = split(model, usage, prices)?;
-    Some(Cost {
-        usd: (input + output) / 1e6,
-        exact: false,
-    })
-}
-
-/// One request's input and output cost in millionths of a USD (#130), estimated from the
-/// `price.<model>` settings even when the provider reported a total: no provider
-/// reports them apart. Responses counts cache reads and writes inside
-/// `input_tokens`, Anthropic beside it; reasoning is already inside `output_tokens`.
-fn split(model: &str, usage: &Usage, prices: &Prices) -> Option<[f64; 2]> {
     let (_, [input, output, cached, write]) = prices
         .iter()
         .filter(|(prefix, _)| model.starts_with(prefix.as_str()))
@@ -206,45 +196,14 @@ fn split(model: &str, usage: &Usage, prices: &Prices) -> Option<[f64; 2]> {
     let details = usage.extra.get("input_tokens_details");
     let read = count(details.and_then(|d| d.get("cached_tokens")));
     let written = count(details.and_then(|d| d.get("cache_write_tokens")));
-    let input = (usage.input_tokens as f64 - read - written).max(0.0) * input
+    let usd = (usage.input_tokens as f64 - read - written).max(0.0) * input
         + (read + count(usage.extra.get("cache_read_input_tokens"))) * cached
-        + (written + count(usage.extra.get("cache_creation_input_tokens"))) * write;
-    Some([input, usage.output_tokens as f64 * output])
-}
-
-/// Input and output cost over some requests (#130), always estimated.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Split {
-    usd: [f64; 2],
-    /// Requests with a `price.<model>` setting, and those without.
-    priced: u64,
-    unpriced: u64,
-}
-
-impl Split {
-    pub(crate) fn add(&mut self, model: &str, usage: &Usage, prices: &Prices) {
-        match split(model, usage, prices) {
-            Some([input, output]) => {
-                self.usd[0] += input / 1e6;
-                self.usd[1] += output / 1e6;
-                self.priced += 1;
-            }
-            None => self.unpriced += 1,
-        }
-    }
-
-    /// What follows the input and the output token count: ` ~$0.15`, with `+`
-    /// when some requests have no price, nothing when none do.
-    pub(crate) fn shown(&self) -> [String; 2] {
-        self.usd.map(|usd| match (self.priced, self.unpriced) {
-            (0, _) => String::new(),
-            (_, unpriced) => {
-                // Something is never shown as nothing.
-                let usd = if usd > 0.0 { usd.max(0.0001) } else { usd };
-                format!(" ~{}{}", dollars(usd), if unpriced > 0 { "+" } else { "" })
-            }
-        })
-    }
+        + (written + count(usage.extra.get("cache_creation_input_tokens"))) * write
+        + usage.output_tokens as f64 * output;
+    Some(Cost {
+        usd: usd / 1e6,
+        exact: false,
+    })
 }
 
 /// Cost over some requests (#84), kept apart by where it came from.
@@ -346,8 +305,6 @@ pub struct Stats {
     /// Live requests by the model that answered them.
     models: BTreeMap<String, Tokens>,
     spend: BTreeMap<String, Spend>,
-    /// What the live input and output tokens cost apart (#130).
-    split: Split,
     prices: Prices,
     /// Input tokens of the largest and of the latest request.
     largest: u64,
@@ -368,10 +325,6 @@ impl Stats {
             prices,
             ..Self::default()
         }
-    }
-
-    pub(crate) fn prices(&self) -> &Prices {
-        &self.prices
     }
 
     /// Rates for requests from now on (#87); logged costs stay as charged.
@@ -424,7 +377,6 @@ impl Stats {
                 self.largest = self.largest.max(self.last);
                 let cost = cost(&reply.model, &reply.usage, &self.prices);
                 self.spend.entry(reply.model.clone()).or_default().add(cost);
-                self.split.add(&reply.model, &reply.usage, &self.prices);
                 let member = self.crew.entry(who.to_owned()).or_default();
                 member.tokens.add(&reply.usage);
                 member.spend.add(cost);
@@ -456,14 +408,13 @@ impl Stats {
     }
 
     /// The status bar's share (#53): the session's cost (#84), first so a
-    /// narrow terminal cuts the other numbers, its tokens in and out (#126) with
-    /// what each cost (#130) and, with a `context_window`, how full the latest request left it.
+    /// narrow terminal cuts the other numbers, its tokens in and out (#126) and,
+    /// with a `context_window`, how full the latest request left it.
     pub fn brief(&self, window: Option<u64>) -> String {
         let sum = |count: fn(&Tokens) -> u64| self.models.values().map(count).sum::<u64>();
         let mut parts: Vec<String> = self.total_spend().brief().into_iter().collect();
-        let [input, output] = self.split.shown();
-        parts.push(format!("{} in{input}", sum(|tokens| tokens.input)));
-        parts.push(format!("{} out{output}", sum(|tokens| tokens.output)));
+        parts.push(format!("{} in", sum(|tokens| tokens.input)));
+        parts.push(format!("{} out", sum(|tokens| tokens.output)));
         if let Some(window) = window.filter(|window| *window > 0 && self.last > 0) {
             parts.push(format!("{}% context", self.last * 100 / window));
         }
@@ -486,16 +437,15 @@ impl Stats {
             let detail = |text: &str, value: Option<u64>| {
                 value.map_or(String::new(), |value| format!(", {value} {text}"))
             };
-            let [input, output] = self.split.shown();
             lines.extend([
                 format!(
-                    "{:<10}{} tokens{},{input}",
+                    "{:<10}{} tokens{}",
                     "input",
                     total.input,
                     detail("cached", total.cached)
                 ),
                 format!(
-                    "{:<10}{} tokens{},{output}",
+                    "{:<10}{} tokens{}",
                     "output",
                     total.output,
                     detail("reasoning", total.reasoning)
@@ -2367,58 +2317,14 @@ mod tests {
             Some(Cost { usd, exact: false })
         );
         assert_eq!(cost("claude", &responses, &prices), None);
-        // Responses counts cache writes inside input_tokens too (#130).
+        // Responses counts cache writes inside input_tokens too.
         let written = usage(json!({"input_tokens": 1000, "output_tokens": 100,
             "input_tokens_details": {"cached_tokens": 400, "cache_write_tokens": 500}}));
-        let input = 100.0 * 2.0 + 400.0 * 0.5 + 500.0 * 2.5;
-        assert_eq!(split("gpt-5", &written, &prices), Some([input, 1000.0]));
-    }
-
-    #[test]
-    fn input_and_output_costs_are_split_by_each_replys_own_model() {
-        let prices: Prices = vec![
-            ("big".into(), [2.0, 10.0, 2.0, 2.0]),
-            ("small".into(), [1.0, 1.0, 1.0, 1.0]),
-        ];
-        let mut stats = Stats::new(prices);
-        let mut reply = |model: &str, value: Value| {
-            let reply = Response {
-                id: "r".into(),
-                model: model.into(),
-                status: "completed".into(),
-                output: Vec::new(),
-                usage: usage(value),
-            };
-            stats.record(&AgentEvent::Response(&reply));
-            (stats.brief(None), stats.usage(None))
-        };
-        // The provider's total stays as reported, whatever the estimate adds up to.
-        let (brief, _) = reply(
-            "big",
-            json!({"input_tokens": 100_000, "output_tokens": 10_000, "cost": 0.5}),
+        let usd = (100.0 * 2.0 + 400.0 * 0.5 + 500.0 * 2.5 + 100.0 * 10.0) / 1e6;
+        assert_eq!(
+            cost("gpt-5", &written, &prices),
+            Some(Cost { usd, exact: false })
         );
-        assert_eq!(brief, "$0.50 · 100000 in ~$0.20 · 10000 out ~$0.10");
-        let (brief, usage) = reply(
-            "small",
-            json!({"input_tokens": 100_000, "output_tokens": 10}),
-        );
-        assert_eq!(brief, "~$0.60 · 200000 in ~$0.30 · 10010 out ~$0.10");
-        assert!(
-            usage.contains("input     200000 tokens, ~$0.30\n"),
-            "{usage}"
-        );
-        assert!(!usage.contains("add price"), "{usage}");
-        // No rate for this one: the split covers only part of the tokens.
-        let (brief, _) = reply(
-            "other",
-            json!({"input_tokens": 1, "output_tokens": 1, "cost": 0.1}),
-        );
-        assert_eq!(brief, "~$0.70 · 200001 in ~$0.30+ · 10011 out ~$0.10+");
-        // Too small for four decimals is still not nothing.
-        let mut tiny = Split::default();
-        let one = self::usage(json!({"input_tokens": 1, "output_tokens": 0}));
-        tiny.add("small", &one, &stats.prices);
-        assert_eq!(tiny.shown(), [" ~$0.0001", " ~$0.00"]);
     }
 
     #[test]
@@ -2454,16 +2360,10 @@ mod tests {
             json!({"input_tokens": 500_000, "output_tokens": 0}),
         );
         stats.record(&AgentEvent::Crew("socks", &AgentEvent::Response(&crew)));
-        assert_eq!(
-            stats.brief(None),
-            "~$0.75 · 500010 in ~$0.50+ · 10 out ~$0.00+"
-        );
+        assert_eq!(stats.brief(None), "~$0.75 · 500010 in · 10 out");
         let unknown = reply("mystery", json!({"input_tokens": 1, "output_tokens": 1}));
         assert_eq!(stats.record(&AgentEvent::Response(&unknown)), None);
-        assert_eq!(
-            stats.brief(None),
-            "~$0.75+ · 500011 in ~$0.50+ · 11 out ~$0.00+"
-        );
+        assert_eq!(stats.brief(None), "~$0.75+ · 500011 in · 11 out");
         let text = stats.usage(None);
         for line in [
             "  big      1 request, 10 in, 10 out, $0.25",
@@ -2691,10 +2591,7 @@ mod tests {
             ]
         );
         // The session's cost is the members' added up, each request once.
-        assert_eq!(
-            stats.brief(None),
-            "~$1.25 · 1000010 in ~$1.00+ · 5 out ~$0.00+"
-        );
+        assert_eq!(stats.brief(None), "~$1.25 · 1000010 in · 5 out");
         assert!(stats.fresh().crew(&agent).contains("socks"));
         // The start screen's version (#128) has no session numbers.
         assert_eq!(

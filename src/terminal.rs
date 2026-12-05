@@ -615,7 +615,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 let (output, errors) = &mut *terminal.borrow_mut();
                 // The crew's rows (#120) stay until the next thing Mr. Pip does.
                 if style.tty {
-                    view.borrow_mut().event(&event, stats);
+                    view.borrow_mut().event(&event);
                     if let AgentEvent::Request(_) = event {
                         let lines = view.borrow_mut().settle(style, width());
                         if !lines.is_empty() {
