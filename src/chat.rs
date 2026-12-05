@@ -744,7 +744,12 @@ fn plural(count: u64, word: &str) -> String {
 fn limits(tool: &str) -> Option<String> {
     use crate::{bash, code_search, edit_file, list_files, read_file, web_fetch, web_search};
     Some(match tool {
-        "read_file" => format!("{} bytes per file", read_file::MAX_READ_BYTES),
+        "read_file" => format!(
+            "{} bytes returned, {} with max_lines, {} bytes per file",
+            read_file::DEFAULT_READ_BYTES,
+            read_file::MAX_READ_BYTES,
+            read_file::MAX_FILE_BYTES
+        ),
         "list_files" => format!(
             "{} entries, {} output bytes",
             list_files::MAX_LIST_ENTRIES,
@@ -753,12 +758,13 @@ fn limits(tool: &str) -> Option<String> {
         "code_search" => format!(
             "{} s timeout, {} output bytes",
             code_search::TIMEOUT.as_secs(),
-            bash::STREAM_LIMIT
+            code_search::MAX_OUTPUT_BYTES
         ),
         "bash" => format!(
-            "{} s timeout, {} bytes each of stdout and stderr",
+            "{} s timeout, first {} and last {} bytes each of stdout and stderr",
             bash::TIMEOUT.as_secs(),
-            bash::STREAM_LIMIT
+            bash::HEAD_BYTES,
+            bash::TAIL_BYTES
         ),
         "edit_file" => format!("{} bytes per file", edit_file::MAX_EDIT_BYTES),
         "web_fetch" => format!(
@@ -1076,7 +1082,7 @@ pub async fn git_snapshot(workspace: &Path) -> String {
 // ponytail: repo-local config can still run clean filters during `status`
 // (fsmonitor is turned off); drop `status` for untrusted repos if that matters.
 async fn git(workspace: &Path, args: &[&str]) -> Option<String> {
-    use crate::bash::capture;
+    use crate::code_search::capture;
     use std::process::Stdio;
     use tokio::{process::Command, time::timeout};
     const LIMIT: usize = 2048;

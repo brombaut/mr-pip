@@ -2,7 +2,6 @@
 //! over the workspace. No shell: every input is its own argv entry. rg runs with
 //! its cwd set to the pinned workspace descriptor, never the workspace pathname.
 use crate::{
-    bash::{STREAM_LIMIT, capture},
     tools::{ToolContext, ToolOutcome, ToolRegistry},
     workspace::{confined_open, pin, valid_relative},
 };
@@ -10,9 +9,14 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 use std::{fs::File, os::fd::AsRawFd, path::Path, process::Stdio, sync::Arc, time::Duration};
-use tokio::{process::Command, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    time::timeout,
+};
 
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -131,10 +135,25 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
                 "truncated": truncated,
             });
             if !stderr.is_empty() {
-                output["warnings"] = stderr.chars().take(STREAM_LIMIT).collect::<String>().into();
+                output["warnings"] = stderr
+                    .chars()
+                    .take(MAX_OUTPUT_BYTES)
+                    .collect::<String>()
+                    .into();
             }
             ToolOutcome::Success { output }
         }
         _ => ToolOutcome::error("ripgrep was terminated"),
     }
+}
+
+/// Keep reading past the cap so a chatty command never blocks on a full pipe.
+pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin) -> (Vec<u8>, bool) {
+    let (mut kept, mut truncated, mut buffer) = (Vec::new(), false, [0; 8192]);
+    while let Ok(read @ 1..) = reader.read(&mut buffer).await {
+        let room = MAX_OUTPUT_BYTES - kept.len();
+        kept.extend_from_slice(&buffer[..read.min(room)]);
+        truncated |= read > room;
+    }
+    (kept, truncated)
 }

@@ -69,7 +69,15 @@ fails closed; there is no canonicalize-then-open fallback. Only nonempty relativ
 paths without `.`/`..` segments are accepted. Errors contain no requested or
 resolved filenames. No confirmation is required for this read-only capability.
 
-Only regular UTF-8 files up to **65,536 bytes** are returned. Oversized, binary,
+**How much is returned (#122):** whole lines from the top, up to **16 KiB**.
+`start_line` (from 1, as in `code_search` results) starts further down, and
+`max_lines` sets how many lines, up to 64 KiB. A whole file comes back as
+`{"content":"...","truncated":false}`. A part of one adds `start_line`,
+`end_line` and `total_lines`, and when there is more, `truncated` is true and
+`next_start_line` says where to carry on. A single line over the cap is cut,
+with a `note`. A `start_line` past the end is an error that gives the line count.
+
+Only regular UTF-8 files up to **16 MiB** are read. Oversized, binary,
 missing, or unreadable files produce recoverable errors, never partial content.
 The actual read is bounded as well as the metadata check. Linux `O_PATH` pins the
 inode without activating devices or blocking on FIFOs; after verifying its type,
@@ -149,8 +157,10 @@ the command guard flags it, and `--dangerously-purr` approves unasked. See
 
 An approved command runs as `bash -c` in the workspace with stdin closed and
 `MRPIP_API_KEY` (and the var `api_key_env` names) removed from its environment, in its
-own process group, with a 300-second timeout. stdout and stderr are each capped at
-32768 bytes, and truncation is reported. The model gets `exit_code`, `signal`,
+own process group, with a 300-second timeout. stdout and stderr each keep
+their first 4 KiB and last 12 KiB, cut at line breaks where possible, with
+`[... N bytes omitted ...]` between them and `stdout_truncated` or
+`stderr_truncated` set (#122). The model gets `exit_code`, `signal`,
 `stdout` and `stderr` separately: exit 0 is `success`, anything else is `failed`
 (a missing exit code is never reported as 0). On timeout or Ctrl-C the whole
 process group is killed and reaped, and the result is `interrupted` with
@@ -290,8 +300,8 @@ Run `git diff`, read each changed file in full, then ...
   (`license`, `compatibility`, `metadata`, `allowed-tools`) are ignored. The
   rest of the file is the instructions. `SKILL.md` is capped at 64 KiB.
 - Files in a skill's folder (`scripts/`, `references/`, `assets/`) load with
-  the `skill` tool's `file` argument, relative to the folder, under the same
-  limits as `read_file` (64 KiB, UTF-8, no symlinks or `..`). That is the only
+  the `skill` tool's `file` argument, relative to the folder, whole and under
+  the same path checks as `read_file` (up to 64 KiB, UTF-8, no symlinks or `..`). That is the only
   way in for a user skill, which lives outside the workspace. Running a
   skill's scripts still goes through Mittens' `bash` and its approvals.
 - A broken skill (no frontmatter, a missing field, a name that doesn't match,

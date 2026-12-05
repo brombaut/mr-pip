@@ -23,7 +23,9 @@ use tokio::{
 };
 
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(300);
-pub(crate) const STREAM_LIMIT: usize = 32 * 1024;
+/// Kept of each of stdout and stderr: this much of the start and of the end.
+pub(crate) const HEAD_BYTES: usize = 4 * 1024;
+pub(crate) const TAIL_BYTES: usize = 12 * 1024;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -121,15 +123,37 @@ async fn execute(
     }
 }
 
-/// Keep reading past the cap so a chatty command never blocks on a full pipe.
-pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin) -> (Vec<u8>, bool) {
-    let (mut kept, mut truncated, mut buffer) = (Vec::new(), false, [0; 8192]);
+/// The start and the end of a stream (#122): a long test or build run says what
+/// failed at the end. Reads past the caps, so a chatty command never blocks on a
+/// full pipe.
+async fn capture(mut reader: impl AsyncRead + Unpin) -> (Vec<u8>, bool) {
+    let (mut head, mut tail) = (Vec::new(), Vec::new());
+    let (mut omitted, mut buffer) = (0, [0; 8192]);
     while let Ok(read @ 1..) = reader.read(&mut buffer).await {
-        let room = STREAM_LIMIT - kept.len();
-        kept.extend_from_slice(&buffer[..read.min(room)]);
-        truncated |= read > room;
+        let (first, rest) = buffer[..read].split_at(read.min(HEAD_BYTES - head.len()));
+        head.extend_from_slice(first);
+        tail.extend_from_slice(rest);
+        let extra = tail.len().saturating_sub(TAIL_BYTES);
+        tail.drain(..extra);
+        omitted += extra;
     }
-    (kept, truncated)
+    if omitted == 0 {
+        head.append(&mut tail);
+        return (head, false);
+    }
+    // Cut at line breaks, unless the line is so long that it would cost much.
+    const SLACK: usize = 1024;
+    if let Some(back) = head.iter().rev().take(SLACK).position(|b| *b == b'\n') {
+        head.truncate(head.len() - back);
+        omitted += back;
+    }
+    if let Some(at) = tail.iter().take(SLACK).position(|b| *b == b'\n') {
+        tail.drain(..=at);
+        omitted += at + 1;
+    }
+    head.extend_from_slice(format!("\n[... {omitted} bytes omitted ...]\n").as_bytes());
+    head.append(&mut tail);
+    (head, true)
 }
 
 /// A descendant that escaped the process group (e.g. via setsid) can hold a pipe
@@ -195,9 +219,30 @@ mod tests {
         else {
             panic!("expected success")
         };
-        assert_eq!(output["stdout"].as_str().unwrap().len(), STREAM_LIMIT);
+        let omitted = 100_000 - HEAD_BYTES - TAIL_BYTES;
+        assert_eq!(
+            output["stdout"].as_str().unwrap().replace('\0', ""),
+            format!("\n[... {omitted} bytes omitted ...]\n")
+        );
         assert_eq!(output["stdout_truncated"], true);
         assert_eq!(output["stderr_truncated"], false);
+    }
+
+    #[tokio::test]
+    async fn long_output_keeps_whole_lines_from_the_start_and_the_end() {
+        let all: String = (1..=20_000).map(|n| format!("{n}\n")).collect();
+        let (kept, truncated) = capture(all.as_bytes()).await;
+        let kept = String::from_utf8(kept).unwrap();
+        assert!(truncated && kept.len() <= HEAD_BYTES + TAIL_BYTES + 64);
+        let (head, rest) = kept.split_once("\n[... ").unwrap();
+        let (omitted, tail) = rest.split_once(" bytes omitted ...]\n").unwrap();
+        assert!(all.starts_with(head) && head.ends_with('\n'));
+        assert!(all.ends_with(&format!("\n{tail}")) && tail.ends_with("\n20000\n"));
+        let omitted: usize = omitted.parse().unwrap();
+        assert_eq!(head.len() + omitted + tail.len(), all.len());
+        // Exactly at the cap nothing is cut.
+        let fits = &all.as_bytes()[..HEAD_BYTES + TAIL_BYTES];
+        assert_eq!(capture(fits).await, (fits.to_vec(), false));
     }
 
     #[tokio::test]

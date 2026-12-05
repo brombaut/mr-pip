@@ -938,7 +938,8 @@ pub(crate) fn display_event(
             // The inputs worth showing, in order. edit_file's texts are in its
             // approval prompt; an unrecognized tool's inputs stay hidden.
             let keys: &[&str] = match call.name.as_str() {
-                "read_file" | "list_files" | "edit_file" => &["path"],
+                "read_file" => &["path", "start_line", "max_lines"],
+                "list_files" | "edit_file" => &["path"],
                 "web_fetch" => &["url"],
                 "code_search" => &["pattern", "path", "file_type", "case_sensitive"],
                 "bash" => &["command"],

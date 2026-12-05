@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use mr_pip::{
-    read_file::{MAX_READ_BYTES, register_read_file},
+    read_file::{DEFAULT_READ_BYTES, MAX_FILE_BYTES, MAX_READ_BYTES, register_read_file},
     tools::{Cancellation, ToolCall, ToolContext, ToolOutcome, ToolRegistry},
 };
 use serde_json::json;
@@ -48,12 +48,15 @@ fn context() -> ToolContext {
     }
 }
 async fn dispatch(registry: &ToolRegistry, path: &str) -> ToolOutcome {
+    call(registry, json!({"path": path})).await
+}
+async fn call(registry: &ToolRegistry, arguments: serde_json::Value) -> ToolOutcome {
     registry
         .dispatch(
             &ToolCall {
                 call_id: "read".into(),
                 name: "read_file".into(),
-                arguments: json!({"path": path}).to_string(),
+                arguments: arguments.to_string(),
             },
             &context(),
         )
@@ -83,7 +86,7 @@ async fn reads_utf8_empty_and_exact_limit_without_confirmation() {
     for (path, content) in [
         ("nested/unicode.txt", "héllo 🦀".to_owned()),
         ("empty", String::new()),
-        ("limit", "x".repeat(MAX_READ_BYTES)),
+        ("limit", "x".repeat(DEFAULT_READ_BYTES)),
     ] {
         fs::write(f.0.join(path), &content).unwrap();
         assert_eq!(
@@ -103,11 +106,73 @@ async fn reads_utf8_empty_and_exact_limit_without_confirmation() {
 }
 
 #[tokio::test]
+async fn long_files_come_in_sections_that_add_up_to_the_file() {
+    let f = Fixture::new();
+    let registry = f.registry();
+    let read = async |arguments| match call(&registry, arguments).await {
+        ToolOutcome::Success { output } => output,
+        outcome => panic!("{outcome:?}"),
+    };
+    // Over the 64 KiB that used to be refused, without a newline at the end.
+    let lines: Vec<String> = (1..=9000).map(|n| format!("línea {n}")).collect();
+    let text = lines.join("\n");
+    assert!(text.len() > MAX_READ_BYTES);
+    fs::write(f.0.join("long"), &text).unwrap();
+    let (mut joined, mut next) = (String::new(), json!(1));
+    while !next.is_null() {
+        let part = read(json!({"path": "long", "start_line": next})).await;
+        let content = part["content"].as_str().unwrap();
+        assert!(content.len() <= DEFAULT_READ_BYTES);
+        assert_eq!(part["start_line"], next);
+        assert_eq!(part["total_lines"], 9000);
+        assert_eq!(part["truncated"], !part["next_start_line"].is_null());
+        joined += content;
+        next = part["next_start_line"].clone();
+    }
+    assert_eq!(joined, text);
+
+    assert_eq!(
+        read(json!({"path": "long", "start_line": 41, "max_lines": 2})).await,
+        json!({"content": "línea 41\nlínea 42\n", "truncated": true, "start_line": 41,
+            "end_line": 42, "total_lines": 9000, "next_start_line": 43})
+    );
+    // Asking for more gets more, up to the larger cap.
+    let more = read(json!({"path": "long", "max_lines": 9000})).await;
+    let size = more["content"].as_str().unwrap().len();
+    assert!(size > DEFAULT_READ_BYTES && size <= MAX_READ_BYTES);
+
+    for (arguments, expected) in [
+        (json!({"path": "long", "start_line": 9001}), "9000 lines"),
+        (json!({"path": "long", "start_line": 0}), "at least 1"),
+        (json!({"path": "long", "max_lines": 0}), "at least 1"),
+    ] {
+        assert_error(call(&registry, arguments).await, expected);
+    }
+
+    // A line over the cap is cut between characters, and reading gets past it.
+    fs::write(
+        f.0.join("min.js"),
+        format!("x{}\nend\n", "é".repeat(DEFAULT_READ_BYTES)),
+    )
+    .unwrap();
+    let cut = read(json!({"path": "min.js"})).await;
+    assert_eq!(
+        cut["content"].as_str().unwrap().len(),
+        DEFAULT_READ_BYTES - 1
+    );
+    assert_eq!(
+        (&cut["truncated"], &cut["next_start_line"]),
+        (&json!(true), &json!(2))
+    );
+    assert!(cut["note"].as_str().unwrap().contains("line 1 is longer"));
+}
+
+#[tokio::test]
 async fn rejects_missing_invalid_paths_nonfiles_binary_and_oversize_without_leaks() {
     let f = Fixture::new();
     fs::create_dir(f.0.join("dir")).unwrap();
     fs::write(f.0.join("binary"), [0xff]).unwrap();
-    fs::write(f.0.join("large"), vec![b'x'; MAX_READ_BYTES + 1]).unwrap();
+    fs::write(f.0.join("large"), vec![b'x'; MAX_FILE_BYTES + 1]).unwrap();
     rustix::fs::mknodat(
         rustix::fs::CWD,
         f.0.join("pipe"),
@@ -138,7 +203,7 @@ async fn rejects_missing_invalid_paths_nonfiles_binary_and_oversize_without_leak
         assert_error(dispatch(&registry, path).await, "regular file");
     }
     assert_error(dispatch(&registry, "binary").await, "UTF-8");
-    assert_error(dispatch(&registry, "large").await, "65536");
+    assert_error(dispatch(&registry, "large").await, "16777216");
     assert_error(
         dispatch(&registry, "nul\0sensitive-marker").await,
         "cannot open",

@@ -7,7 +7,7 @@
 //! <name>` sends one with your message. A skill is text: it adds no tools and
 //! changes no approvals.
 use crate::{
-    read_file::read,
+    read_file::{MAX_READ_BYTES, read},
     tools::{ToolContext, ToolOutcome, ToolRegistry},
     workspace::{blocking, confined_open, pin, reopen_readable, valid_relative},
 };
@@ -302,7 +302,13 @@ fn read_resource(skill: &Skill, file: &str) -> ToolOutcome {
         return ToolOutcome::error("cannot find the skill's folder");
     };
     match pin(root) {
-        Ok(root) => read(&root, &format!("{}/{file}", skill.name)),
+        // Whole, unlike `read_file`: the skill tool has no line ranges.
+        Ok(root) => match read(&root, &format!("{}/{file}", skill.name), MAX_READ_BYTES) {
+            Ok(content) => ToolOutcome::Success {
+                output: json!({"content": content, "truncated": false}),
+            },
+            Err(message) => ToolOutcome::error(message),
+        },
         Err(error) => ToolOutcome::error(error),
     }
 }
