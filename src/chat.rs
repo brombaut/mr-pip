@@ -1443,7 +1443,8 @@ pub enum Command<'a> {
     Resume(&'a str),
     Sessions,
     Model(Option<&'a str>),
-    Config,
+    /// `/config <name>` switches to a named config (#133).
+    Config(Option<&'a str>),
     Usage,
     /// `/context` (#110): what fills the context window, by source.
     Context,
@@ -1462,7 +1463,8 @@ const HELP: &str = "\
 /sessions          list recent saved sessions
 /model [id]        show the model and the provider's list, or switch from the next turn on
                    (with the router: auto, strong or weak; any other pins a model)
-/config            show the active settings (never the key)
+/config [name]     show the active settings (never the key) and each named config's models,
+                   or switch to a named config from the next turn on (default: the top of the file)
 /usage             show this session's token use and cost
 /context           show what fills the context window, by source (estimated)
 /crew              show each crew member's job, model, tools, delegations, tokens and cost
@@ -1563,7 +1565,7 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
         ("resume", id) => Some(Command::Resume(id.unwrap_or("last"))),
         ("sessions", None) => Some(Command::Sessions),
         ("model", id) => Some(Command::Model(id)),
-        ("config", None) => Some(Command::Config),
+        ("config", name) => Some(Command::Config(name)),
         ("usage", None) => Some(Command::Usage),
         ("context", None) => Some(Command::Context),
         ("crew", None) => Some(Command::Crew),
@@ -1584,10 +1586,69 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
     }
 }
 
+/// Whether the config `name` (`None`: the top of the file) can take over from
+/// this run's `settings` (#133): it passes startup's checks and speaks the
+/// same API, since history belongs to one protocol.
+pub fn switchable(name: Option<&str>, settings: &Value) -> Result<ConfigFile, String> {
+    let file = ConfigFile::load()
+        .and_then(|file| file.named(name))
+        .and_then(|file| config::check(&file).map(|()| file))
+        .map_err(|error| error.to_string())?;
+    let api = match config::api(&file) {
+        Ok(config::Api::Anthropic) => "anthropic",
+        _ => "responses",
+    };
+    if settings["api"] != api {
+        let name = name.unwrap_or(config::DEFAULT_CONFIG);
+        return Err(format!(
+            "config {name} uses the {api} API and this session doesn't; history belongs to one API, so start it with `mrpip --config {name}`"
+        ));
+    }
+    Ok(file)
+}
+
+/// Each named config with the provider and the model each crew member would
+/// use (#133); `*` marks `active` (`None`: the top of the file).
+pub fn configs(file: &ConfigFile, active: Option<&str>) -> String {
+    let active = active.unwrap_or(config::DEFAULT_CONFIG);
+    let mut lines = vec![format!(
+        "{:<11}/config <name> switches; * is this one",
+        "configs"
+    )];
+    for name in std::iter::once(config::DEFAULT_CONFIG).chain(file.names()) {
+        let Ok(named) = file.named(Some(name)) else {
+            continue;
+        };
+        let setting = |key: &str| config::setting(&named, key);
+        let api = setting("api").unwrap_or_else(|| "responses".into());
+        let url = setting("base_url").unwrap_or_else(|| "no base_url".into());
+        let mark = if name == active { '*' } else { ' ' };
+        lines.push(format!("{mark} {name:<9}{api}  {url}"));
+        let pip = match (
+            setting("router").as_deref(),
+            setting("model.strong"),
+            setting("model.weak"),
+        ) {
+            (Some("auto"), Some(strong), Some(weak)) => {
+                format!("router: strong {strong}, weak {weak}")
+            }
+            _ => setting("default_model").unwrap_or_else(|| "no default_model".into()),
+        };
+        lines.push(format!("    {:<11}{pip}", "pip"));
+        for role in ROLES {
+            let model = config::role_model(&named, role).unwrap_or_else(|| "same as pip".into());
+            lines.push(format!("    {role:<11}{model}"));
+        }
+    }
+    lines.join("\n")
+}
+
 /// `~/.mrpip/config` as last read, so it can be reread when it changes (#87).
 pub struct Reload {
     modified: Option<std::time::SystemTime>,
     file: ConfigFile,
+    /// The named config in use (#133); `None` is the top of the file.
+    name: Option<String>,
 }
 
 /// What a reload can change live: the models and prices. The rest is fixed
@@ -1608,11 +1669,12 @@ const RESTART_ONLY: [&str; 11] = [
 const ROLES: [&str; 5] = ["socks", "mittens", "garfield", "cheshire", "summarize"];
 
 impl Reload {
-    /// `file` is what the session started with.
-    pub fn new(file: ConfigFile) -> Self {
+    /// `file` is what the session started with, as config `name` sees it.
+    pub fn new(file: ConfigFile, name: Option<String>) -> Self {
         Self {
             modified: config::modified(),
             file,
+            name,
         }
     }
 
@@ -1632,7 +1694,7 @@ impl Reload {
             return Ok(Vec::new());
         }
         self.modified = modified;
-        match ConfigFile::load() {
+        match ConfigFile::load().and_then(|file| file.named(self.name.as_deref())) {
             Ok(file) => {
                 let old = std::mem::replace(&mut self.file, file);
                 let mut lines = apply(&old, &self.file, agent, settings, stats, session)?;
@@ -1759,7 +1821,14 @@ fn apply<C: ModelClient>(
 /// Open a saved session for this chat: same api, and tools if it used them.
 /// `settings` (never the key) goes in its `resume` line.
 pub fn resume(id: &str, settings: &Value) -> Result<Resumed, Box<dyn std::error::Error>> {
-    let resumed = Session::resume(id)?;
+    continue_session(Session::resume(id)?, settings)
+}
+
+/// A session read back, if this run can carry it on; its `resume` line is written.
+pub fn continue_session(
+    resumed: Resumed,
+    settings: &Value,
+) -> Result<Resumed, Box<dyn std::error::Error>> {
     if resumed.start["api"] != settings["api"] {
         return Err("that session used a different api; history is native to one protocol".into());
     }
@@ -1779,6 +1848,7 @@ pub async fn command<C: ModelClient>(
     settings: &mut Value,
     line: &str,
     command: Command<'_>,
+    switch: &mut Option<Option<String>>,
 ) -> io::Result<Result<String, String>> {
     if let Some(session) = session {
         session.record("command", json!({"text": line}))?;
@@ -1811,7 +1881,19 @@ pub async fn command<C: ModelClient>(
                 agent.set_goals(resumed.goals);
                 *stats = Stats::resumed(stats.prices.clone(), &resumed.usage);
                 *session = Some(resumed.session);
-                text
+                // Back to the config it last used (#133), if it still can be.
+                let config = resumed.start["config"].as_str().map(str::to_owned);
+                if resumed.start["config"] == settings["config"] {
+                    text
+                } else {
+                    match switchable(config.as_deref(), settings) {
+                        Ok(_) => {
+                            *switch = Some(config);
+                            text
+                        }
+                        Err(error) => format!("{text}; staying on this config: {error}"),
+                    }
+                }
             })
             .map_err(|error| error.to_string()),
         Command::Sessions => Session::list(10)
@@ -1877,7 +1959,15 @@ pub async fn command<C: ModelClient>(
             settings["model"] = model.clone().into();
             Ok(format!("model is now {model}{tier}{again}"))
         }
-        Command::Config => {
+        Command::Config(Some(name)) => switchable(Some(name), settings).map(|_| {
+            *switch = Some(
+                Some(name)
+                    .filter(|name| *name != config::DEFAULT_CONFIG)
+                    .map(str::to_owned),
+            );
+            format!("switching to config {name}")
+        }),
+        Command::Config(None) => {
             let mut lines: Vec<_> = settings
                 .as_object()
                 .into_iter()
@@ -1891,6 +1981,10 @@ pub async fn command<C: ModelClient>(
                 Some(session) => format!("{:<11}{}", "session", session.id),
                 None => format!("{:<11}not saved", "session"),
             });
+            match ConfigFile::load() {
+                Ok(file) => lines.push(configs(&file, settings["config"].as_str())),
+                Err(error) => lines.push(format!("config: {error}")),
+            }
             Ok(lines.join("\n"))
         }
         Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),

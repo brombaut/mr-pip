@@ -32,7 +32,8 @@ use std::{
 };
 use tokio::sync::mpsc::Receiver;
 
-const SYNOPSIS: &str = "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]";
+const SYNOPSIS: &str =
+    "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--config NAME] [--verbose]";
 
 const HELP: &str = "
 
@@ -57,6 +58,9 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
 Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew>, model.summarize and price.*;
   the others need a restart.
+Named configs: a `[name]` line starts one; the lines after it override the top of the file, e.g. stronger models
+  or another provider and key. /config lists each one's models; /config <name> switches mid-session (same api only),
+  and /config default goes back to the top of the file.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
 Tools are on by default (responses API; Linux kernel 5.6+). Mr. Pip coordinates with read_file, list_files, code_search,
@@ -76,7 +80,8 @@ By default every bash command, file edit, web fetch and note to memory is shown 
   force push to main or master. NOTHING ELSE IS CHECKED. bash is not sandboxed: the model can run any command, reach
   outside the workspace, change or delete anything you can, and reach the network, with nobody checking. Use only where
   a mistake is cheap to undo.
---resume ID: continue a saved session (ID is its file name without .jsonl, or `last`).
+--resume ID: continue a saved session (ID is its file name without .jsonl, or `last`), on the config it last used.
+--config NAME: start on the named config (a `[NAME]` section of ~/.mrpip/config).
   Session logs hold everything the model saw, including file contents and command output; never the API key.
 --verbose: also log API request/response metadata and raw tool inputs and outputs to stderr
   (bash commands, file contents and search results are printed unredacted; the API key never is).
@@ -94,6 +99,8 @@ struct Options {
     /// `--purr` ("guarded", #69) or `--dangerously-purr` ("all", #68); `None` asks.
     approve: Option<&'static str>,
     resume: Option<String>,
+    /// `--config NAME` (#133): a `[NAME]` section of the config file.
+    config: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -141,6 +148,7 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
             "--purr",
             "--dangerously-purr",
             "--resume",
+            "--config",
         ]
         .contains(&flag)
         {
@@ -150,7 +158,7 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
             return Err(format!("{flag} given more than once"));
         }
         seen.push(flag.to_owned());
-        let takes_value = flag == "--resume";
+        let takes_value = flag == "--resume" || flag == "--config";
         if !takes_value && inline.is_some() {
             return Err(format!("{flag} takes no value"));
         }
@@ -168,6 +176,9 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
                     return Err("give --purr or --dangerously-purr, not both".into());
                 }
                 options.approve = Some(if flag == "--purr" { "guarded" } else { "all" });
+            }
+            "--config" => {
+                options.config = Some(value().ok_or("--config requires a config name")?);
             }
             _ => {
                 options.resume = Some(value().ok_or("--resume requires a session id or `last`")?);
@@ -240,14 +251,79 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Cli::Run(options) => options,
     };
-    let file = ConfigFile::load()?;
-    let max_tokens = max_tokens(&file)?;
-    let save = sessions_enabled(&file)?;
-    let context_window = context_window(&file)?;
-    let web_search = web_search(&file)?;
+    let mut file = ConfigFile::load()?;
+    // Sessions are on or off for the whole run, whatever a switch says.
+    let save = sessions_enabled(&file.named(options.config.as_deref())?)?;
     if options.resume.is_some() && !save {
         return Err("--resume needs sessions = on".into());
     }
+    let mut resumed = options.resume.as_deref().map(Session::resume).transpose()?;
+    // The config a resumed session last used, unless --config names one (#133).
+    let mut name = options
+        .config
+        .clone()
+        .or_else(|| {
+            resumed.as_ref()?.start["config"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .filter(|name| name != config::DEFAULT_CONFIG);
+    let style = Style::detect(options.verbose);
+    let (mut carry, mut terminal) = (None, None);
+    loop {
+        let named = file.named(name.as_deref())?;
+        let next = start(
+            &options,
+            named,
+            name.clone(),
+            save,
+            style,
+            resumed.take(),
+            carry.take(),
+            &mut terminal,
+        )
+        .await?;
+        match next {
+            Some((next, state)) => {
+                (name, carry) = (next, Some(state));
+                file = ConfigFile::load()?;
+            }
+            None => return Ok(()),
+        }
+    }
+}
+
+/// What a switch to another config (#133) keeps.
+struct Carry {
+    history: Vec<mr_pip::api::Item>,
+    goals: Vec<mr_pip::goals::Goal>,
+    stats: Stats,
+    session: Option<Session>,
+}
+
+/// The raw terminal and the input thread, kept across switches: a second
+/// reader would take keystrokes from the first.
+struct Terminal {
+    _raw: Option<RawMode>,
+    input: Receiver<io::Result<mr_pip::line_editor::Input>>,
+}
+
+/// Builds the chat on config `name` and runs it. `Some` is a switch to
+/// another config, with what carries over.
+#[allow(clippy::too_many_arguments)] // startup's pieces, each from run
+async fn start(
+    options: &Options,
+    file: ConfigFile,
+    name: Option<String>,
+    save: bool,
+    style: Style,
+    resumed: Option<session::Resumed>,
+    carry: Option<Carry>,
+    terminal: &mut Option<Terminal>,
+) -> Result<Option<(Option<String>, Carry)>, Box<dyn std::error::Error>> {
+    let max_tokens = max_tokens(&file)?;
+    let context_window = context_window(&file)?;
+    let web_search = web_search(&file)?;
     // Validate and pin authority before discovery or any inference request.
     let (confirmation, mut prompts) = Approvals::new();
     // Tools are on by default, in the startup directory; the anthropic API is text-only.
@@ -291,6 +367,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Settings only: the key and auth headers are never written.
     let settings = json!({
         "version": env!("CARGO_PKG_VERSION"),
+        // The named config (#133); null is the top of the file.
+        "config": name,
         "api": api_name,
         "base_url": config.base_url,
         "model": config.default_model,
@@ -307,20 +385,33 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "model.strong": router.as_ref().map(|router| &router.strong),
         "model.weak": router.as_ref().map(|router| &router.weak),
     });
-    let (mut history, mut goals) = (Vec::new(), Vec::new());
-    let mut stats = Stats::new(file.prices().clone());
-    let session = match (&options.resume, save) {
-        (Some(id), _) => {
-            let resumed = chat::resume(id, &settings)?;
-            history = resumed.history;
-            goals = resumed.goals;
-            stats = Stats::resumed(file.prices().clone(), &resumed.usage);
-            Some(resumed.session)
+    let switched = carry.is_some();
+    let (history, goals, stats, session) = match (carry, resumed) {
+        (Some(carry), _) => {
+            let mut stats = carry.stats;
+            stats.set_prices(file.prices().clone());
+            if let Some(session) = &carry.session {
+                session.record("switch", settings.clone())?;
+            }
+            (carry.history, carry.goals, stats, carry.session)
         }
-        (None, true) => Some(Session::create(settings.clone())?),
-        (None, false) => None,
+        (None, Some(resumed)) => {
+            let resumed = chat::continue_session(resumed, &settings)?;
+            let stats = Stats::resumed(file.prices().clone(), &resumed.usage);
+            (resumed.history, resumed.goals, stats, Some(resumed.session))
+        }
+        (None, None) => {
+            let session = save
+                .then(|| Session::create(settings.clone()))
+                .transpose()?;
+            (
+                Vec::new(),
+                Vec::new(),
+                Stats::new(file.prices().clone()),
+                session,
+            )
+        }
     };
-    let style = Style::detect(options.verbose);
     // The start screen, also redrawn by `/clear` (#95). Only on a terminal.
     let mut info = Vec::new();
     if style.tty {
@@ -342,6 +433,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (None, _) => "session    not saved".into(),
             },
         ];
+        if let Some(name) = &name {
+            info.insert(2, format!("config     {name}"));
+        }
         match settings["approve"].as_str() {
             Some("all") => info.push(
                 "approvals  OFF: almost any bash command runs unasked (--dangerously-purr)".into(),
@@ -352,8 +446,28 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         }
         let mut screen = Padded::new(io::stderr(), true, style.color);
-        writeln!(screen, "{CLEAR_SCREEN}{}", banner(style.color, &info))?;
+        if switched {
+            let name = name.as_deref().unwrap_or(config::DEFAULT_CONFIG);
+            writeln!(
+                screen,
+                "config {name}: {} ({api_name})",
+                config.default_model
+            )?;
+        } else {
+            writeln!(screen, "{CLEAR_SCREEN}{}", banner(style.color, &info))?;
+        }
     }
+    let chat = Chat {
+        prompts: &mut prompts,
+        style,
+        session,
+        settings,
+        stats,
+        file,
+        name,
+        banner: info,
+        terminal,
+    };
     match (config.api, tools) {
         (Api::Anthropic, _) => {
             let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
@@ -361,21 +475,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             agent.set_instructions(chat::system_prompt(None, &session::today()));
             agent.set_history(history);
             agent.set_goals(goals);
-            run_chat(
-                agent,
-                &mut prompts,
-                style,
-                session,
-                settings,
-                stats,
-                file,
-                info,
-            )
-            .await
+            run_chat(agent, chat).await
         }
         (Api::Responses, tools) => {
             let client = ResponsesClient::new(&config.api_key, &config.base_url)?
-                .with_web_search(settings["web_search"] == "hosted");
+                .with_web_search(chat.settings["web_search"] == "hosted");
             let workspace = tools
                 .as_ref()
                 .map(|(_, context, _)| context.workspace.clone());
@@ -402,7 +506,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 prompt = prompt + &environment + &instructions + &skills;
                 // The crew (#76). What each may do is the tools it is given.
-                let search = (settings["web_search"] == "local").then_some("web_search");
+                let search = (chat.settings["web_search"] == "local").then_some("web_search");
                 let read_only = || READ_ONLY.iter().copied().chain(search);
                 let mut crew = Vec::new();
                 for name in ["socks", "mittens", "garfield", "cheshire"] {
@@ -422,7 +526,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                         instructions: chat::crew_prompt(name, workspace, &session::today())
                             + &environment
                             + rules,
-                        model: role_model(&file, name),
+                        model: role_model(&chat.file, name),
                         registry,
                     });
                 }
@@ -430,37 +534,34 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             // With the router, /compact re-reads everything uncached: strong.
             let strong = router.as_ref().map(|router| router.strong.clone());
-            agent.set_summarize_model(role_model(&file, "summarize").or(strong));
+            agent.set_summarize_model(role_model(&chat.file, "summarize").or(strong));
             agent.set_router(router);
             agent.set_instructions(prompt);
             agent.set_history(history);
             agent.set_goals(goals);
-            run_chat(
-                agent,
-                &mut prompts,
-                style,
-                session,
-                settings,
-                stats,
-                file,
-                info,
-            )
-            .await
+            run_chat(agent, chat).await
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)] // the chat's pieces, each built in main
-async fn run_chat<C: ModelClient>(
-    mut agent: Agent<C>,
-    prompts: &mut Receiver<Prompt>,
+/// The chat's pieces, each built in `start`.
+struct Chat<'a> {
+    prompts: &'a mut Receiver<Prompt>,
     style: Style,
     session: Option<Session>,
     settings: serde_json::Value,
     stats: Stats,
     file: ConfigFile,
+    name: Option<String>,
     banner: Vec<String>,
-) -> Result<(), Box<dyn std::error::Error>> {
+    terminal: &'a mut Option<Terminal>,
+}
+
+async fn run_chat<C: ModelClient>(
+    mut agent: Agent<C>,
+    chat: Chat<'_>,
+) -> Result<Option<(Option<String>, Carry)>, Box<dyn std::error::Error>> {
+    let style = chat.style;
     // Register the signal handler before starting input or sending a request.
     // A detached input thread can block on stdin without blocking runtime exit.
     let interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -481,35 +582,45 @@ async fn run_chat<C: ModelClient>(
     };
     // On a terminal, keystrokes are read raw and edited by the chat loop; the
     // guard restores the terminal on every return path, including errors.
-    let (_raw, mut input) = if style.tty {
-        (Some(RawMode::enable()?), spawn_keys()?)
-    } else {
-        (None, spawn_input(io::BufReader::new(io::stdin()))?)
-    };
+    if chat.terminal.is_none() {
+        *chat.terminal = Some(if style.tty {
+            Terminal {
+                _raw: Some(RawMode::enable()?),
+                input: spawn_keys()?,
+            }
+        } else {
+            Terminal {
+                _raw: None,
+                input: spawn_input(io::BufReader::new(io::stdin()))?,
+            }
+        });
+    }
+    let terminal = chat.terminal.as_mut().expect("set above");
     if style.tty {
         let mut screen = Padded::new(io::stderr(), true, style.color);
         write!(screen, "{}", roster(&agent, style))?;
     }
     // Before the first turn, not on the first request that uses a bad ID (#111).
     let router = agent.router().is_some();
-    if let Some(warning) = chat::check_models(&agent, &file, &chat::model_keys(router)).await {
+    if let Some(warning) = chat::check_models(&agent, &chat.file, &chat::model_keys(router)).await {
         let mut errors = Padded::new(io::stderr(), style.tty, style.color);
         writeln!(errors, "{warning}")?;
     }
     let mut options = ChatOptions {
         style,
-        session,
-        settings,
-        stats,
+        session: chat.session,
+        settings: chat.settings,
+        stats: chat.stats,
         interrupts,
         detail: style.verbose,
-        reload: Some(chat::Reload::new(file)),
-        banner,
+        reload: Some(chat::Reload::new(chat.file, chat.name)),
+        banner: chat.banner,
+        switch: None,
     };
     run_chat_with_prompts(
         &mut agent,
-        &mut input,
-        prompts,
+        &mut terminal.input,
+        chat.prompts,
         // The margin around the chat on a terminal.
         &mut Padded::new(io::stdout(), style.tty, style.color),
         &mut Padded::new(io::stderr(), style.tty, style.color),
@@ -517,6 +628,15 @@ async fn run_chat<C: ModelClient>(
         &mut options,
     )
     .await?;
+    if let Some(name) = options.switch {
+        let carry = Carry {
+            history: agent.history().to_vec(),
+            goals: agent.goals().to_vec(),
+            stats: options.stats,
+            session: options.session,
+        };
+        return Ok(Some((name, carry)));
+    }
     // The margin left the cursor two columns in; the shell starts at column 0.
     if style.tty {
         eprint!("\r");
@@ -525,5 +645,7 @@ async fn run_chat<C: ModelClient>(
     if let Some(session) = options.session {
         eprintln!("session saved: mrpip --resume {}", session.id);
     }
-    Ok(())
+    // The raw terminal is restored before the process exits.
+    chat.terminal.take();
+    Ok(None)
 }

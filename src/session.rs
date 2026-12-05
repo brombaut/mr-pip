@@ -1,7 +1,8 @@
 //! Every chat is appended live to `~/.mrpip/sessions/<id>.jsonl` (#41): one JSON
 //! object per line, written with a single append as each event happens, so a
 //! crash still leaves a usable log. Every line has `ts` (Unix ms) and `type`:
-//! `session_start`/`resume` (settings, never the key), `user`, `request`,
+//! `session_start`/`resume`/`switch` (settings, never the key; `switch` is a
+//! `/config <name>`, #133), `user`, `request`,
 //! `response` (the full reply), `assistant_text`, `tool_call`, `approval`,
 //! `tool_result`, `command` (a slash command, #44), `config` (a config file
 //! edit applied mid-session, #87), `turn` and `compact`. A `turn` line ends each user turn with its status
@@ -37,6 +38,8 @@ pub type Logged = (Usage, Option<Cost>);
 
 pub struct Resumed {
     pub session: Session,
+    /// The latest settings: `session_start`'s, or a later `resume` or `switch`'s
+    /// (#133), so a resume picks up the config last used.
     pub start: Value,
     pub history: Vec<Item>,
     /// The goals as last set (#123), from the log's own `goals` calls: they
@@ -224,6 +227,7 @@ fn parse(text: &str) -> Result<Parsed, SessionError> {
         match (value["type"].as_str(), &start) {
             (Some("session_start"), None) => start = Some(value),
             (_, None) => return Err(SessionError::Corrupt),
+            (Some("resume" | "switch"), Some(_)) => start = Some(value),
             (Some("turn"), Some(_)) => {
                 let items = serde_json::from_value::<Vec<Item>>(value["items"].clone())
                     .map_err(|_| SessionError::Corrupt)?;

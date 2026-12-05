@@ -508,7 +508,7 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         };
         let message = String::from_utf8_lossy(message);
         assert!(message.contains(
-            "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]"
+            "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--config NAME] [--verbose]"
         ));
         if flag == "--help" {
             assert!(
@@ -1117,4 +1117,108 @@ async fn config_edits_apply_between_turns() {
         "{log}"
     );
     assert!(log.contains(r#"{"applied":{"prices":true},"ts":"#), "{log}");
+}
+
+/// #133: `/config <name>` moves the chat to a named config's provider, key and
+/// models mid-session, `/config` lists every config's crew models, and
+/// `--resume` comes back on the config the session last used.
+#[tokio::test]
+async fn named_configs_switch_provider_and_models_and_resume_on_them() {
+    use serde_json::json;
+    use std::{io::Write, os::unix::fs::PermissionsExt, process::Stdio};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let reply = || {
+        let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"OK"}]});
+        ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"x", "output":[text], "usage":{"input_tokens":1,"output_tokens":1}}))
+    };
+    let (first, second) = (MockServer::start().await, MockServer::start().await);
+    for server in [&first, &second] {
+        Mock::given(method("POST"))
+            .respond_with(reply())
+            .mount(server)
+            .await;
+    }
+    let scratch = Scratch::new(&first.uri());
+    let config = scratch.0.join(".mrpip/config");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let text = format!(
+        "base_url = {}\napi_key = key-a\ndefault_model = a\n\n[hard]\nbase_url = {}\napi_key = key-b\ndefault_model = big\nmodel.socks = s\n",
+        first.uri(),
+        second.uri()
+    );
+    fs::write(&config, text).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    let run = |scratch: Scratch, args: &'static [&'static str], input: &'static [u8]| {
+        tokio::task::spawn_blocking(move || {
+            let mut child = scratch
+                .command()
+                .env_remove("MRPIP_MODEL")
+                .env_remove("MRPIP_BASE_URL")
+                .env_remove("MRPIP_API_KEY")
+                .env("MRPIP_SESSIONS", "on")
+                .arg("--no-tools")
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(input).unwrap();
+            let output = child.wait_with_output().unwrap();
+            (
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+                output.status,
+                scratch,
+            )
+        })
+    };
+    let (errors, status, scratch) = run(
+        scratch,
+        &[],
+        b"one\n/config\n/config nope\n/config hard\ntwo\n/exit\n",
+    )
+    .await
+    .unwrap();
+    assert!(status.success(), "{errors}");
+    for expected in [
+        "* default  responses",
+        "  hard     responses",
+        "    socks      s",
+        "    pip        big",
+        "has no `[nope]` config",
+        "switching to config hard",
+    ] {
+        assert!(errors.contains(expected), "{expected}: {errors}");
+    }
+    let (errors, status, _scratch) = run(scratch, &["--resume", "last"], b"three\n")
+        .await
+        .unwrap();
+    assert!(status.success(), "{errors}");
+    let first = first.received_requests().await.unwrap();
+    let second = second.received_requests().await.unwrap();
+    let models = |requests: &[wiremock::Request]| {
+        requests
+            .iter()
+            .filter(|request| request.method == wiremock::http::Method::POST)
+            .map(|request| {
+                let body: serde_json::Value = request.body_json().unwrap();
+                let key = request.headers.get("authorization").unwrap();
+                let key = key.to_str().unwrap().to_owned();
+                (body["model"].as_str().unwrap().to_owned(), key)
+            })
+            .collect::<Vec<_>>()
+    };
+    // The conversation carried over: "two" went out with "one" before it.
+    let post = second
+        .iter()
+        .find(|request| request.method == wiremock::http::Method::POST);
+    let input = post.unwrap().body_json::<serde_json::Value>().unwrap()["input"].to_string();
+    let (one, two) = (input.find("\"one\""), input.find("\"two\""));
+    assert!(one.is_some() && one < two, "{input}");
+    let pair = |model: &str, key: &str| (model.to_owned(), format!("Bearer {key}"));
+    assert_eq!(models(&first), [pair("a", "key-a")]);
+    assert_eq!(
+        models(&second),
+        [pair("big", "key-b"), pair("big", "key-b")]
+    );
 }

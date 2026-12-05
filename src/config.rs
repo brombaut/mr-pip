@@ -28,9 +28,21 @@ const SETTINGS: [(&str, &str); 17] = [
 ];
 
 /// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
-/// No Debug: it may hold the API key.
-#[derive(Default)]
-pub struct ConfigFile(HashMap<&'static str, String>, Prices);
+/// No Debug: it may hold the API key. The third field is every named config
+/// (#133): a `[name]` line starts one, and its lines override the top of the
+/// file. [`ConfigFile::named`] picks one.
+#[derive(Default, Clone)]
+pub struct ConfigFile(HashMap<&'static str, String>, Prices, Vec<Section>);
+
+#[derive(Default, Clone)]
+struct Section {
+    name: String,
+    settings: HashMap<&'static str, String>,
+    prices: Prices,
+}
+
+/// What `/config` and `--config` call the top of the file (#133).
+pub const DEFAULT_CONFIG: &str = "default";
 
 /// `price.<model>` lines (#84): a model-id prefix and its USD per million
 /// tokens for [input, output, cached input, cache write]. File only.
@@ -64,13 +76,33 @@ impl ConfigFile {
     }
 
     /// `key = value` lines; `#` comments; values may be wrapped in double quotes.
+    /// `[name]` starts a named config (#133); the lines before the first are the default.
     pub(crate) fn parse(text: &str) -> Result<Self, ConfigError> {
-        let (mut settings, mut prices) = (HashMap::new(), Vec::new());
+        let mut file = Self::default();
         for (index, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                let name = name.trim();
+                if name.is_empty()
+                    || name == DEFAULT_CONFIG
+                    || name.contains(char::is_whitespace)
+                    || file.2.iter().any(|section| section.name == name)
+                {
+                    return Err(ConfigError::FileSection(index + 1));
+                }
+                file.2.push(Section {
+                    name: name.to_owned(),
+                    ..Section::default()
+                });
+                continue;
+            }
+            let (settings, prices) = match file.2.last_mut() {
+                Some(section) => (&mut section.settings, &mut section.prices),
+                None => (&mut file.0, &mut file.1),
+            };
             let (key, value) = line
                 .split_once('=')
                 .ok_or(ConfigError::FileSyntax(index + 1))?;
@@ -91,11 +123,34 @@ impl ConfigFile {
                 .unwrap_or(value);
             settings.insert(key, value.to_owned());
         }
-        Ok(Self(settings, prices))
+        Ok(file)
     }
 
     pub fn prices(&self) -> &Prices {
         &self.1
+    }
+
+    /// The named configs, in file order (#133).
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.2.iter().map(|section| section.name.as_str())
+    }
+
+    /// The file as `name` sees it (#133): its lines over the top of the file,
+    /// its prices after the top's, so they win a tie. `None` or `default` is
+    /// the top alone. The named configs stay, for `/config` to list.
+    pub fn named(&self, name: Option<&str>) -> Result<Self, ConfigError> {
+        let mut file = self.clone();
+        let Some(name) = name.filter(|name| *name != DEFAULT_CONFIG) else {
+            return Ok(file);
+        };
+        let section = self
+            .2
+            .iter()
+            .find(|section| section.name == name)
+            .ok_or_else(|| ConfigError::UnknownConfig(name.to_owned()))?;
+        file.0.extend(section.settings.clone());
+        file.1.extend(section.prices.clone());
+        Ok(file)
     }
 }
 
@@ -127,12 +182,13 @@ fn parse_price(model: &str, value: &str) -> Option<(String, [f64; 4])> {
     Some((model.to_owned(), [rates[0], rates[1], rate(2), rate(3)]))
 }
 
-/// The env var `api_key_env` names (#86), once `Config::load` has run.
-static KEY_ENV: OnceLock<String> = OnceLock::new();
+/// The env vars `api_key_env` names (#86), in every named config (#133), once
+/// `Config::load` has run: a switch can't bring one back.
+static KEY_ENV: OnceLock<Vec<String>> = OnceLock::new();
 
 /// Env vars that may hold the API key; every child process runs without them.
 pub fn key_env_vars() -> impl Iterator<Item = &'static str> {
-    std::iter::once("MRPIP_API_KEY").chain(KEY_ENV.get().map(String::as_str))
+    std::iter::once("MRPIP_API_KEY").chain(KEY_ENV.get().into_iter().flatten().map(String::as_str))
 }
 
 /// First non-blank value: env var, file key, then legacy file alias (if any).
@@ -285,9 +341,12 @@ pub struct Config {
 impl Config {
     pub fn load(file: &ConfigFile) -> Result<Self, ConfigError> {
         let env = |name: &str| env::var(name).ok();
-        if let Some(name) = lookup(&env, file, "api_key_env") {
-            let _ = KEY_ENV.set(name);
-        }
+        let names = lookup(&env, file, "api_key_env").into_iter().chain(
+            file.2
+                .iter()
+                .filter_map(|section| section.settings.get("api_key_env").cloned()),
+        );
+        let _ = KEY_ENV.set(names.collect());
         Self::from_sources(env, file)
     }
 
@@ -314,6 +373,16 @@ impl Config {
             default_model,
         })
     }
+}
+
+/// Every check startup makes, so a switch (#133) fails before it starts.
+pub fn check(file: &ConfigFile) -> Result<(), ConfigError> {
+    max_tokens(file)?;
+    sessions_enabled(file)?;
+    context_window(file)?;
+    web_search(file)?;
+    router(file)?;
+    Config::from_sources(|name| env::var(name).ok(), file).map(drop)
 }
 
 /// `MRPIP_API_KEY`, then `api_key`, then the env var `api_key_env` names (#86).
@@ -360,6 +429,9 @@ pub enum ConfigError {
     FileSyntax(usize),
     FileUnknownKey(usize),
     FilePrice(usize),
+    /// A bad `[name]` line (#133).
+    FileSection(usize),
+    UnknownConfig(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -423,6 +495,14 @@ impl fmt::Display for ConfigError {
             Self::FilePrice(line) => write!(
                 f,
                 "{CONFIG_PATH} line {line}: expected `price.<model> = <input> <output> [<cached input> [<cache write>]]` in USD per million tokens"
+            ),
+            Self::FileSection(line) => write!(
+                f,
+                "{CONFIG_PATH} line {line}: expected `[name]`: a name without spaces, not `{DEFAULT_CONFIG}`, used once"
+            ),
+            Self::UnknownConfig(name) => write!(
+                f,
+                "{CONFIG_PATH} has no `[{name}]` config; /config lists them"
             ),
         }
     }
@@ -623,6 +703,40 @@ mod tests {
         let mut pairs = FULL;
         pairs[3].1 = "model with spaces";
         assert_eq!(load(&pairs, "").err(), Some(ConfigError::InvalidModel));
+    }
+
+    #[test]
+    fn named_configs_override_the_top_of_the_file() {
+        let text = "base_url = a\napi_key = k\ndefault_model = m\nprice.m = 1 2\n\
+            [hard]\ndefault_model = big\nbase_url = b\nprice.m = 3 4\n[other]\n";
+        let file = ConfigFile::parse(text).unwrap();
+        assert_eq!(file.names().collect::<Vec<_>>(), ["hard", "other"]);
+        let hard = file.named(Some("hard")).unwrap();
+        let config = Config::from_sources(|_| None, &hard).unwrap();
+        assert_eq!(
+            (config.default_model.as_str(), config.base_url.as_str()),
+            ("big", "b")
+        );
+        assert_eq!(config.api_key, "k");
+        // The section's price is last, so it wins the tie on `m`.
+        assert_eq!(hard.prices().last().unwrap().1[0], 3.0);
+        for name in [None, Some("default")] {
+            let top = file.named(name).unwrap();
+            assert_eq!(
+                Config::from_sources(|_| None, &top).unwrap().default_model,
+                "m"
+            );
+        }
+        assert_eq!(
+            file.named(Some("nope")).err(),
+            Some(ConfigError::UnknownConfig("nope".into()))
+        );
+        for bad in ["[]\n", "[default]\n", "[a b]\n", "[x]\n[x]\n"] {
+            assert!(matches!(
+                ConfigFile::parse(bad).err(),
+                Some(ConfigError::FileSection(_))
+            ));
+        }
     }
 
     #[test]

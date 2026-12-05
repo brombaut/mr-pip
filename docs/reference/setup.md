@@ -90,6 +90,43 @@ Removing a model setting keeps the model in use. A broken edit (bad syntax,
 permissions) prints a warning and the previous settings stay. Each applied
 change is logged as a `config` line in the session log.
 
+### Named configs (#133)
+
+A `[name]` line starts a named config. Its lines override the top of the file,
+which is the config called `default`; everything else comes from the top. Price
+lines in a section are added after the top's and win a tie.
+
+```toml
+base_url = "https://opencode.ai/zen/v1"
+api_key_env = ZEN_API_KEY
+default_model = gpt-6-luna
+
+[hard]
+default_model = gpt-6.2-sol
+model.mittens = gpt-6.2-sol
+model.garfield = claude-sonnet-5-5
+
+[work]
+base_url = "https://api.openai.com/v1"
+api_key_env = OPENAI_API_KEY
+default_model = gpt-5.5
+```
+
+- `/config` lists every config: its API, `base_url`, and the model Mr. Pip and
+  each crew member would use. `*` marks the one in use.
+- `/config <name>` switches from the next turn on; `/config default` goes back
+  to the top. Everything is rebuilt from that config (provider, key, models,
+  router, `max_tokens`, `context_window`, `web_search`), and the conversation,
+  goals, usage and session carry over. The switch is logged as a `switch` line.
+- A switch is checked first, the same way startup is. It is refused if the config
+  is broken or uses the other `api`, since history belongs to one API: start
+  that one with `mrpip --config <name>` instead. `sessions` is fixed for the run.
+- `--config <name>` starts on a config. `--resume` (and `/resume`) come back on
+  the config the session last used, unless `--config` names another.
+- `MRPIP_*` env vars still win over every config, so `MRPIP_MODEL` pins the model
+  whichever is in use.
+- Edits to the file mid-session (#87) apply as the config in use sees them.
+
 `context_window` is an optional positive decimal token count used by `/usage`
 and the terminal status bar to show context fullness. A message sent when the
 latest request used 80% or more of it compacts history first
@@ -154,13 +191,13 @@ model.weak = gpt-5-mini
 ## Flags and settings (#72)
 
 ```
-mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--verbose]
+mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--config NAME] [--verbose]
 ```
 
 The rule for which a choice is:
 
 - A **flag** is a choice for this run: `--no-tools`, `--purr`,
-  `--dangerously-purr`, `--resume`, `--verbose`. Flags are never saved.
+  `--dangerously-purr`, `--resume`, `--config`, `--verbose`. Flags are never saved.
   Anything that skips a question (`--purr`, `--dangerously-purr`) is only
   ever a flag: it is never read from the environment,
   the config file or a saved session, so that authority is always granted for

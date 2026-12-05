@@ -101,7 +101,8 @@ The directory you start in is the **workspace**: he can read anything in it with
 
 | Flag | What it does |
 |---|---|
-| `--resume ID` | Continue a saved session. `ID` is a session id, or `last` for the newest one. |
+| `--resume ID` | Continue a saved session. `ID` is a session id, or `last` for the newest one. It comes back on the config the session last used. |
+| `--config NAME` | Start on a [named config](docs/reference/setup.md#named-configs-133). |
 | `--no-tools` | Text-only chat: no file access, commands or web fetches. |
 | `--purr` | For this run only, stop asking before file edits, web fetches and `bash` commands, except commands a guard flags as destructive. See below. |
 | `--dangerously-purr` | For this run only, never ask, except about a few catastrophic commands. See below. |
@@ -156,7 +157,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/resume [id]` | Switch to a saved session (the newest one if no id is given). |
 | `/sessions` | List the 10 newest saved sessions. |
 | `/model [id]` | Show the model and the provider's model list, or switch to another one. |
-| `/config` | Show the active settings (never the API key). |
+| `/config [name]` | Show the active settings (never the API key) and the model each crew member uses in every [named config](docs/reference/setup.md#named-configs-133), or switch to one. |
 | `/usage` | Show this session's turns, requests, tokens and cost. |
 | `/context` | Show what fills the context window: the system prompt, each tool, each instruction file, the skills listing, the conversation and what is free (estimated). |
 | `/crew` | Show each crew member's job, model, tools, delegations, requests, tokens and cost this session. |

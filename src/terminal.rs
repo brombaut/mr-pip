@@ -49,6 +49,10 @@ pub struct ChatOptions {
     /// The start screen's info lines; when set, `/new` clears the screen and
     /// redraws it with the new session (#95). Empty off a terminal.
     pub banner: Vec<String>,
+    /// Set by `/config <name>` (#133), or a `/resume` of a session on another
+    /// config: the chat ends so the caller can rebuild on that config (`None`:
+    /// the top of the file) and carry on.
+    pub switch: Option<Option<String>>,
 }
 
 /// The start screen's info after `/new`: the session line names the new
@@ -551,27 +555,34 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     session,
                     settings,
                     stats,
+                    switch,
                     ..
                 } = options;
                 let help = matches!(command, chat::Command::Help);
                 let new = matches!(command, chat::Command::New);
-                let shown = match chat::command(agent, session, stats, settings, &line, command)
-                    .await?
-                {
-                    // A fresh start looks like one (#95): the banner, with
-                    // the new session, at the top of a cleared screen.
-                    Ok(_) if new && !options.banner.is_empty() => {
-                        let info =
-                            fresh_banner(&options.banner, session.as_ref().map(|s| s.id.as_str()));
-                        let screen = banner(style.color, &info) + "\n" + &roster(agent, style);
-                        format!("{CLEAR_SCREEN}{}", screen.trim_end())
-                    }
-                    Ok(text) if help => help_text(style, &text),
-                    Ok(text) => display_text(&text),
-                    Err(error) => display_text(&format!("error: {error}")),
-                };
+                let shown =
+                    match chat::command(agent, session, stats, settings, &line, command, switch)
+                        .await?
+                    {
+                        // A fresh start looks like one (#95): the banner, with
+                        // the new session, at the top of a cleared screen.
+                        Ok(_) if new && !options.banner.is_empty() => {
+                            let info = fresh_banner(
+                                &options.banner,
+                                session.as_ref().map(|s| s.id.as_str()),
+                            );
+                            let screen = banner(style.color, &info) + "\n" + &roster(agent, style);
+                            format!("{CLEAR_SCREEN}{}", screen.trim_end())
+                        }
+                        Ok(text) if help => help_text(style, &text),
+                        Ok(text) => display_text(&text),
+                        Err(error) => display_text(&format!("error: {error}")),
+                    };
                 writeln!(errors, "{shown}")?;
                 errors.flush()?;
+                if options.switch.is_some() {
+                    return Ok(());
+                }
                 continue;
             }
             Line::Invalid(error) => {
