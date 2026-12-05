@@ -28,7 +28,7 @@ const SETTINGS: [(&str, &str); 17] = [
 ];
 
 /// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
-/// No Debug: it may hold the API key. The third field is every named config
+/// No Debug: it may hold the API key. The third field is every saved crew
 /// (#133): a `[name]` line starts one, and its lines override the top of the
 /// file. [`ConfigFile::named`] picks one.
 #[derive(Default, Clone)]
@@ -41,8 +41,8 @@ struct Section {
     prices: Prices,
 }
 
-/// What `/config` and `--config` call the top of the file (#133).
-pub const DEFAULT_CONFIG: &str = "default";
+/// What `/crew` and `--crew` call the top of the file (#133).
+pub const DEFAULT_CREW: &str = "default";
 
 /// `price.<model>` lines (#84): a model-id prefix and its USD per million
 /// tokens for [input, output, cached input, cache write]. File only.
@@ -76,7 +76,7 @@ impl ConfigFile {
     }
 
     /// `key = value` lines; `#` comments; values may be wrapped in double quotes.
-    /// `[name]` starts a named config (#133); the lines before the first are the default.
+    /// `[name]` starts a saved crew (#133); the lines before the first are the default.
     pub(crate) fn parse(text: &str) -> Result<Self, ConfigError> {
         let mut file = Self::default();
         for (index, line) in text.lines().enumerate() {
@@ -87,7 +87,7 @@ impl ConfigFile {
             if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                 let name = name.trim();
                 if name.is_empty()
-                    || name == DEFAULT_CONFIG
+                    || name == DEFAULT_CREW
                     || name.contains(char::is_whitespace)
                     || file.2.iter().any(|section| section.name == name)
                 {
@@ -130,24 +130,24 @@ impl ConfigFile {
         &self.1
     }
 
-    /// The named configs, in file order (#133).
+    /// The saved crews, in file order (#133).
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.2.iter().map(|section| section.name.as_str())
     }
 
     /// The file as `name` sees it (#133): its lines over the top of the file,
     /// its prices after the top's, so they win a tie. `None` or `default` is
-    /// the top alone. The named configs stay, for `/config` to list.
+    /// the top alone. The saved crews stay, for `/crews` to list.
     pub fn named(&self, name: Option<&str>) -> Result<Self, ConfigError> {
         let mut file = self.clone();
-        let Some(name) = name.filter(|name| *name != DEFAULT_CONFIG) else {
+        let Some(name) = name.filter(|name| *name != DEFAULT_CREW) else {
             return Ok(file);
         };
         let section = self
             .2
             .iter()
             .find(|section| section.name == name)
-            .ok_or_else(|| ConfigError::UnknownConfig(name.to_owned()))?;
+            .ok_or_else(|| ConfigError::UnknownCrew(name.to_owned()))?;
         file.0.extend(section.settings.clone());
         file.1.extend(section.prices.clone());
         Ok(file)
@@ -182,7 +182,7 @@ fn parse_price(model: &str, value: &str) -> Option<(String, [f64; 4])> {
     Some((model.to_owned(), [rates[0], rates[1], rate(2), rate(3)]))
 }
 
-/// The env vars `api_key_env` names (#86), in every named config (#133), once
+/// The env vars `api_key_env` names (#86), in every saved crew (#133), once
 /// `Config::load` has run: a switch can't bring one back.
 static KEY_ENV: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -431,7 +431,7 @@ pub enum ConfigError {
     FilePrice(usize),
     /// A bad `[name]` line (#133).
     FileSection(usize),
-    UnknownConfig(String),
+    UnknownCrew(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -498,12 +498,11 @@ impl fmt::Display for ConfigError {
             ),
             Self::FileSection(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: expected `[name]`: a name without spaces, not `{DEFAULT_CONFIG}`, used once"
+                "{CONFIG_PATH} line {line}: expected `[name]`: a name without spaces, not `{DEFAULT_CREW}`, used once"
             ),
-            Self::UnknownConfig(name) => write!(
-                f,
-                "{CONFIG_PATH} has no `[{name}]` config; /config lists them"
-            ),
+            Self::UnknownCrew(name) => {
+                write!(f, "{CONFIG_PATH} has no `[{name}]` crew; /crews lists them")
+            }
         }
     }
 }
@@ -729,7 +728,7 @@ mod tests {
         }
         assert_eq!(
             file.named(Some("nope")).err(),
-            Some(ConfigError::UnknownConfig("nope".into()))
+            Some(ConfigError::UnknownCrew("nope".into()))
         );
         for bad in ["[]\n", "[default]\n", "[a b]\n", "[x]\n[x]\n"] {
             assert!(matches!(

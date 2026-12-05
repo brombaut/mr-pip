@@ -508,7 +508,7 @@ fn help_and_unknown_flags_are_handled_before_loading_credentials() {
         };
         let message = String::from_utf8_lossy(message);
         assert!(message.contains(
-            "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--config NAME] [--verbose]"
+            "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--crew NAME] [--verbose]"
         ));
         if flag == "--help" {
             assert!(
@@ -1119,11 +1119,11 @@ async fn config_edits_apply_between_turns() {
     assert!(log.contains(r#"{"applied":{"prices":true},"ts":"#), "{log}");
 }
 
-/// #133: `/config <name>` moves the chat to a named config's provider, key and
-/// models mid-session, `/config` lists every config's crew models, and
-/// `--resume` comes back on the config the session last used.
+/// #133: `/crew <name>` moves the chat to a saved crew's provider, key and
+/// models mid-session, `/crews` lists every crew's models, and `--resume`
+/// comes back on the crew the session last used.
 #[tokio::test]
-async fn named_configs_switch_provider_and_models_and_resume_on_them() {
+async fn saved_crews_switch_provider_and_models_and_resume_on_them() {
     use serde_json::json;
     use std::{io::Write, os::unix::fs::PermissionsExt, process::Stdio};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
@@ -1175,7 +1175,7 @@ async fn named_configs_switch_provider_and_models_and_resume_on_them() {
     let (errors, status, scratch) = run(
         scratch,
         &[],
-        b"one\n/config\n/config nope\n/config hard\ntwo\n/exit\n",
+        b"one\n/crews\n/crew nope\n/crew hard\ntwo\n/crew\n/exit\n",
     )
     .await
     .unwrap();
@@ -1185,8 +1185,9 @@ async fn named_configs_switch_provider_and_models_and_resume_on_them() {
         "  hard     responses",
         "    socks      s",
         "    pip        big",
-        "has no `[nope]` config",
-        "switching to config hard",
+        "has no `[nope]` crew",
+        "switching to crew hard",
+        "crew       hard\n",
     ] {
         assert!(errors.contains(expected), "{expected}: {errors}");
     }

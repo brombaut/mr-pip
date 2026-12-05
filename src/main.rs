@@ -33,7 +33,7 @@ use std::{
 use tokio::sync::mpsc::Receiver;
 
 const SYNOPSIS: &str =
-    "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--config NAME] [--verbose]";
+    "mrpip [--no-tools] [--purr | --dangerously-purr] [--resume ID] [--crew NAME] [--verbose]";
 
 const HELP: &str = "
 
@@ -58,9 +58,9 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
 Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew>, model.summarize and price.*;
   the others need a restart.
-Named configs: a `[name]` line starts one; the lines after it override the top of the file, e.g. stronger models
-  or another provider and key. /config lists each one's models; /config <name> switches mid-session (same api only),
-  and /config default goes back to the top of the file.
+Saved crews: a `[name]` line starts one; the lines after it override the top of the file, e.g. stronger models
+  or another provider and key. /crews lists each one's models; /crew <name> picks one mid-session (same api only),
+  and /crew default goes back to the top of the file.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
 Tools are on by default (responses API; Linux kernel 5.6+). Mr. Pip coordinates with read_file, list_files, code_search,
@@ -81,7 +81,7 @@ By default every bash command, file edit, web fetch and note to memory is shown 
   outside the workspace, change or delete anything you can, and reach the network, with nobody checking. Use only where
   a mistake is cheap to undo.
 --resume ID: continue a saved session (ID is its file name without .jsonl, or `last`), on the config it last used.
---config NAME: start on the named config (a `[NAME]` section of ~/.mrpip/config).
+--crew NAME: start with a saved crew (a `[NAME]` section of ~/.mrpip/config).
   Session logs hold everything the model saw, including file contents and command output; never the API key.
 --verbose: also log API request/response metadata and raw tool inputs and outputs to stderr
   (bash commands, file contents and search results are printed unredacted; the API key never is).
@@ -90,7 +90,7 @@ By default every bash command, file edit, web fetch and note to memory is shown 
 --help, -h: print this help and exit.
 --version, -V: print the version and exit.
 A flag's value may also be written --flag=value.
-In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /usage, /tools, /memory, /skill, /compact, /exit).";
+In chat, /help lists slash commands (/new, /resume, /sessions, /model, /config, /crew, /crews, /usage, /tools, /memory, /skill, /compact, /exit).";
 
 #[derive(Debug, Default, PartialEq)]
 struct Options {
@@ -99,8 +99,8 @@ struct Options {
     /// `--purr` ("guarded", #69) or `--dangerously-purr` ("all", #68); `None` asks.
     approve: Option<&'static str>,
     resume: Option<String>,
-    /// `--config NAME` (#133): a `[NAME]` section of the config file.
-    config: Option<String>,
+    /// `--crew NAME` (#133): a `[NAME]` section of the config file.
+    crew: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -148,7 +148,7 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
             "--purr",
             "--dangerously-purr",
             "--resume",
-            "--config",
+            "--crew",
         ]
         .contains(&flag)
         {
@@ -158,7 +158,7 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
             return Err(format!("{flag} given more than once"));
         }
         seen.push(flag.to_owned());
-        let takes_value = flag == "--resume" || flag == "--config";
+        let takes_value = flag == "--resume" || flag == "--crew";
         if !takes_value && inline.is_some() {
             return Err(format!("{flag} takes no value"));
         }
@@ -177,8 +177,8 @@ fn parse(args: Vec<OsString>) -> Result<Cli, String> {
                 }
                 options.approve = Some(if flag == "--purr" { "guarded" } else { "all" });
             }
-            "--config" => {
-                options.config = Some(value().ok_or("--config requires a config name")?);
+            "--crew" => {
+                options.crew = Some(value().ok_or("--crew requires a crew name")?);
             }
             _ => {
                 options.resume = Some(value().ok_or("--resume requires a session id or `last`")?);
@@ -253,21 +253,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut file = ConfigFile::load()?;
     // Sessions are on or off for the whole run, whatever a switch says.
-    let save = sessions_enabled(&file.named(options.config.as_deref())?)?;
+    let save = sessions_enabled(&file.named(options.crew.as_deref())?)?;
     if options.resume.is_some() && !save {
         return Err("--resume needs sessions = on".into());
     }
     let mut resumed = options.resume.as_deref().map(Session::resume).transpose()?;
-    // The config a resumed session last used, unless --config names one (#133).
+    // The crew a resumed session last used, unless --crew names one (#133).
     let mut name = options
-        .config
+        .crew
         .clone()
-        .or_else(|| {
-            resumed.as_ref()?.start["config"]
-                .as_str()
-                .map(str::to_owned)
-        })
-        .filter(|name| name != config::DEFAULT_CONFIG);
+        .or_else(|| resumed.as_ref()?.start["crew"].as_str().map(str::to_owned))
+        .filter(|name| name != config::DEFAULT_CREW);
     let style = Style::detect(options.verbose);
     let (mut carry, mut terminal) = (None, None);
     loop {
@@ -293,7 +289,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// What a switch to another config (#133) keeps.
+/// What a switch to another crew (#133) keeps.
 struct Carry {
     history: Vec<mr_pip::api::Item>,
     goals: Vec<mr_pip::goals::Goal>,
@@ -308,8 +304,8 @@ struct Terminal {
     input: Receiver<io::Result<mr_pip::line_editor::Input>>,
 }
 
-/// Builds the chat on config `name` and runs it. `Some` is a switch to
-/// another config, with what carries over.
+/// Builds the chat on crew `name` and runs it. `Some` is a switch to
+/// another crew, with what carries over.
 #[allow(clippy::too_many_arguments)] // startup's pieces, each from run
 async fn start(
     options: &Options,
@@ -367,8 +363,8 @@ async fn start(
     // Settings only: the key and auth headers are never written.
     let settings = json!({
         "version": env!("CARGO_PKG_VERSION"),
-        // The named config (#133); null is the top of the file.
-        "config": name,
+        // The saved crew (#133); null is the top of the file.
+        "crew": name,
         "api": api_name,
         "base_url": config.base_url,
         "model": config.default_model,
@@ -434,7 +430,7 @@ async fn start(
             },
         ];
         if let Some(name) = &name {
-            info.insert(2, format!("config     {name}"));
+            info.insert(2, format!("crew       {name}"));
         }
         match settings["approve"].as_str() {
             Some("all") => info.push(
@@ -447,12 +443,8 @@ async fn start(
         }
         let mut screen = Padded::new(io::stderr(), true, style.color);
         if switched {
-            let name = name.as_deref().unwrap_or(config::DEFAULT_CONFIG);
-            writeln!(
-                screen,
-                "config {name}: {} ({api_name})",
-                config.default_model
-            )?;
+            let name = name.as_deref().unwrap_or(config::DEFAULT_CREW);
+            writeln!(screen, "crew {name}: {} ({api_name})", config.default_model)?;
         } else {
             writeln!(screen, "{CLEAR_SCREEN}{}", banner(style.color, &info))?;
         }

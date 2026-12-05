@@ -49,8 +49,8 @@ pub struct ChatOptions {
     /// The start screen's info lines; when set, `/new` clears the screen and
     /// redraws it with the new session (#95). Empty off a terminal.
     pub banner: Vec<String>,
-    /// Set by `/config <name>` (#133), or a `/resume` of a session on another
-    /// config: the chat ends so the caller can rebuild on that config (`None`:
+    /// Set by `/crew <name>` (#133), or a `/resume` of a session on another
+    /// crew: the chat ends so the caller can rebuild on that config (`None`:
     /// the top of the file) and carry on.
     pub switch: Option<Option<String>>,
 }

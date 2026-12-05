@@ -1443,13 +1443,15 @@ pub enum Command<'a> {
     Resume(&'a str),
     Sessions,
     Model(Option<&'a str>),
-    /// `/config <name>` switches to a named config (#133).
-    Config(Option<&'a str>),
+    Config,
     Usage,
     /// `/context` (#110): what fills the context window, by source.
     Context,
     /// `/crew` (#105): each crew member's model, tools and share of the session.
-    Crew,
+    /// `/crew <name>` picks a saved crew (#133).
+    Crew(Option<&'a str>),
+    /// `/crews` (#133): every saved crew's models.
+    Crews,
     Tools,
     Memory,
     /// `/skill` alone: list the skills found.
@@ -1463,11 +1465,12 @@ const HELP: &str = "\
 /sessions          list recent saved sessions
 /model [id]        show the model and the provider's list, or switch from the next turn on
                    (with the router: auto, strong or weak; any other pins a model)
-/config [name]     show the active settings (never the key) and each named config's models,
-                   or switch to a named config from the next turn on (default: the top of the file)
+/config            show the active settings (never the key)
 /usage             show this session's token use and cost
 /context           show what fills the context window, by source (estimated)
-/crew              show each crew member's job, model, tools, delegations, tokens and cost
+/crew [name]       show each crew member's job, model, tools, delegations, tokens and cost,
+                   or pick a saved crew from the next turn on (default: the top of the config)
+/crews             list the saved crews and each member's model
 /tools             show the tools, their limits and this session's calls
 /memory            browse the instruction files loaded as memory (n: just the notes)
 /skill [name] [task]  browse skills, or send one's instructions with a task
@@ -1478,9 +1481,9 @@ Start a message with // to send one that begins with /.
 Keys: esc stops the work, ctrl+o shows or hides every tool call.";
 
 /// Every command name, aliases too, in `/help` order.
-pub const COMMANDS: [&str; 16] = [
+pub const COMMANDS: [&str; 17] = [
     "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "context", "crew",
-    "tools", "memory", "skill", "compact", "exit", "quit",
+    "crews", "tools", "memory", "skill", "compact", "exit", "quit",
 ];
 
 /// How many leading characters of `line` are a known `/command` (#81), for the
@@ -1565,10 +1568,11 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
         ("resume", id) => Some(Command::Resume(id.unwrap_or("last"))),
         ("sessions", None) => Some(Command::Sessions),
         ("model", id) => Some(Command::Model(id)),
-        ("config", name) => Some(Command::Config(name)),
+        ("config", None) => Some(Command::Config),
         ("usage", None) => Some(Command::Usage),
         ("context", None) => Some(Command::Context),
-        ("crew", None) => Some(Command::Crew),
+        ("crew", name) => Some(Command::Crew(name)),
+        ("crews", None) => Some(Command::Crews),
         ("tools", None) => Some(Command::Tools),
         ("memory", None) => Some(Command::Memory),
         ("compact", None) => return Line::Compact,
@@ -1586,7 +1590,7 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
     }
 }
 
-/// Whether the config `name` (`None`: the top of the file) can take over from
+/// Whether the saved crew `name` (`None`: the top of the file) can take over from
 /// this run's `settings` (#133): it passes startup's checks and speaks the
 /// same API, since history belongs to one protocol.
 pub fn switchable(name: Option<&str>, settings: &Value) -> Result<ConfigFile, String> {
@@ -1599,23 +1603,23 @@ pub fn switchable(name: Option<&str>, settings: &Value) -> Result<ConfigFile, St
         _ => "responses",
     };
     if settings["api"] != api {
-        let name = name.unwrap_or(config::DEFAULT_CONFIG);
+        let name = name.unwrap_or(config::DEFAULT_CREW);
         return Err(format!(
-            "config {name} uses the {api} API and this session doesn't; history belongs to one API, so start it with `mrpip --config {name}`"
+            "crew {name} uses the {api} API and this session doesn't; history belongs to one API, so start it with `mrpip --crew {name}`"
         ));
     }
     Ok(file)
 }
 
-/// Each named config with the provider and the model each crew member would
+/// Each saved crew with the provider and the model each crew member would
 /// use (#133); `*` marks `active` (`None`: the top of the file).
-pub fn configs(file: &ConfigFile, active: Option<&str>) -> String {
-    let active = active.unwrap_or(config::DEFAULT_CONFIG);
+pub fn crews(file: &ConfigFile, active: Option<&str>) -> String {
+    let active = active.unwrap_or(config::DEFAULT_CREW);
     let mut lines = vec![format!(
-        "{:<11}/config <name> switches; * is this one",
-        "configs"
+        "{:<11}/crew <name> picks one; * is this one",
+        "crews"
     )];
-    for name in std::iter::once(config::DEFAULT_CONFIG).chain(file.names()) {
+    for name in std::iter::once(config::DEFAULT_CREW).chain(file.names()) {
         let Ok(named) = file.named(Some(name)) else {
             continue;
         };
@@ -1647,7 +1651,7 @@ pub fn configs(file: &ConfigFile, active: Option<&str>) -> String {
 pub struct Reload {
     modified: Option<std::time::SystemTime>,
     file: ConfigFile,
-    /// The named config in use (#133); `None` is the top of the file.
+    /// The saved crew in use (#133); `None` is the top of the file.
     name: Option<String>,
 }
 
@@ -1882,8 +1886,8 @@ pub async fn command<C: ModelClient>(
                 *stats = Stats::resumed(stats.prices.clone(), &resumed.usage);
                 *session = Some(resumed.session);
                 // Back to the config it last used (#133), if it still can be.
-                let config = resumed.start["config"].as_str().map(str::to_owned);
-                if resumed.start["config"] == settings["config"] {
+                let config = resumed.start["crew"].as_str().map(str::to_owned);
+                if resumed.start["crew"] == settings["crew"] {
                     text
                 } else {
                     match switchable(config.as_deref(), settings) {
@@ -1891,7 +1895,7 @@ pub async fn command<C: ModelClient>(
                             *switch = Some(config);
                             text
                         }
-                        Err(error) => format!("{text}; staying on this config: {error}"),
+                        Err(error) => format!("{text}; staying on this crew: {error}"),
                     }
                 }
             })
@@ -1959,15 +1963,15 @@ pub async fn command<C: ModelClient>(
             settings["model"] = model.clone().into();
             Ok(format!("model is now {model}{tier}{again}"))
         }
-        Command::Config(Some(name)) => switchable(Some(name), settings).map(|_| {
+        Command::Crew(Some(name)) => switchable(Some(name), settings).map(|_| {
             *switch = Some(
                 Some(name)
-                    .filter(|name| *name != config::DEFAULT_CONFIG)
+                    .filter(|name| *name != config::DEFAULT_CREW)
                     .map(str::to_owned),
             );
-            format!("switching to config {name}")
+            format!("switching to crew {name}")
         }),
-        Command::Config(None) => {
+        Command::Config => {
             let mut lines: Vec<_> = settings
                 .as_object()
                 .into_iter()
@@ -1981,15 +1985,19 @@ pub async fn command<C: ModelClient>(
                 Some(session) => format!("{:<11}{}", "session", session.id),
                 None => format!("{:<11}not saved", "session"),
             });
-            match ConfigFile::load() {
-                Ok(file) => lines.push(configs(&file, settings["config"].as_str())),
-                Err(error) => lines.push(format!("config: {error}")),
-            }
             Ok(lines.join("\n"))
         }
         Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),
         Command::Context => Ok(stats.context(agent, settings)),
-        Command::Crew => Ok(stats.crew(agent)),
+        Command::Crew(None) => Ok(format!(
+            "{:<11}{}\n{}",
+            "crew",
+            settings["crew"].as_str().unwrap_or(config::DEFAULT_CREW),
+            stats.crew(agent)
+        )),
+        Command::Crews => ConfigFile::load()
+            .map(|file| crews(&file, settings["crew"].as_str()))
+            .map_err(|error| error.to_string()),
         Command::Tools => Ok(stats.tools(agent, settings)),
         Command::Skills => Ok(match settings["workspace"].as_str() {
             Some(workspace) => crate::skills::listing(

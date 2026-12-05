@@ -2,7 +2,7 @@
 //! object per line, written with a single append as each event happens, so a
 //! crash still leaves a usable log. Every line has `ts` (Unix ms) and `type`:
 //! `session_start`/`resume`/`switch` (settings, never the key; `switch` is a
-//! `/config <name>`, #133), `user`, `request`,
+//! `/crew <name>`, #133), `user`, `request`,
 //! `response` (the full reply), `assistant_text`, `tool_call`, `approval`,
 //! `tool_result`, `command` (a slash command, #44), `config` (a config file
 //! edit applied mid-session, #87), `turn` and `compact`. A `turn` line ends each user turn with its status
