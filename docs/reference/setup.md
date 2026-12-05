@@ -50,10 +50,14 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_ROUTER`, `MRPIP_MODEL_STRONG`,
-`MRPIP_MODEL_WEAK`.
+`MRPIP_MODEL_WEAK`, `MRPIP_MODEL_SOCKS`, `MRPIP_MODEL_MITTENS`, `MRPIP_MODEL_GARFIELD`,
+`MRPIP_MODEL_CHESHIRE`, `MRPIP_MODEL_SUMMARIZE`.
 `MRPIP_MODEL` still overrides `default_model`. The old file key `model` is a
 legacy alias: a non-blank `default_model` wins if both are present, regardless of
 line order. `/model` switches models for the current run without editing the file.
+
+`price.<model>` is **file only**: there is no `MRPIP_PRICE_*` env var, so prices
+have to come from `~/.mrpip/config`.
 
 Blank env vars are ignored except `MRPIP_MAX_TOKENS`: a blank value is an error. The key is sent only to `base_url` (never to
 redirects), which must be HTTP(S) without embedded credentials, query, or

@@ -306,17 +306,19 @@ def approvals():
 
 # ---------------------------------------------------------------- 4. system prompt
 def prompt():
-    d = D(448, "How the system prompt is assembled", "Built once at startup, then sent with every request. It sits beside history, not in it.",
-          "System prompt assembly. Four parts are joined once at startup: prompts/system.md (always), "
+    d = D(520, "How the system prompt is assembled", "Built once at startup, then sent with every request. It sits beside history, not in it.",
+          "System prompt assembly. Five parts are joined once at startup: prompts/system.md (always), "
           "prompts/system-tools.md (tools on), an Environment section (always; with tools on it adds the approval "
-          "level, CLI tools on PATH and a git snapshot) and Project instructions from AGENTS.md or CLAUDE.md "
-          "(tools on, 32 KiB cap). Every request carries the system prompt, the history and the tool list as "
-          "separate fields.")
+          "level, CLI tools on PATH and a git snapshot), Project instructions from AGENTS.md or CLAUDE.md "
+          "(tools on, 32 KiB cap), and an optional Skills section listing working skills by name and description "
+          "(tools on, only when one is found). Every request carries the system prompt, the history and the tool "
+          "list as separate fields.")
     rows = [("prompts/system.md", ["identity, communication, terminal writing style"], "always"),
             ("prompts/system-tools.md", ["tool rules, approvals, testing, destructive commands"], "tools on"),
             ("# Environment", ["workspace, OS, date", "tools on: approval level, CLI tools on PATH, git snapshot"], "always"),
-            ("# Project instructions", ["AGENTS.md or CLAUDE.md, workspace up to the git root,", "then ~/.agents/AGENTS.md; 32 KiB cap"], "tools on")]
-    d.add('<rect x="32" y="96" width="496" height="288" rx="14" class="n-n"/>')
+            ("# Project instructions", ["AGENTS.md or CLAUDE.md, workspace up to the git root,", "then ~/.agents/AGENTS.md; 32 KiB cap"], "tools on"),
+            ("# Skills", ["only when a skill is found in workspace", "or ~/.agents/skills/; name and description"], "tools on, sometimes")]
+    d.add('<rect x="32" y="96" width="496" height="360" rx="14" class="n-n"/>')
     for i, (t, subs, tag) in enumerate(rows):
         y = 96 + i * 72
         if i:
@@ -327,17 +329,17 @@ def prompt():
         for j, sub in enumerate(subs):
             assert width(sub) <= 428, sub
             d.text(84, base + 20 + 18 * j, sub)
-        on = tag == "tools on"
+        always = tag == "always"
         tw = width(tag, 11, True) + 16
-        d.add(f'<rect x="{512-tw:.1f}" y="{base-14}" width="{tw:.1f}" height="20" rx="10" class="{"n-amber" if on else "panel"}"/>')
+        d.add(f'<rect x="{512-tw:.1f}" y="{base-14}" width="{tw:.1f}" height="20" rx="10" class="{"panel" if always else "n-amber"}"/>')
         d.text(512 - tw / 2, base, tag, "s m")
-    d.panel(600, 96, 248, 288, "EVERY REQUEST CARRIES")
+    d.panel(600, 96, 248, 360, "EVERY REQUEST CARRIES")
     d.node(616, 140, 216, 68, "System prompt", "instructions / system", "file", "purple")
-    d.node(616, 220, 216, 68, "History", "messages, replies, tool calls", "list")
-    d.node(616, 300, 216, 68, "Tool list", "one declaration per tool", "bolt")
+    d.node(616, 232, 216, 68, "History", "messages, replies, tool calls", "list")
+    d.node(616, 324, 216, 68, "Tool list", "one declaration per tool", "bolt")
     d.edge([(528, 174), (616, 174)], "ink", strong=True)
     d.text(566, 162, "joined", "si m")
-    d.text(32, 420, "/new, /compact and /resume replace history; the prompt carries over. Session logs never store it.")
+    d.text(32, 488, "/new, /compact and /resume replace history; the prompt carries over. Session logs never store it.")
     return d
 
 

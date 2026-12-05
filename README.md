@@ -27,7 +27,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 ## What he can do
 
 - 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep in the directory you start him in. File reads and listings are confined there; search paths are checked before ripgrep runs, with a [concurrent symlink-swap caveat](docs/reference/tools.md#code_search-18).
-- 🛠️ **Run commands and edit files.** Mr. Pip plans and checks; Mittens, the worker on his crew, has `bash` and `edit_file`, and uses them only with your permission. Every command and every edit is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
+- 🛠️ **Run commands and edit files.** Mr. Pip plans and checks; Mittens, the worker on his crew, has `bash` and `edit_file`, and uses them only with your permission. Every `bash` command, file edit, web fetch and note to memory is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
 - 🎯 **Keep your goals in sight.** For bigger jobs he works out what you're after and keeps the list on screen, checking goals off as he goes, with what each of his crew is working on. If he has it wrong, press Esc and tell him.
 - 🐈 **Delegate to his crew.** He coordinates and leaves the work to them: Socks scouts, Mittens runs the commands and makes the changes, Garfield picks holes in a plan, Cheshire gives a second opinion. Each works in a separate context, on its own model if you set one, so Mr. Pip's stays small.
 - 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.agents/AGENTS.md`, asking first unless you started him with `--purr`. `/memory` browses what is loaded.
@@ -77,6 +77,8 @@ Those three are required unless `router = auto` supplies the starting model. To 
 |---|---|---|
 | `api` | `responses` | Wire protocol: `responses` (OpenAI Responses) or `anthropic` (Anthropic Messages, text-only chat). |
 | `max_tokens` | `4096` | Output budget per request. |
+| `router` | `off` | `auto` picks one of `model.strong` / `model.weak` for each message from its content; needs `api = responses`. |
+| `model.strong`, `model.weak` | unset | The router's two models (both required with `router = auto`, ids without whitespace). |
 | `model.socks`, `model.mittens`, `model.garfield`, `model.cheshire` | session's model | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
 | `model.summarize` | session's model | The model for `/compact`. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is; at 80% the next message compacts history first. |
@@ -119,9 +121,9 @@ mrpip --dangerously-purr               # almost no approval prompts (read the wa
 mrpip --no-tools                       # just chat
 ```
 
-By default he asks before every `bash` command, file edit and web fetch. Two flags skip the asking. What runs unasked is summed up on screen (Ctrl-O shows every command and edit in full), and each flag trades safety for convenience:
+By default he asks before every `bash` command, file edit, web fetch and note to memory. Two flags skip the asking. What runs unasked is summed up on screen (Ctrl-O shows every command and edit in full), and each flag trades safety for convenience:
 
-| Flag | `web_fetch` | `edit_file` | `bash` |
+| Flag | `web_fetch` | `edit_file`, `remember` | `bash` |
 |---|---|---|---|
 | (none, the default) | asks | asks | asks |
 | `--purr` | runs unasked | runs unasked | runs unasked, unless the guard flags the command |

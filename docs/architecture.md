@@ -9,6 +9,8 @@ A system-design tour of Mr. Pip: the parts, what each is responsible for, what s
   <img src="img/cycle.gif" width="880" alt="Animated turn cycle: you type a message, the agent stages it and asks the model, the model calls a tool, the tool is checked, approved and run, the results are committed, the model is asked again and answers">
 </picture>
 
+Both the animation and the still below depict the default session-logging path: each step on the chat-rules path is appended to the session log; stream deltas reach the terminal but aren't persisted. With `sessions = off` (see [Saved sessions](reference/chat.md#saved-sessions-41)), no log is written.
+
 1. **You** type a message.
 2. The **agent** stages it with the conversation so far and sends that to the model.
 3. The **model** either answers with text (the turn is done) or asks for tools.
@@ -19,17 +21,17 @@ The same cycle as a still:
 
 ![One turn of Mr. Pip: you, agent, model, then either a reply or a tool round whose results loop back to the agent](img/agent-loop.svg)
 
-Every step is appended to a session log, and Esc cancels the turn at any point.
+When session logging is enabled (the default), each chat-rules event is appended to the session log as it happens; Esc cancels the turn at any point.
 
 The rest of this page goes deeper on each part.
 
 ## The shape of it
 
-Mr. Pip is one process with one conversation. A person types a message; the model answers, possibly after asking for tools to be run on its behalf; everything is appended to a log as it happens. There is no server, no background work, and no state the provider keeps for us: each inference request carries the whole conversation.
+Mr. Pip is one process with one conversation. A person types a message; the model answers, possibly after asking for tools to be run on its behalf. There is no server, no background work, and no state the provider keeps for us: each inference request carries the whole conversation.
 
 ![The parts of Mr. Pip: terminal frontend, chat rules, agent and session log, then model client, tool registry and tools; approval requests travel back up to the terminal](img/layers.svg)
 
-Solid arrows are calls, and they only go down. The dashed path is the one thing that travels up: an approval request, from a tool that asks first, through the chat rules, to the terminal. Normally the terminal answers by asking the user; with an auto-approve flag it may answer on the user's behalf (see [Auto-approval](#auto-approval)).
+Solid arrows are calls and they only go down. The dashed arrow is an approval request, from a tool that asks first, through the chat rules, to the terminal. Replies come back from the model client, and tool results from the tool registry, both relayed up through the agent; that return path is deliberately omitted from the diagram. From the agent, the chat rules observes each event: it logs the ones that have a session-log shape when sessions are on (not every event is appended), updates the usage counters, and forwards display activity to the terminal. Stream deltas and the rest of the display-only activity are never persisted. Normally the terminal answers an approval by asking the user; with an auto-approve flag it may answer on the user's behalf (see [Auto-approval](#auto-approval)).
 
 Three layers, each knowing only about the one below it:
 
@@ -52,15 +54,15 @@ Startup is a straight line, ordered so that authority is fixed before anything t
 | 1 | **Arguments, then settings** | Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The config file can hold the API key, so it is refused if other users can read it. The chat loop rereads it when its mtime changes, and applies only the model and price settings live (#87). |
 | 2 | **Tools and their authority** | If tools are on (the default with the Responses protocol), the registry is built and each tool is registered against the workspace. The workspace directory is opened and *pinned* once: the file tools hold that open directory for the life of the process instead of re-resolving a path on every call. The approval channel is created here too, and handed to the tools as their only way to ask the user anything. |
 | 3 | **Credentials** | Only now are the endpoint, key and model required and checked. |
-| 4 | **Session** | A new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)). The log's first line is the active settings, never the key. |
+| 4 | **Session** | With sessions on (the default), a new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)); set [`sessions = off`](reference/chat.md#saved-sessions-41) to write nothing. The log's first line is the active settings, never the key. |
 | 5 | **Agent** | A client for the configured protocol and an agent around it. The system prompt is assembled once (see below). |
 | 6 | **Terminal** | The interrupt handler is registered, the terminal goes into raw mode if it is one, an input thread starts, and the chat loop begins. |
 
 The auto-approve flags (`--purr` and `--dangerously-purr`) exist only as arguments. They are never read from the environment, the config file or a saved session, so authority to skip a question is always granted for one run by the person starting it.
 
-The system prompt is the base prompt, the tool rules if tools are on, the environment (workspace, OS, date), a one-time git snapshot, and any project instruction files found between the workspace and its git root. It is stored beside history, not in it, so clearing, compacting or resuming a conversation never loses it. Details are in [system-prompts.md](system-prompts.md#what-mr-pip-does).
+The system prompt is the base prompt, the tool rules if tools are on, the environment (workspace, OS, date), a one-time git snapshot, any project instruction files found between the workspace and its git root, and the working skills from `.agents/skills/` (project then user) when one is found. It is stored beside history, not in it, so clearing, compacting or resuming a conversation never loses it. Details are in [system-prompts.md](system-prompts.md#what-mr-pip-does).
 
-![System prompt assembly: four parts joined once at startup, sent with every request beside the history and the tool list](img/prompt.svg)
+![System prompt assembly: five parts joined once at startup (skills only when a working one is found), sent with every request beside the history and the tool list](img/prompt.svg)
 
 Two protocols are supported, chosen by configuration. They are wire formats, not providers: any server speaking one of them works. History is kept in Responses-shaped items in both cases; the Anthropic client translates on the way out and back and is text-only, so tools require the Responses protocol.
 
@@ -162,14 +164,16 @@ Delegations in a row to roles without `bash` or `edit_file` run at the same time
 
 ## Tools and authorization
 
-![Tool-call approval: read-only tools run; bash, edit_file and web_fetch ask first, answered by you, by --purr with its command guard, or by --dangerously-purr](img/approvals.svg)
+![Tool-call approval: read-only tools run; bash, edit_file, web_fetch and remember ask first, answered by you, by --purr with its command guard, or by --dangerously-purr](img/approvals.svg)
 
-Tools fall into two groups with different trust.
+Tools fall into four kinds by trust and by who they talk to:
 
-| Group | Tools | What holds them |
+| Kind | Tools | Boundary |
 | --- | --- | --- |
-| **Read-only** | `read_file`, `list_files`, `code_search` | They run without asking. `read_file` and `list_files` resolve paths beneath the pinned workspace directory, by the kernel, refusing symlinks and `..`. `code_search` checks its path the same way before starting rg in the pinned directory, but rg reopens the path: a concurrent symlink replacement can escape that check. |
+| **Read-only** | `read_file`, `list_files`, `code_search` (+ `web_fetch`, for tools on) and, when `web_search = local`, `web_search` | They run without asking. `read_file` and `list_files` resolve paths beneath the pinned workspace directory, by the kernel, refusing symlinks and `..`. `code_search` checks its path the same way before starting rg in the pinned directory, but rg reopens the path: a concurrent symlink replacement can escape that check. `web_search` reads the web for you and works on any provider, so it has no approval. |
 | **Ask first** | `bash`, `edit_file`, `web_fetch`, `remember` | Approval. Each builds the exact text of what it is about to do (the command, the diff, the URL, the note and its file), requests approval, and acts only on an explicit yes. |
+| **Held by Mr. Pip** | `goals`, `delegate` | Mr. Pip's own state, not the workspace. `goals` records the user's goals (Mr. Pip holds them and the list of what the crew is doing). `delegate` sends work to a crew member in their own context; their approvals go through `Confirmation::confirm_for` with the run id, so the prompt names the asker. Neither tool touches the workspace and neither asks Mr. Pip's user. |
+| **Skill** | `skill` | Loads a skill's instructions (read-only). Only offered when at least one working skill is found. |
 
 For `bash`, approval is the *only* boundary: the workspace is the command's working directory, not a sandbox. `web_fetch` asks even though it only reads, because a fetched URL is a way for content to leave the machine.
 

@@ -220,16 +220,21 @@ inputs (#70), JSON-quoted with terminal controls neutralized:
 
 | Tool | Shown |
 |------|-------|
-| `read_file`, `list_files`, `edit_file` | `path` |
+| `read_file` | `path`, and `start_line`, `max_lines` when given |
+| `list_files`, `edit_file` | `path` |
 | `code_search` | `pattern`, and `path`, `file_type`, `case_sensitive` when given |
 | `bash` | `command` |
 | `web_fetch` | `url` |
 | `web_search` | `query` |
+| `remember` | `scope` |
+| `delegate` | `agent`, and `goal`, `question` when given |
+| `goals` | the whole list as one line |
 
 For example: `tool: bash command="cargo test --lib guard"`. A value longer than
 300 characters is cut with `…`. `edit_file`'s old and new text are not shown
-here (the approval prompt shows them as a diff), and an unrecognized tool shows
-as `tool: [unrecognized tool] inputs=[redacted]`.
+here (the approval prompt shows them as a diff). `skill` has no listed inputs
+and shows as `tool: skill inputs=[redacted]`; an unrecognized tool shows as
+`tool: [unrecognized tool] inputs=[redacted]`.
 
 Likely credentials in a shown value are replaced with `[redacted]`:
 

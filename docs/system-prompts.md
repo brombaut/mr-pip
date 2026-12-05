@@ -34,7 +34,7 @@ formatting rules and their own tools.
 
 ## What Mr. Pip does
 
-![System prompt assembly: four parts joined once at startup, sent with every request beside the history and the tool list](img/prompt.svg)
+![System prompt assembly: five parts joined once at startup (skills only when a working one is found), sent with every request beside the history and the tool list](img/prompt.svg)
 
 - `prompts/system.md`: identity and communication, including the terminal
   writing style (#71): the answer in the first line, length matched to the
@@ -58,7 +58,7 @@ formatting rules and their own tools.
   1-second timeout per command.
 - With tools on, two more Environment lines come before the git facts (#71).
   `chat::approvals` states this run's approval level (which of bash,
-  edit_file and web_fetch ask the user first), so the model knows whether a
+  edit_file, web_fetch and remember ask the user first), so the model knows whether a
   person sees a call before it runs. `chat::cli_tools` lists which of about 80
   known binaries (`gh`, `rg`, `jq`, language toolchains, container and cloud
   CLIs, and so on) are executable files on `PATH`. It only looks names up and
@@ -77,6 +77,11 @@ formatting rules and their own tools.
   `confined_open`, so no symlink is followed anywhere: a symlinked `AGENTS.md`
   is skipped (falling back to `CLAUDE.md`), and a `$HOME` with a symlink in its
   path skips the user-wide file.
+- With tools on, a final `# Skills` section is also added when a skill is found
+  (`skills::prompt_section`, #83): one line per working skill, name and
+  description only, so the model can ask for the body when one fits. Project
+  then user; a broken project skill still shadows the user one, so the model
+  either has the right name or none.
 - It goes in `Request::instructions`, sent as `instructions` on the Responses
   API and as `system` on Anthropic. It isn't part of history, so `/compact`,
   `/new` and `/resume` keep it, and session logs don't store it.
