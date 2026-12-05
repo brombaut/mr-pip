@@ -161,7 +161,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/usage` | Show this session's turns, requests, tokens and cost. |
 | `/context` | Show what fills the context window: the system prompt, each tool, each instruction file, the skills listing, the conversation and what is free (estimated). |
 | `/crew [name]` | Show each crew member's job, model, tools, delegations, requests, tokens and cost this session, or pick a [saved crew](docs/reference/setup.md#saved-crews-133) from the next turn on. |
-| `/crews` | List every saved crew with the provider and the model each member uses. |
+| `/crews` | Pick a saved crew from a list (↑↓, Enter) that shows each one's provider and the model every member uses. |
 | `/tools` | List the tools, whether each asks first, and this session's calls. |
 | `/memory` | Browse the instruction files loaded as memory, or just the notes in them. |
 | `/skill [name] [task]` | Browse your skills, or send one's instructions with a task. |

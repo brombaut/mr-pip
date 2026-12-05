@@ -114,7 +114,8 @@ default_model = gpt-5.5
 ```
 
 - `/crews` lists every crew: its API, `base_url`, and the model Mr. Pip and
-  each member would use. `*` marks the one in use; `/crew` names it.
+  each member would use. On a terminal you move through it with ↑↓ and Enter
+  picks one. `/crew` names the crew in use.
 - `/crew <name>` picks one from the next turn on; `/crew default` goes back
   to the top. Everything is rebuilt from that crew's settings (provider, key, models,
   router, `max_tokens`, `context_window`, `web_search`), and the conversation,

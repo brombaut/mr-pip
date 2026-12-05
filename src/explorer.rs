@@ -1,7 +1,8 @@
 //! Read-only explorers (#97): on a terminal, `/skill` and `/memory` open a
 //! full-screen list of skills or instruction files, and Enter reads one in a
 //! scrollable Markdown view. Browsing never calls the model, runs a skill or
-//! touches history.
+//! touches history. `/crews` (#133) lists the saved crews with the highlighted
+//! one's lineup below, and Enter picks it.
 use crate::chat::instruction_files;
 use crate::line_editor::Key;
 use crate::render::{ACCENT, DIM, RESET, display_text, page_lines, short_path};
@@ -28,6 +29,8 @@ pub struct Entry {
 pub enum Step {
     Stay,
     Close,
+    /// Enter on a crew (#133): its name.
+    Pick(String),
 }
 
 pub struct Explorer {
@@ -44,6 +47,8 @@ pub struct Explorer {
     reading: Option<usize>,
     /// Rows the last draw had for content, for Page Up/Down.
     page: usize,
+    /// `/crews` (#133): Enter picks the row, whose body shows below the list.
+    pick: bool,
 }
 
 impl Explorer {
@@ -58,7 +63,36 @@ impl Explorer {
             top: 0,
             reading: None,
             page: 10,
+            pick: false,
         }
+    }
+
+    /// The saved crews (#133), the one in use tagged; Enter picks one.
+    pub fn crews(lineups: Vec<crate::chat::Lineup>, active: &str) -> Self {
+        let entries = lineups
+            .into_iter()
+            .map(|crew| Entry {
+                tag: if crew.name == active { "in use" } else { "" },
+                about: crew.provider,
+                path: String::new(),
+                body: crew
+                    .members
+                    .iter()
+                    .map(|(member, model)| format!("{member:<11}{model}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                skill: false,
+                name: crew.name,
+            })
+            .collect();
+        let mut explorer = Self::new("Crews", entries, "No crews.");
+        explorer.pick = true;
+        explorer.selected = explorer
+            .entries
+            .iter()
+            .position(|entry| entry.tag == "in use")
+            .unwrap_or(0);
+        explorer
     }
 
     /// The skills `/skill <name>` would find, the project's first on a name
@@ -172,7 +206,10 @@ impl Explorer {
                     _ => line,
                 })
             }
-            (None, Key::Enter | Key::Right) if count > 0 => self.reading = Some(0),
+            (None, Key::Enter) if self.pick && count > 0 => {
+                return Step::Pick(self.entries[self.selected].name.clone());
+            }
+            (None, Key::Enter | Key::Right) if count > 0 && !self.pick => self.reading = Some(0),
             (None, Key::Char('n')) if self.notes.is_some() => {
                 self.filtered = !self.filtered;
                 (self.selected, self.top) = (0, 0);
@@ -240,14 +277,22 @@ impl Explorer {
                 let what = match (&self.notes, filtered) {
                     (_, true) => "notes",
                     (Some(_), false) => "files",
+                    (None, _) if self.pick => "crews",
                     (None, _) => "skills",
+                };
+                // The highlighted crew's lineup, under the list (#133).
+                let lineup: Vec<String> = match entries.get(self.selected) {
+                    Some(entry) if self.pick => std::iter::once(rule.clone())
+                        .chain(entry.body.lines().map(|l| fit(&display_text(l), width)))
+                        .collect(),
+                    _ => Vec::new(),
                 };
                 out.push(paint(
                     ACCENT,
                     &fit(&format!("{} · {} {what}", self.title, entries.len()), width),
                 ));
                 out.push(rule.clone());
-                let room = rows.saturating_sub(4);
+                let room = rows.saturating_sub(4 + lineup.len());
                 self.page = room;
                 if entries.is_empty() {
                     out.extend(
@@ -286,7 +331,15 @@ impl Explorer {
                     });
                 }
                 out.resize(2 + room, String::new());
-                let mut hints = vec!["↑↓ move", "enter read"];
+                out.extend(lineup);
+                let mut hints = vec![
+                    "↑↓ move",
+                    if self.pick {
+                        "enter pick"
+                    } else {
+                        "enter read"
+                    },
+                ];
                 if self.notes.is_some() {
                     hints.push(if filtered {
                         "n all files"
@@ -371,6 +424,37 @@ mod tests {
             step = explorer.key(*key);
         }
         step
+    }
+
+    #[test]
+    fn crews_start_on_the_one_in_use_show_its_lineup_and_pick_with_enter() {
+        let file = crate::config::ConfigFile::parse(
+            "base_url = u\ndefault_model = a\n[hard]\ndefault_model = big\nmodel.socks = s\n",
+        )
+        .unwrap();
+        let mut explorer = Explorer::crews(crate::chat::lineups(&file), "hard");
+        let screen = explorer.render(60, 20, false).join("\n");
+        assert!(screen.contains("Crews · 2 crews"), "{screen}");
+        assert!(
+            screen.contains("› hard     in use   responses  u"),
+            "{screen}"
+        );
+        assert!(screen.contains("pip        big"), "{screen}");
+        assert!(screen.contains("socks      s"), "{screen}");
+        assert!(screen.contains("enter pick"), "{screen}");
+        // The lineup follows the highlight.
+        press(&mut explorer, &[Key::Up]);
+        assert!(
+            explorer
+                .render(60, 20, false)
+                .join("\n")
+                .contains("pip        a")
+        );
+        assert_eq!(
+            press(&mut explorer, &[Key::Right, Key::Enter]),
+            Step::Pick("default".into())
+        );
+        assert_eq!(press(&mut explorer, &[Key::Esc]), Step::Close);
     }
 
     #[test]

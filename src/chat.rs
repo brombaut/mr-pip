@@ -1470,7 +1470,7 @@ const HELP: &str = "\
 /context           show what fills the context window, by source (estimated)
 /crew [name]       show each crew member's job, model, tools, delegations, tokens and cost,
                    or pick a saved crew from the next turn on (default: the top of the config)
-/crews             list the saved crews and each member's model
+/crews             pick a saved crew from a list showing each member's model
 /tools             show the tools, their limits and this session's calls
 /memory            browse the instruction files loaded as memory (n: just the notes)
 /skill [name] [task]  browse skills, or send one's instructions with a task
@@ -1619,32 +1619,53 @@ pub fn crews(file: &ConfigFile, active: Option<&str>) -> String {
         "{:<11}/crew <name> picks one; * is this one",
         "crews"
     )];
-    for name in std::iter::once(config::DEFAULT_CREW).chain(file.names()) {
-        let Ok(named) = file.named(Some(name)) else {
-            continue;
-        };
-        let setting = |key: &str| config::setting(&named, key);
-        let api = setting("api").unwrap_or_else(|| "responses".into());
-        let url = setting("base_url").unwrap_or_else(|| "no base_url".into());
-        let mark = if name == active { '*' } else { ' ' };
-        lines.push(format!("{mark} {name:<9}{api}  {url}"));
-        let pip = match (
-            setting("router").as_deref(),
-            setting("model.strong"),
-            setting("model.weak"),
-        ) {
-            (Some("auto"), Some(strong), Some(weak)) => {
-                format!("router: strong {strong}, weak {weak}")
-            }
-            _ => setting("default_model").unwrap_or_else(|| "no default_model".into()),
-        };
-        lines.push(format!("    {:<11}{pip}", "pip"));
-        for role in ROLES {
-            let model = config::role_model(&named, role).unwrap_or_else(|| "same as pip".into());
-            lines.push(format!("    {role:<11}{model}"));
+    for crew in lineups(file) {
+        let mark = if crew.name == active { '*' } else { ' ' };
+        lines.push(format!("{mark} {:<9}{}", crew.name, crew.provider));
+        for (member, model) in &crew.members {
+            lines.push(format!("    {member:<11}{model}"));
         }
     }
     lines.join("\n")
+}
+
+/// One saved crew (#133): `api  base_url`, and each member's model.
+pub struct Lineup {
+    pub name: String,
+    pub provider: String,
+    pub members: Vec<(&'static str, String)>,
+}
+
+/// The top of the file (`default`), then each saved crew, in file order.
+pub fn lineups(file: &ConfigFile) -> Vec<Lineup> {
+    let names = std::iter::once(config::DEFAULT_CREW).chain(file.names());
+    names
+        .filter_map(|name| {
+            let named = file.named(Some(name)).ok()?;
+            let setting = |key: &str| config::setting(&named, key);
+            let api = setting("api").unwrap_or_else(|| "responses".into());
+            let url = setting("base_url").unwrap_or_else(|| "no base_url".into());
+            let pip = match (
+                setting("router").as_deref(),
+                setting("model.strong"),
+                setting("model.weak"),
+            ) {
+                (Some("auto"), Some(strong), Some(weak)) => {
+                    format!("router: strong {strong}, weak {weak}")
+                }
+                _ => setting("default_model").unwrap_or_else(|| "no default_model".into()),
+            };
+            let roles = ROLES.iter().map(|role| {
+                let model = config::role_model(&named, role);
+                (*role, model.unwrap_or_else(|| "same as pip".into()))
+            });
+            Some(Lineup {
+                name: name.to_owned(),
+                provider: format!("{api}  {url}"),
+                members: std::iter::once(("pip", pip)).chain(roles).collect(),
+            })
+        })
+        .collect()
 }
 
 /// `~/.mrpip/config` as last read, so it can be reread when it changes (#87).

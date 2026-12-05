@@ -541,6 +541,39 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 }
                 continue;
             }
+            // On a terminal, a list to pick from (#133); the pick runs as
+            // `/crew <name>`, typed. Elsewhere it prints.
+            Line::Command(chat::Command::Crews) if style.tty => {
+                let file = match crate::config::ConfigFile::load() {
+                    Ok(file) => file,
+                    Err(error) => {
+                        writeln!(errors, "error: {error}")?;
+                        errors.flush()?;
+                        continue;
+                    }
+                };
+                let active = options.settings["crew"].as_str();
+                let active = active.unwrap_or(crate::config::DEFAULT_CREW);
+                let mut explorer = Explorer::crews(chat::lineups(&file), active);
+                let signals = (&mut interrupts, &mut winch);
+                match explore(
+                    &mut explorer,
+                    input,
+                    errors,
+                    style.color,
+                    signals,
+                    shutdown.as_mut(),
+                )
+                .await?
+                {
+                    Some(Step::Pick(name)) if name != active => {
+                        queue.push_front(format!("/crew {name}"));
+                    }
+                    Some(_) => {}
+                    None => return Ok(()),
+                }
+                continue;
+            }
             Line::Compact => Ask::Compact,
             Line::Exit => {
                 // A terminal already ended the line on Enter, as after EOF.
