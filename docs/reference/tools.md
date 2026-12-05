@@ -390,6 +390,11 @@ context; only the report does.
   per delegation, then stops with "ran out of turns". Approvals, `--purr`,
   workspace checks and Esc/Ctrl-C work for the crew as for Mr. Pip. Nobody on
   the crew has `remember`.
+- **Review of complex changes (#114):** Mr. Pip's prompt has him send a complex
+  change by Mittens to Garfield, then Garfield's objections back to Mittens for
+  one revision. Easy tasks get no review. It is a prompt rule, not enforced in
+  code; ask for a review, or to skip it, at any time. `/crew` warns when
+  Garfield and Mittens are on the same model.
 - **At the same time (#116):** `delegate` calls in a row in one reply to
   `socks`, `garfield` or `cheshire` run at once. `mittens` always runs alone,
   so there is never more than one writer. Approvals from runs at once wait

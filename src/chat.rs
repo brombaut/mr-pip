@@ -640,6 +640,18 @@ impl Stats {
         if agent.crew().is_empty() {
             lines.push("no crew: delegation needs tools".into());
         }
+        // A critic on the worker's model tends to miss what it missed (#114).
+        let model = |name| {
+            let role = agent.crew().iter().find(|role| role.name == name)?;
+            Some(role.model.as_deref().unwrap_or(agent.model()))
+        };
+        if let (Some(worker), Some(critic)) = (model("mittens"), model("garfield"))
+            && worker == critic
+        {
+            lines.push(format!(
+                "warning: garfield reviews mittens' work on the same model ({critic}); set model.garfield to a different one for a better review"
+            ));
+        }
         if self.resumed.requests > 0 {
             lines.push(format!(
                 "{} from before the resume are not split by member; see /usage",
@@ -2582,6 +2594,21 @@ mod tests {
         );
         agent.set_crew(Vec::new());
         assert!(roster(&agent).is_empty());
+        // The critic on the worker's model is flagged, however it got there (#114).
+        for (worker, critic, flagged) in [
+            (None, None, true),
+            (None, Some("big"), true),
+            (Some("cheap-1"), Some("cheap-1"), true),
+            (Some("cheap-1"), None, false),
+            (None, Some("cheap-1"), false),
+        ] {
+            agent.set_crew(vec![
+                role("mittens", worker, None),
+                role("garfield", critic, None),
+            ]);
+            let text = stats.crew(&agent);
+            assert_eq!(text.contains("warning: garfield"), flagged, "{text}");
+        }
     }
 
     #[test]
