@@ -398,7 +398,7 @@ fn short(call: &ToolCall) -> io::Result<String> {
 }
 
 /// `950`, `12.4k`, `1.2M`.
-fn short_count(count: u64) -> String {
+pub(crate) fn short_count(count: u64) -> String {
     match count {
         0..1_000 => count.to_string(),
         1_000..1_000_000 => format!("{}.{}k", count / 1_000, count % 1_000 / 100),

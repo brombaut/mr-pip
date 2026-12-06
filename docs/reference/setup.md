@@ -130,7 +130,8 @@ default_model = gpt-5.5
 - Edits to the file mid-session (#87) apply as the crew in use sees them.
 
 `context_window` is an optional positive decimal token count used by `/usage`
-and the terminal status bar to show context fullness. A message sent when the
+and the terminal status bar to show context fullness as a share (the bar shows
+the token count either way). A message sent when the
 latest request used 80% or more of it compacts history first
 ([automatic compaction](chat.md#chat-behavior), #112). It does not change the provider's limit.
 

@@ -10,6 +10,7 @@ use crate::session::{Resumed, Session};
 use crate::tools::{
     Approval, Cancellation, Confirmation, ToolDefinition, ToolEvent, ToolFuture, ToolOutcome,
 };
+use crate::view::short_count;
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -313,6 +314,9 @@ pub struct Stats {
     /// Live requests by who made them: `pip` (the orchestrator, `/compact`
     /// too) or a crew member's name (#105).
     crew: BTreeMap<String, Member>,
+    /// Crew runs under way, by label (`socks#2`), with their latest request's
+    /// input tokens: each one's own context, for the status bar (#135).
+    running: BTreeMap<String, u64>,
     /// From the `response` lines of a resumed session's log; never counted live.
     resumed: Tokens,
     /// Their logged costs, which do count in the session's cost.
@@ -363,6 +367,20 @@ impl Stats {
                 if let AgentEvent::Transcript(_) = **inner {
                     self.crew.entry(name.to_owned()).or_default().delegations += 1;
                 }
+                match **inner {
+                    AgentEvent::Task(_) => {
+                        self.running.insert(label.to_string(), 0);
+                    }
+                    AgentEvent::Response(reply) => {
+                        if let Some(tokens) = self.running.get_mut(*label) {
+                            *tokens = reply.usage.input_tokens;
+                        }
+                    }
+                    AgentEvent::Stopped(_) => {
+                        self.running.remove(*label);
+                    }
+                    _ => {}
+                }
                 let gauge = (self.last, self.largest);
                 let cost = self.count(name, inner);
                 (self.last, self.largest) = gauge;
@@ -408,15 +426,28 @@ impl Stats {
     }
 
     /// The status bar's share (#53): the session's cost (#84), first so a
-    /// narrow terminal cuts the other numbers, its tokens in and out (#126) and,
-    /// with a `context_window`, how full the latest request left it.
+    /// narrow terminal cuts the other numbers; how much context Mr. Pip's own
+    /// conversation takes up (with a `context_window`, its share too); the
+    /// crew's tokens in and out; and each running crew member's own context
+    /// (#135). The session's in and out totals are in `/usage`.
     pub fn brief(&self, window: Option<u64>) -> String {
-        let sum = |count: fn(&Tokens) -> u64| self.models.values().map(count).sum::<u64>();
         let mut parts: Vec<String> = self.total_spend().brief().into_iter().collect();
-        parts.push(format!("{} in", sum(|tokens| tokens.input)));
-        parts.push(format!("{} out", sum(|tokens| tokens.output)));
-        if let Some(window) = window.filter(|window| *window > 0 && self.last > 0) {
-            parts.push(format!("{}% context", self.last * 100 / window));
+        if self.last > 0 {
+            let used = short_count(self.last);
+            parts.push(match window.filter(|window| *window > 0) {
+                Some(window) => format!("{used} context ({}%)", self.last * 100 / window),
+                None => format!("{used} context"),
+            });
+        }
+        let crew: u64 = (self.crew.iter())
+            .filter(|(who, _)| *who != "pip")
+            .map(|(_, member)| member.tokens.input + member.tokens.output)
+            .sum();
+        if crew > 0 {
+            parts.push(format!("crew {}", short_count(crew)));
+        }
+        for (label, tokens) in self.running.iter().filter(|(_, tokens)| **tokens > 0) {
+            parts.push(format!("{label} {} context", short_count(*tokens)));
         }
         parts.join(" · ")
     }
@@ -1264,6 +1295,8 @@ pub async fn turn<C: ModelClient>(
     if let Ask::Message(_) = ask {
         stats.turns += 1;
     }
+    // A cancelled turn's runs may not have said they stopped.
+    stats.running.clear();
     let mut committed = agent.history().len();
     let full = window
         .filter(|window| *window > 0)
@@ -2461,7 +2494,7 @@ mod tests {
         };
         let prices: Prices = vec![("cheap".into(), [1.0, 1.0, 1.0, 1.0])];
         let mut stats = Stats::new(prices.clone());
-        assert_eq!(stats.brief(None), "0 in · 0 out");
+        assert_eq!(stats.brief(None), "");
         let exact = reply(
             "big",
             json!({"input_tokens": 10, "output_tokens": 10, "cost": 0.25}),
@@ -2473,20 +2506,17 @@ mod tests {
                 exact: true
             })
         );
-        assert_eq!(
-            stats.brief(Some(100)),
-            "$0.25 · 10 in · 10 out · 10% context"
-        );
+        assert_eq!(stats.brief(Some(100)), "$0.25 · 10 context (10%)");
         // A crew member on another model, priced by settings.
         let crew = reply(
             "cheap-1",
             json!({"input_tokens": 500_000, "output_tokens": 0}),
         );
         stats.record(&AgentEvent::Crew("socks", &AgentEvent::Response(&crew)));
-        assert_eq!(stats.brief(None), "~$0.75 · 500010 in · 10 out");
+        assert_eq!(stats.brief(None), "~$0.75 · 10 context · crew 500.0k");
         let unknown = reply("mystery", json!({"input_tokens": 1, "output_tokens": 1}));
         assert_eq!(stats.record(&AgentEvent::Response(&unknown)), None);
-        assert_eq!(stats.brief(None), "~$0.75+ · 500011 in · 11 out");
+        assert_eq!(stats.brief(None), "~$0.75+ · 1 context · crew 500.0k");
         let text = stats.usage(None);
         for line in [
             "  big      1 request, 10 in, 10 out, $0.25",
@@ -2499,7 +2529,7 @@ mod tests {
         }
         // /new starts over but keeps the prices.
         let mut fresh = stats.fresh();
-        assert_eq!(fresh.brief(None), "0 in · 0 out");
+        assert_eq!(fresh.brief(None), "");
         assert!(fresh.record(&AgentEvent::Response(&crew)).is_some());
         // A resume restores logged costs (not today's prices) and adds live ones.
         let mut resumed = Stats::resumed(
@@ -2512,9 +2542,9 @@ mod tests {
                 }),
             )],
         );
-        assert_eq!(resumed.brief(None), "$0.0040 · 0 in · 0 out");
+        assert_eq!(resumed.brief(None), "$0.0040");
         resumed.record(&AgentEvent::Response(&exact));
-        assert_eq!(resumed.brief(None), "$0.25 · 10 in · 10 out");
+        assert_eq!(resumed.brief(None), "$0.25 · 10 context");
         assert!(
             resumed
                 .usage(None)
@@ -2714,7 +2744,7 @@ mod tests {
             ]
         );
         // The session's cost is the members' added up, each request once.
-        assert_eq!(stats.brief(None), "~$1.25 · 1000010 in · 5 out");
+        assert_eq!(stats.brief(None), "~$1.25 · 10 context · crew 1.0M");
         assert!(stats.fresh().crew(&agent).contains("socks"));
         // The start screen's version (#128) has no session numbers.
         assert_eq!(
@@ -2746,6 +2776,47 @@ mod tests {
     }
 
     #[test]
+    fn bar_shows_running_crew_context_until_the_run_stops() {
+        let reply = |input: u64| Response {
+            id: "r".into(),
+            model: "m".into(),
+            status: "completed".into(),
+            output: Vec::new(),
+            usage: usage(json!({"input_tokens": input, "output_tokens": 100, "cost": 0.0})),
+        };
+        let mut stats = Stats::default();
+        stats.record(&AgentEvent::Response(&reply(52_000)));
+        assert_eq!(stats.brief(Some(100_000)), "$0.00 · 52.0k context (52%)");
+        for label in ["socks", "socks#2"] {
+            stats.record(&AgentEvent::Crew(label, &AgentEvent::Task("look")));
+        }
+        // Nothing to show until a run's first reply.
+        assert_eq!(stats.brief(None), "$0.00 · 52.0k context");
+        stats.record(&AgentEvent::Crew(
+            "socks",
+            &AgentEvent::Response(&reply(9_000)),
+        ));
+        stats.record(&AgentEvent::Crew(
+            "socks",
+            &AgentEvent::Response(&reply(30_000)),
+        ));
+        stats.record(&AgentEvent::Crew(
+            "socks#2",
+            &AgentEvent::Response(&reply(4_000)),
+        ));
+        // Mr. Pip's context is untouched; each run shows its latest request.
+        assert_eq!(
+            stats.brief(None),
+            "$0.00 · 52.0k context · crew 43.3k · socks 30.0k context · socks#2 4.0k context"
+        );
+        stats.record(&AgentEvent::Crew("socks", &AgentEvent::Stopped("done")));
+        assert_eq!(
+            stats.brief(None),
+            "$0.00 · 52.0k context · crew 43.3k · socks#2 4.0k context"
+        );
+    }
+
+    #[test]
     fn cost_survives_a_narrow_status_bar_whole() {
         let mut stats = Stats::default();
         let reply = Response {
@@ -2757,7 +2828,7 @@ mod tests {
         };
         stats.record(&AgentEvent::Response(&reply));
         let brief = stats.brief(Some(100_000));
-        assert_eq!(brief, "$0.23 · 12000 in · 450 out · 12% context");
+        assert_eq!(brief, "$0.23 · 12.0k context (12%)");
         let bar = crate::render::status_bar(
             crate::render::Style::detect(false),
             &["m".into(), brief],

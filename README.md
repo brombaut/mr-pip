@@ -81,7 +81,7 @@ Those three are required unless `router = auto` supplies the starting model. To 
 | `model.strong`, `model.weak` | unset | The router's two models (both required with `router = auto`, ids without whitespace). |
 | `model.socks`, `model.mittens`, `model.garfield`, `model.cheshire` | session's model | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
 | `model.summarize` | session's model | The model for `/compact`. |
-| `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is; at 80% the next message compacts history first. |
+| `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is as a share; at 80% the next message compacts history first. |
 | `price.<model>` | unset | Your rates for a model, so the session cost can be estimated when the provider doesn't report it: `price.gpt-5 = 1.25 10 0.125` is USD per million input, output, cached-input (and optionally cache-write) tokens. Matches any model id starting with `<model>`. File only. See [session cost](docs/reference/chat.md#session-cost-84). |
 | `sessions` | `on` | Save every session to `~/.mrpip/sessions/`. `off` disables saving and `--resume`. |
 | `web_search` | `off` | `local` adds a `web_search` tool that works with any provider (no key; queries go to [Exa](https://exa.ai)). `hosted` uses the provider's own web search, on providers that run one. |

@@ -508,10 +508,10 @@ async fn tty_status_bar_shows_cost_between_tool_rounds() {
     .await
     .unwrap();
     let errors = String::from_utf8(errors).unwrap();
-    assert!(errors.contains("$0.25 · 1 in · 1 out"), "{errors:?}");
-    assert!(errors.contains("$0.75 · 2 in · 2 out"), "{errors:?}");
+    assert!(errors.contains("$0.25 · 1 context"), "{errors:?}");
+    assert!(errors.contains("$0.75 · 1 context"), "{errors:?}");
     // Counted once each: the live bar's last total is the session's.
-    assert_eq!(options.stats.brief(None), "$1.00 · 3 in · 3 out");
+    assert_eq!(options.stats.brief(None), "$1.00 · 1 context");
 }
 
 #[derive(Clone)]
