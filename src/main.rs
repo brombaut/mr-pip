@@ -1,5 +1,5 @@
 use mr_pip::{
-    agent::{Agent, ModelClient, Role, WRITERS, register_delegate},
+    agent::{Agent, Custom, ModelClient, Role, WRITERS, register_delegate},
     api::AnthropicClient,
     bash::register_bash,
     chat::{self, Approvals, Prompt, Stats},
@@ -54,8 +54,10 @@ Settings are read from MRPIP_* env vars, then .mrpip/config at the repo's git ro
               e.g. \"gpt-5\" = [1.25, 10, 0.125]; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
-Edits to either file apply from the next turn for default_model, [models] and [prices]; the others need a restart.
+Edits to either file apply from the next turn for default_model, [models], [members] and [prices]; the others need a restart.
   /config shows which file or env var each setting came from.
+Your own crew members: a [members.<name>] table with description, prompt, and optional model and
+  tools (\"read-only\" or \"none\", the default) adds one beside the built-in four, in either file.
 Saved crews: a [crews.<name>] table overrides the top of the file, e.g. stronger models
   or another provider and key. /crews lists each one's models; /crew <name> picks one mid-session (same api only),
   and /crew default goes back to the top of the file.
@@ -444,7 +446,8 @@ async fn start(
             writeln!(screen, "{CLEAR_SCREEN}{}", banner(style.color, &info))?;
         }
     }
-    let chat = Chat {
+    let mut chat = Chat {
+        members: None,
         prompts: &mut prompts,
         style,
         session,
@@ -515,8 +518,41 @@ async fn start(
                             + rules,
                         model: role_model(&chat.file, name),
                         registry,
+                        custom: None,
                     });
                 }
+                // Then the user's own (#125): read-only tools or none, never writers.
+                let build: chat::Members = {
+                    let (workspace, rules) =
+                        (workspace.clone(), environment.clone() + &instructions);
+                    Box::new(move |members| {
+                        let read_only = || READ_ONLY.iter().copied().chain(search);
+                        members
+                            .iter()
+                            .map(|member| Role {
+                                // ponytail: leaked, a few bytes per member per config edit;
+                                // make Role::name a String if edits ever get frequent.
+                                name: Box::leak(member.name.clone().into_boxed_str()),
+                                instructions: chat::member_prompt(
+                                    member,
+                                    &workspace,
+                                    &session::today(),
+                                ) + &rules,
+                                model: member.model.clone(),
+                                registry: member
+                                    .read_only
+                                    .then(|| registry(&workspace, read_only()).ok())
+                                    .flatten(),
+                                custom: Some(Custom {
+                                    description: member.description.clone(),
+                                    source: member.source,
+                                }),
+                            })
+                            .collect()
+                    })
+                };
+                crew.extend(build(chat.file.members()));
+                chat.members = Some(build);
                 agent.set_crew(crew);
             }
             agent.set_instructions(prompt);
@@ -538,6 +574,8 @@ struct Chat<'a> {
     name: Option<String>,
     banner: Vec<String>,
     terminal: &'a mut Option<Terminal>,
+    /// Builds the user's own crew members (#125), again on a config edit.
+    members: Option<chat::Members>,
 }
 
 async fn run_chat<C: ModelClient>(
@@ -602,7 +640,7 @@ async fn run_chat<C: ModelClient>(
         stats: chat.stats,
         interrupts,
         detail: style.verbose,
-        reload: Some(chat::Reload::new(chat.file, chat.name)),
+        reload: Some(chat::Reload::new(chat.file, chat.name, chat.members)),
         banner: chat.banner,
         switch: None,
     };

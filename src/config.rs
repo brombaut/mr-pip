@@ -45,8 +45,87 @@ pub struct ConfigFile {
     crews: Vec<Section>,
     /// Which file each of `settings` came from (#137).
     sources: HashMap<&'static str, &'static str>,
-    /// Why the repo's config was left out, if it was.
+    /// The user's own crew members (#125), by name.
+    members: Vec<Member>,
+    /// Why the repo's config, or a member, was left out.
     warnings: Vec<String>,
+}
+
+/// A crew member the user adds beside the built-in four (#125): a
+/// `[members.<name>]` table in either config file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Member {
+    pub name: String,
+    /// What Mr. Pip reads to decide when to call it.
+    pub description: String,
+    /// Its instructions, sent only to it.
+    pub prompt: String,
+    /// `None`: the session's model.
+    pub model: Option<String>,
+    /// Socks' read-only tools, or none.
+    pub read_only: bool,
+    /// The file that defines it.
+    pub source: &'static str,
+}
+
+/// Names a member can't take: the built-in crew and Mr. Pip.
+pub const RESERVED: [&str; 5] = ["pip", "socks", "mittens", "garfield", "cheshire"];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberFields {
+    description: String,
+    prompt: String,
+    model: Option<String>,
+    #[serde(default)]
+    tools: ToolProfile,
+}
+
+/// The tools a member may have: built-in profiles, never a command (#125).
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+enum ToolProfile {
+    #[default]
+    None,
+    ReadOnly,
+}
+
+impl Member {
+    /// One `[members.<name>]` table, or why it is skipped.
+    fn parse(name: &str, table: toml::Table, source: &'static str) -> Result<Self, String> {
+        let valid = name.len() <= 24
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !valid {
+            return Err("a name is lowercase letters, digits, - and _, starting with a letter, at most 24 characters".into());
+        }
+        if RESERVED.contains(&name) {
+            return Err("that name belongs to the built-in crew".into());
+        }
+        let fields: MemberFields = table
+            .try_into()
+            .map_err(|error: toml::de::Error| error.message().to_owned())?;
+        if fields.description.trim().is_empty() || fields.prompt.trim().is_empty() {
+            return Err("description and prompt must not be blank".into());
+        }
+        let model = fields.model.filter(|model| !model.trim().is_empty());
+        if model
+            .as_ref()
+            .is_some_and(|model| model.contains(char::is_whitespace))
+        {
+            return Err("model must be a model ID without whitespace".into());
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            description: fields.description.trim().to_owned(),
+            prompt: fields.prompt.trim().to_owned(),
+            model,
+            read_only: matches!(fields.tools, ToolProfile::ReadOnly),
+            source,
+        })
+    }
 }
 
 #[derive(Default, Clone)]
@@ -84,6 +163,9 @@ struct Layer {
     prices: BTreeMap<String, Spanned<Rates>>,
     #[serde(default)]
     crews: BTreeMap<String, Spanned<Layer>>,
+    /// Checked one by one, so a bad member is skipped, not the file (#125).
+    #[serde(default)]
+    members: BTreeMap<String, Spanned<toml::Table>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -238,6 +320,10 @@ impl ConfigFile {
             if let Some(nested) = crew.crews.values().next() {
                 return Err(invalid(nested.span()));
             }
+            // Members belong to the whole file, not to one crew.
+            if let Some(member) = crew.members.values().next() {
+                return Err(invalid(member.span()));
+            }
             let (settings, prices) = crew.flatten(text, path, repo)?;
             let sources = settings.keys().map(|key| (*key, path)).collect();
             sections.push((
@@ -253,6 +339,15 @@ impl ConfigFile {
         // File order, for `/crews`.
         sections.sort_by_key(|(start, _)| *start);
         file.crews = sections.into_iter().map(|(_, section)| section).collect();
+        for (name, table) in std::mem::take(&mut top.members) {
+            let at = line(text, table.span());
+            match Member::parse(&name, table.into_inner(), path) {
+                Ok(member) => file.members.push(member),
+                Err(why) => file.warnings.push(format!(
+                    "{path} line {at}: crew member `{name}` left out: {why}"
+                )),
+            }
+        }
         let (settings, prices) = top.flatten(text, path, repo)?;
         file.sources = settings.keys().map(|key| (*key, path)).collect();
         (file.settings, file.prices) = (settings, prices);
@@ -265,6 +360,12 @@ impl ConfigFile {
         self.settings.extend(repo.settings);
         self.sources.extend(repo.sources);
         self.prices.extend(repo.prices);
+        self.warnings.extend(repo.warnings);
+        // A repo member replaces a home one of the same name, whole.
+        for member in repo.members {
+            self.members.retain(|known| known.name != member.name);
+            self.members.push(member);
+        }
         for crew in repo.crews {
             match self.crews.iter_mut().find(|known| known.name == crew.name) {
                 Some(known) => {
@@ -281,9 +382,14 @@ impl ConfigFile {
         &self.prices
     }
 
-    /// Why the repo's config was left out (#137), to show once.
+    /// Why the repo's config (#137) or a member (#125) was left out.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The user's own crew members (#125), home ones first.
+    pub fn members(&self) -> &[Member] {
+        &self.members
     }
 
     /// The saved crews, in file order (#133).
@@ -830,6 +936,77 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// #125: members from both files, the repo's replacing a home one of
+    /// the same name; a bad one is left out with a warning, the rest load.
+    #[test]
+    fn members_load_from_both_files_and_a_bad_one_is_left_out() {
+        let home = r#"[members.felix]
+description = "Reviews SQL"
+prompt = """
+Look for locks.
+"""
+tools = "read-only"
+[members.tom]
+description = "Writes changelogs"
+prompt = "Keep it short."
+model = "cheap"
+[members.socks]
+description = "x"
+prompt = "y"
+[members.Bad]
+description = "x"
+prompt = "y"
+[members.blank]
+description = " "
+prompt = "y"
+[members.typo]
+description = "x"
+prompt = "y"
+tool = "read-only"
+[members.writer]
+description = "x"
+prompt = "y"
+tools = "read-write"
+"#;
+        let mut file = ConfigFile::parse(home).unwrap();
+        let names = |file: &ConfigFile| {
+            let names = file.members().iter().map(|m| m.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(names(&file), ["felix", "tom"]);
+        let felix = &file.members()[0];
+        assert_eq!(
+            (felix.prompt.as_str(), felix.read_only, felix.model.as_ref()),
+            ("Look for locks.", true, None)
+        );
+        let tom = &file.members()[1];
+        assert_eq!(
+            (tom.read_only, tom.model.as_deref(), tom.source),
+            (false, Some("cheap"), CONFIG_PATH)
+        );
+        let warnings = file.warnings().join("\n");
+        for name in ["socks", "Bad", "blank", "typo", "writer"] {
+            let left_out = format!("crew member `{name}` left out");
+            assert!(warnings.contains(&left_out), "{warnings}");
+        }
+        let reserved = "~/.mrpip/config line 11: crew member `socks` left out: that name belongs to the built-in crew";
+        assert!(warnings.contains(reserved), "{warnings}");
+        let repo = "[members.felix]\ndescription = 'Reviews this repo'\nprompt = 'p'\n";
+        file.overlay(ConfigFile::parse_from(repo, REPO_CONFIG_PATH, true).unwrap());
+        assert_eq!(names(&file), ["tom", "felix"]);
+        let felix = &file.members()[1];
+        assert_eq!(
+            (felix.description.as_str(), felix.source, felix.read_only),
+            ("Reviews this repo", REPO_CONFIG_PATH, false)
+        );
+        // A crew can't have members of its own.
+        let nested = "[crews.hard.members.felix]\ndescription = 'x'\nprompt = 'y'\n";
+        assert!(matches!(
+            ConfigFile::parse(nested).err(),
+            Some(ConfigError::FileInvalid(..))
+        ));
     }
 
     #[test]

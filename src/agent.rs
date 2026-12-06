@@ -162,9 +162,45 @@ impl<C: ModelClient> Agent<C> {
         }
     }
 
-    /// Who `delegate` can hand work to (#76). Empty: no delegation.
+    /// Who `delegate` can hand work to (#76). Empty: no delegation. The
+    /// `delegate` tool then names exactly these, and describes the user's
+    /// own members (#125).
     pub fn set_crew(&mut self, crew: Vec<Role>) {
         self.crew = crew;
+        let Some((registry, _)) = &mut self.tools else {
+            return;
+        };
+        let Some(definition) = registry.definition_mut("delegate") else {
+            return;
+        };
+        let names: Vec<&str> = self.crew.iter().map(|role| role.name).collect();
+        definition.input_schema["properties"]["agent"]["enum"] = json!(names);
+        definition.description = DELEGATE.to_owned();
+        let custom: Vec<String> = self
+            .crew
+            .iter()
+            .filter_map(|role| {
+                let custom = role.custom.as_ref()?;
+                let tools = if role.registry.is_some() {
+                    "read-only"
+                } else {
+                    "no tools"
+                };
+                Some(format!("- {} ({tools}): {}", role.name, custom.description))
+            })
+            .collect();
+        if !custom.is_empty() {
+            definition.description += "\n\nThe user's own crew members take the same four-field brief as socks; call one when its description fits the work:\n";
+            definition.description += &custom.join("\n");
+        }
+    }
+
+    /// Replace the user's own members (#125), keeping the built-in crew.
+    pub fn set_custom_crew(&mut self, custom: Vec<Role>) {
+        let mut crew = std::mem::take(&mut self.crew);
+        crew.retain(|role| role.custom.is_none());
+        crew.extend(custom);
+        self.set_crew(crew);
     }
 
     /// Who `delegate` can hand work to, for `/crew` (#105).
@@ -529,6 +565,16 @@ pub struct Role {
     pub model: Option<String>,
     /// `None`: no tools at all. Never holds `delegate`, so depth stays 1.
     pub registry: Option<ToolRegistry>,
+    /// One the user added (#125); `None` for the built-in crew.
+    pub custom: Option<Custom>,
+}
+
+/// What a user's own crew member adds to a [`Role`] (#125).
+pub struct Custom {
+    /// What Mr. Pip reads to decide when to call it.
+    pub description: String,
+    /// The config file that defines it.
+    pub source: &'static str,
 }
 
 /// The most inference requests one delegation may make.
@@ -619,25 +665,16 @@ impl Confirmation for Asker {
     }
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
-#[serde(rename_all = "snake_case")]
-enum Cat {
-    Socks,
-    Mittens,
-    Garfield,
-    Cheshire,
-}
-
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Delegation {
     /// Who gets the task.
-    agent: Cat,
+    agent: String,
     /// Always: what they are doing, in three to eight words, for the user's
     /// screen ("Finding where tool lines are printed"). They don't see it.
     #[serde(default)]
     task: String,
-    /// socks, mittens: what to find out or change.
+    /// socks, mittens and the user's own members: what to find out or change.
     #[serde(default)]
     goal: String,
     /// socks, mittens: what they need to know that they can't cheaply discover.
@@ -664,13 +701,14 @@ struct Delegation {
     message: String,
 }
 
+/// `delegate`'s description; [`Agent::set_crew`] adds the user's members.
+const DELEGATE: &str = include_str!("../prompts/tools/delegate.md").trim_ascii_end();
+
 /// Declares `delegate` to the model. The agent loop runs it, not this handler.
 pub fn register_delegate(registry: &mut ToolRegistry) -> Result<(), &'static str> {
-    registry.register::<Delegation, _, _>(
-        "delegate",
-        include_str!("../prompts/tools/delegate.md").trim_end(),
-        |_, _| async { ToolOutcome::error("delegation is not available here") },
-    )
+    registry.register::<Delegation, _, _>("delegate", DELEGATE, |_, _| async {
+        ToolOutcome::error("delegation is not available here")
+    })
 }
 
 /// The conversation as plain text, for the advisor: it works on any model,
@@ -720,22 +758,26 @@ async fn delegate<C: ModelClient>(
             "invalid delegate input: give agent and the fields that agent takes, as strings",
         );
     };
-    let name = match brief.agent {
-        Cat::Socks => "socks",
-        Cat::Mittens => "mittens",
-        Cat::Garfield => "garfield",
-        Cat::Cheshire => "cheshire",
+    let Some(role) = crew.iter().find(|role| role.name == brief.agent) else {
+        let names: Vec<&str> = crew.iter().map(|role| role.name).collect();
+        return ToolOutcome::error(format!(
+            "no crew member named {}; the crew is {}",
+            brief.agent,
+            names.join(", ")
+        ));
     };
-    let fields: &[(&str, &str)] = match brief.agent {
+    let name = role.name;
+    // Garfield and Cheshire take one field; everyone else a brief (#125).
+    let fields: &[(&str, &str)] = match name {
         _ if !brief.follow_up.is_empty() => &[("message", &brief.message)],
-        Cat::Socks | Cat::Mittens => &[
+        "garfield" => &[("artifact", &brief.artifact)],
+        "cheshire" => &[("question", &brief.question)],
+        _ => &[
             ("goal", &brief.goal),
             ("context", &brief.context),
             ("done", &brief.done),
             ("report", &brief.report),
         ],
-        Cat::Garfield => &[("artifact", &brief.artifact)],
-        Cat::Cheshire => &[("question", &brief.question)],
     };
     let missing: Vec<&str> = fields
         .iter()
@@ -748,25 +790,22 @@ async fn delegate<C: ModelClient>(
             missing.join(", ")
         ));
     }
-    let Some(role) = crew.iter().find(|role| role.name == name) else {
-        return ToolOutcome::error(format!("{name} is not available"));
-    };
     let task = [&brief.task, &brief.goal, &brief.question, &brief.message]
         .into_iter()
         .find(|text| !text.trim().is_empty())
         .map_or("Reviewing", |text| text.trim())
         .to_owned();
     let (id, mut request, message) = if brief.follow_up.is_empty() {
-        let message = match brief.agent {
-            Cat::Socks | Cat::Mittens => format!(
-                "# Goal\n{}\n\n# Context\n{}\n\n# Done when\n{}\n\n# Report back\n{}",
-                brief.goal, brief.context, brief.done, brief.report
-            ),
-            Cat::Garfield => brief.artifact,
-            Cat::Cheshire => format!(
+        let message = match name {
+            "garfield" => brief.artifact,
+            "cheshire" => format!(
                 "# Question\n{}\n\n# The conversation so far\n{}",
                 brief.question,
                 transcript(so_far)
+            ),
+            _ => format!(
+                "# Goal\n{}\n\n# Context\n{}\n\n# Done when\n{}\n\n# Report back\n{}",
+                brief.goal, brief.context, brief.done, brief.report
             ),
         };
         let request = Request {
@@ -1008,6 +1047,105 @@ mod crew_tests {
         registry
     }
 
+    /// #125: a user's own member is named in `delegate`'s schema and
+    /// description, takes socks' brief on its own model, and goes when the
+    /// config drops it; an unknown name is refused with the roster.
+    #[tokio::test]
+    async fn the_users_own_members_are_delegated_to_like_socks() {
+        let client = Scripted(
+            |request: &Request| {
+                let last = request.input.last().unwrap();
+                reply(match (request.model.as_str(), request.input.len()) {
+                    ("main", 1) => json!([
+                        call(
+                            "a",
+                            "delegate",
+                            json!({"agent":"felix", "goal":"g", "context":"c", "done":"d", "report":"r"})
+                        ),
+                        call(
+                            "b",
+                            "delegate",
+                            json!({"agent":"tom", "goal":"g", "context":"c", "done":"d", "report":"r"})
+                        ),
+                    ]),
+                    ("main", _) => text("all done"),
+                    ("felix-model", _) => {
+                        let brief = last["content"][0]["text"].as_str().unwrap();
+                        assert!(brief.starts_with("# Goal\ng"), "{brief}");
+                        assert_eq!(request.instructions.as_deref(), Some("felix rules"));
+                        text("looks safe")
+                    }
+                    (model, _) => panic!("unexpected model {model}"),
+                })
+            },
+            RefCell::new(Vec::new()),
+        );
+        let mut agent = Agent::new(client, "main", 256);
+        agent.tools = Some((
+            registry(&["delegate"]),
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        let socks = Role {
+            name: "socks",
+            instructions: "socks rules".into(),
+            model: None,
+            registry: None,
+            custom: None,
+        };
+        let felix = || Role {
+            name: "felix",
+            instructions: "felix rules".into(),
+            model: Some("felix-model".into()),
+            registry: None,
+            custom: Some(Custom {
+                description: "Reviews SQL migrations".into(),
+                source: ".mrpip/config",
+            }),
+        };
+        agent.set_crew(vec![socks]);
+        agent.set_custom_crew(vec![felix()]);
+        let delegate = |agent: &Agent<_>| {
+            let tool = agent
+                .tool_definitions()
+                .find(|tool| tool.name == "delegate");
+            let tool = tool.unwrap();
+            (
+                tool.input_schema["properties"]["agent"]["enum"].clone(),
+                tool.description.clone(),
+            )
+        };
+        let (names, description) = delegate(&agent);
+        assert_eq!(names, json!(["socks", "felix"]));
+        assert!(
+            description.ends_with("- felix (no tools): Reviews SQL migrations"),
+            "{description}"
+        );
+        agent.send_message("go").await.unwrap();
+        let outputs: Vec<String> = agent.history()[3..5]
+            .iter()
+            .map(|item| item["output"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(
+            outputs[0].contains("looks safe") && outputs[0].contains("felix#1"),
+            "{outputs:?}"
+        );
+        assert!(
+            outputs[1].contains("no crew member named tom; the crew is socks, felix"),
+            "{outputs:?}"
+        );
+        // The config drops felix: the built-in crew stays.
+        agent.set_custom_crew(Vec::new());
+        let names: Vec<&str> = agent.crew().iter().map(|role| role.name).collect();
+        assert_eq!(names, ["socks"]);
+        let (names, description) = delegate(&agent);
+        assert_eq!(names, json!(["socks"]));
+        assert!(!description.contains("felix"));
+    }
+
     /// A brief with an empty field is refused; a full one runs socks on its own
     /// model, tools and history; socks cannot delegate; a crew member that
     /// never stops runs out of turns; the orchestrator gets each result.
@@ -1068,6 +1206,7 @@ mod crew_tests {
             instructions: format!("{name} rules"),
             model: Some(model.into()),
             registry: tools.map(registry),
+            custom: None,
         };
         agent.set_crew(vec![
             role("socks", "cheap", Some(&["read_file"])),
@@ -1180,6 +1319,7 @@ mod crew_tests {
             instructions: format!("{name} rules"),
             model: Some(name.into()),
             registry: Some(registry(tools)),
+            custom: None,
         };
         agent.set_crew(vec![
             role("socks", &["read_file"]),
@@ -1269,6 +1409,7 @@ mod crew_tests {
             instructions: format!("{name} rules"),
             model: Some(model.into()),
             registry: Some(registry(tools)),
+            custom: None,
         };
         agent.set_crew(vec![
             role("socks", "scout", &["read_file"]),

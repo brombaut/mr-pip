@@ -79,6 +79,7 @@ Those three are required. To keep the key out of the file, use `api_key_env = "A
 | `max_tokens` | `4096` | Output budget per request. |
 | `[models]` `socks`, `mittens`, `garfield`, `cheshire` | session's model | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is as a share; at 80% the next message compacts history first. |
+| `[members.<name>]` | none | A crew member of your own beside the built-in four: `description` (what Mr. Pip reads to pick it), `prompt` (its instructions), optional `model` and `tools` (`"read-only"` or `"none"`). In either config file. See [your own crew members](docs/reference/tools.md#your-own-crew-members-125). |
 | `[prices]` | unset | Your rates for a model, so the session cost can be estimated when the provider doesn't report it: `"gpt-5" = [1.25, 10, 0.125]` is USD per million input, output, cached-input (and optionally cache-write) tokens. Matches any model id starting with `<model>`. File only. See [session cost](docs/reference/chat.md#session-cost-84). |
 | `sessions` | `true` | Save every session to `~/.mrpip/sessions/`. `false` disables saving and `--resume`. |
 | `web_search` | `off` | `local` adds a `web_search` tool that works with any provider (no key; queries go to [Exa](https://exa.ai)). `hosted` uses the provider's own web search, on providers that run one. |

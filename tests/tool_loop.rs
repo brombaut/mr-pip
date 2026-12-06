@@ -290,6 +290,7 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
         instructions: "test socks".into(),
         model: None,
         registry: Some(fetch),
+        custom: None,
     }]);
 
     let (line, mut input) = tokio::sync::mpsc::channel(1);
@@ -409,6 +410,7 @@ async fn crew_members_running_at_once_are_named_apart() {
         instructions: "test socks".into(),
         model: None,
         registry: Some(fetch),
+        custom: None,
     }]);
 
     let (line, mut input) = tokio::sync::mpsc::channel(1);

@@ -317,6 +317,14 @@ impl ToolRegistry {
         Ok(())
     }
 
+    /// One tool's definition, to describe what changes at runtime (#125).
+    pub fn definition_mut(&mut self, name: &str) -> Option<&mut ToolDefinition> {
+        self.tools
+            .iter_mut()
+            .map(|(definition, _)| definition)
+            .find(|definition| definition.name == name)
+    }
+
     pub fn definitions(&self) -> impl Iterator<Item = &ToolDefinition> {
         self.tools.iter().map(|(definition, _)| definition)
     }

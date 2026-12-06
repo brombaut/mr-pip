@@ -642,12 +642,12 @@ impl Stats {
             ]
             .map(String::from),
         ];
-        for (name, model, tools) in members(agent) {
+        for (name, model, tools, job) in members(agent) {
             let member = self.crew.get(name).copied().unwrap_or_default();
             let tokens = member.tokens;
             rows.push([
                 name.to_owned(),
-                job(name).to_owned(),
+                job,
                 model,
                 tools.to_owned(),
                 if name == "pip" {
@@ -840,8 +840,9 @@ fn job(name: &str) -> &'static str {
     }
 }
 
-/// Pip, then the crew: name, model and what their tools can do.
-fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'static str)> {
+/// Pip, then the crew: name, model, what their tools can do, and their job.
+/// A user's own member's job is its description, cut short, and its file (#125).
+fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'static str, String)> {
     fn reach<'a>(tools: impl Iterator<Item = &'a ToolDefinition>) -> &'static str {
         let names: Vec<&str> = tools.map(|tool| tool.name.as_str()).collect();
         match names {
@@ -854,14 +855,26 @@ fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'sta
         "pip",
         agent.model().to_owned(),
         reach(agent.tool_definitions()),
+        job("pip").to_owned(),
     )];
     for role in agent.crew() {
+        let job = match &role.custom {
+            Some(custom) => {
+                let mut about: String = custom.description.chars().take(40).collect();
+                if about.len() < custom.description.len() {
+                    about.push('…');
+                }
+                format!("{about} ({})", custom.source)
+            }
+            None => job(role.name).to_owned(),
+        };
         members.push((
             role.name,
             role.model.clone().unwrap_or_else(|| "same as Pip".into()),
             role.registry
                 .as_ref()
                 .map_or("none", |registry| reach(registry.definitions())),
+            job,
         ));
     }
     members
@@ -875,7 +888,7 @@ pub(crate) fn roster<C: ModelClient>(agent: &Agent<C>) -> Vec<String> {
     }
     let rows: Vec<_> = members(agent)
         .into_iter()
-        .map(|(name, model, tools)| [name.into(), model, tools.into(), job(name).into()])
+        .map(|(name, model, tools, job)| [name.into(), model, tools.into(), job])
         .collect();
     table(&rows)
 }
@@ -906,12 +919,37 @@ pub fn crew_prompt(name: &str, workspace: &Path, today: &str) -> String {
         "garfield" => include_str!("../prompts/crew/garfield.md"),
         _ => include_str!("../prompts/crew/cheshire.md"),
     };
+    with_environment(role, workspace, today)
+}
+
+fn with_environment(role: &str, workspace: &Path, today: &str) -> String {
     format!(
         "{}\n\n# Environment\n- Workspace: {}\n- OS: {}\n- Today's date (UTC): {today}",
         role.trim_ascii_end(),
         workspace.display(),
         std::env::consts::OS
     )
+}
+
+/// Builds the user's own crew members (#125) as roles, at startup and
+/// again when the config changes.
+pub type Members = Box<dyn Fn(&[config::Member]) -> Vec<crate::agent::Role>>;
+
+/// A user's crew member's system prompt (#125): `prompts/crew/member.md`
+/// around the member's own `prompt`, and where it works.
+pub fn member_prompt(member: &config::Member, workspace: &Path, today: &str) -> String {
+    let tools = if member.read_only {
+        "Your tools are read-only: you can't change files or run commands."
+    } else {
+        "You have no tools: work from the brief alone."
+    };
+    let mut name = member.name.clone();
+    name[..1].make_ascii_uppercase();
+    let role = include_str!("../prompts/crew/member.md")
+        .replace("{name}", &name)
+        .replace("{tools}", tools)
+        .replace("{prompt}", &member.prompt);
+    with_environment(&role, workspace, today)
 }
 
 /// The system prompt (#55): `prompts/system.md`, the tool rules when tools are
@@ -1665,7 +1703,7 @@ pub fn crews(file: &ConfigFile, active: Option<&str>) -> String {
 pub struct Lineup {
     pub name: String,
     pub provider: String,
-    pub members: Vec<(&'static str, String)>,
+    pub members: Vec<(String, String)>,
 }
 
 /// The top of the file (`default`), then each saved crew, in file order.
@@ -1680,12 +1718,23 @@ pub fn lineups(file: &ConfigFile) -> Vec<Lineup> {
             let pip = setting("default_model").unwrap_or_else(|| "no default_model".into());
             let roles = ROLES.iter().map(|role| {
                 let model = config::role_model(&named, role);
-                (*role, model.unwrap_or_else(|| "same as pip".into()))
+                (
+                    role.to_string(),
+                    model.unwrap_or_else(|| "same as pip".into()),
+                )
+            });
+            // The user's own (#125), the same in every crew.
+            let own = named.members().iter().map(|member| {
+                let model = member.model.clone().unwrap_or_else(|| "same as pip".into());
+                (member.name.clone(), model)
             });
             Some(Lineup {
                 name: name.to_owned(),
                 provider: format!("{api}  {url}"),
-                members: std::iter::once(("pip", pip)).chain(roles).collect(),
+                members: std::iter::once(("pip".into(), pip))
+                    .chain(roles)
+                    .chain(own)
+                    .collect(),
             })
         })
         .collect()
@@ -1698,6 +1747,8 @@ pub struct Reload {
     file: ConfigFile,
     /// The saved crew in use (#133); `None` is the top of the file.
     name: Option<String>,
+    /// Rebuilds the user's members when they change (#125); `None` without tools.
+    members: Option<Members>,
 }
 
 /// What a reload can change live: the models and prices. The rest is fixed
@@ -1716,11 +1767,12 @@ const ROLES: [&str; 4] = ["socks", "mittens", "garfield", "cheshire"];
 
 impl Reload {
     /// `file` is what the session started with, as config `name` sees it.
-    pub fn new(file: ConfigFile, name: Option<String>) -> Self {
+    pub fn new(file: ConfigFile, name: Option<String>, members: Option<Members>) -> Self {
         Self {
             modified: config::modified(),
             file,
             name,
+            members,
         }
     }
 
@@ -1750,6 +1802,20 @@ impl Reload {
                     .map(|warning| format!("config: {warning}"))
                     .collect();
                 lines.extend(apply(&old, &self.file, agent, settings, stats, session)?);
+                // From the next turn, the roster and `delegate` follow the file (#125).
+                if let Some(build) = &self.members
+                    && old.members() != self.file.members()
+                {
+                    agent.set_custom_crew(build(self.file.members()));
+                    let names: Vec<&str> = self.file.members().iter().map(|m| &*m.name).collect();
+                    lines.push(match names.is_empty() {
+                        true => "config: no crew members of your own now".into(),
+                        false => format!("config: your crew members are now {}", names.join(", ")),
+                    });
+                    if let Some(session) = session {
+                        session.record("config", json!({"applied": {"members": names}}))?;
+                    }
+                }
                 let keys: Vec<String> = model_keys()
                     .into_iter()
                     .filter(|key| config::setting(&old, key) != config::setting(&self.file, key))
@@ -2632,6 +2698,7 @@ mod tests {
             instructions: String::new(),
             model: model.map(Into::into),
             registry,
+            custom: None,
         };
         agent.set_crew(vec![
             role("socks", Some("cheap-1"), Some(tools(&["read_file"]))),

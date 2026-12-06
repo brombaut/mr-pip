@@ -103,7 +103,7 @@ model setting is checked the same way.
 
 Before each line you enter, mrpip checks whether `~/.mrpip/config` or the repo's
 `.mrpip/config` has changed (its mtime) and rereads both if so. These settings apply
-from the next turn on: `default_model`, `[models]` and `[prices]`. The others
+from the next turn on: `default_model`, `[models]`, [`[members]`](tools.md#your-own-crew-members-125) and `[prices]`. The others
 (`api`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
 `web_search`) are fixed for the run, so changing one only prints a note to
 restart. An env var still wins over the file.

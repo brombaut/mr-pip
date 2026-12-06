@@ -1027,6 +1027,83 @@ async fn model_lists_the_providers_models_or_notes_why_not() {
 /// server edits it during each request: a new `default_model` applies to the next
 /// turn, a broken edit warns and keeps the old settings, and an edit that
 /// leaves `default_model` alone doesn't undo a `/model` choice.
+/// #125: a member added to the config mid-session joins `/crew`, with its
+/// file, and the `delegate` tool from the next turn; removing it drops it.
+#[tokio::test]
+async fn crew_members_from_the_config_join_and_leave_mid_session() {
+    use serde_json::{Value, json};
+    use std::{
+        io::Write,
+        os::unix::fs::PermissionsExt,
+        process::Stdio,
+        sync::atomic::AtomicUsize,
+        time::{Duration, SystemTime},
+    };
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    let scratch = Scratch::new(&server.uri());
+    let config = scratch.0.join(".mrpip/config");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "").unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    let path = config.clone();
+    let requests = AtomicUsize::new(0);
+    let felix = "[members.felix]\ndescription = \"Reviews SQL migrations\"\nprompt = \"Look for locks.\"\ntools = \"read-only\"\n";
+    Mock::given(method("POST"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = requests.fetch_add(1, Ordering::SeqCst);
+            if let Some(text) = [felix, ""].get(n) {
+                fs::write(&path, text).unwrap();
+                let later = SystemTime::now() + Duration::from_secs(n as u64 + 10);
+                let file = fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(later).unwrap();
+            }
+            let text = json!({"type":"message", "id":"msg", "role":"assistant", "content":[{"type":"output_text", "text":"OK"}]});
+            ResponseTemplate::new(200).set_body_json(json!({"id":"resp", "object":"response", "status":"completed", "model":"x", "output":[text], "usage":{"input_tokens":1,"output_tokens":1}}))
+        })
+        .mount(&server)
+        .await;
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = scratch
+            .command()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = b"one\n/crew\ntwo\nthree\n";
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        (child.wait_with_output().unwrap(), scratch)
+    })
+    .await
+    .unwrap();
+    let (output, _scratch) = output;
+    let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{errors}");
+    for expected in [
+        "config: your crew members are now felix",
+        "Reviews SQL migrations (~/.mrpip/config)",
+        "config: no crew members of your own now",
+    ] {
+        assert!(errors.contains(expected), "{expected}: {errors}");
+    }
+    let agents: Vec<Value> = bodies(&server)
+        .await
+        .iter()
+        .map(|body| {
+            let tools = body["tools"].as_array().unwrap();
+            let delegate = tools
+                .iter()
+                .find(|tool| tool["name"] == "delegate")
+                .unwrap();
+            delegate["parameters"]["properties"]["agent"]["enum"].clone()
+        })
+        .collect();
+    let built_in = json!(["socks", "mittens", "garfield", "cheshire"]);
+    let with_felix = json!(["socks", "mittens", "garfield", "cheshire", "felix"]);
+    assert_eq!(agents, [built_in.clone(), with_felix, built_in]);
+}
+
 #[tokio::test]
 async fn config_edits_apply_between_turns() {
     use serde_json::{Value, json};

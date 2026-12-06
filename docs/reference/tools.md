@@ -380,8 +380,8 @@ calls. `/new` clears it.
 Mr. Pip is the orchestrator: he talks to you and holds the plan. He can look
 things up but has no `bash` or `edit_file` (#116): every command and every file
 change, however small, goes to Mittens. His one way to write is `remember`. The `delegate`
-tool hands a task to one of four crew members, who works in a context of their
-own and sends back a report. What they read on the way never enters Mr. Pip's
+tool hands a task to one of four crew members, or to [one of your own](#your-own-crew-members-125),
+who works in a context of their own and sends back a report. What they read on the way never enters Mr. Pip's
 context; only the report does.
 
 | Name | Job | Starts with | Tools | Project instructions |
@@ -455,3 +455,47 @@ context; only the report does.
   `/crew` counts every `socks#N` as `socks`, and each follow-up as a delegation. The context gauge counts Mr. Pip's own
   requests only.
 - The role prompts are `prompts/crew/<name>.md`, compiled in like the others.
+
+### Your own crew members (#125)
+
+The four above always ship with Mr. Pip. You can add your own beside them, in
+either config file: `~/.mrpip/config` for every project, or the repo's
+[`.mrpip/config`](setup.md#the-repos-mrpipconfig-137) to share one with the repository.
+
+```toml
+[members.felix]
+description = "Reviews SQL migrations for locking and data loss"
+model = "claude-haiku-5-5"   # optional: unset uses the session's model
+tools = "read-only"          # "read-only" (socks' tools) or "none" (default)
+prompt = """
+You review SQL migrations. Look for table locks, data loss and missing indexes.
+"""
+```
+
+- **What Mr. Pip sees:** each member's name and `description`, in the `delegate`
+  tool's description, and the name in its list of agents. The `prompt` goes only
+  to the member, inside a short frame (`prompts/crew/member.md`) that says it
+  reports to Mr. Pip and that its role doesn't override that frame. It gets the
+  workspace, environment and project instructions, as Socks does.
+- **A brief:** a member takes the same four fields as `socks` (`goal`, `context`,
+  `done`, `report`) and reports the same way, with ids (`felix#1`), follow-ups
+  with `continue`, the 40-request limit and approvals unchanged. Members never
+  have `bash` or `edit_file`, so they run alongside `socks`, `garfield` and `cheshire`.
+- **Names:** lowercase letters, digits, `-` and `_`, starting with a letter, at
+  most 24 characters. `pip`, `socks`, `mittens`, `garfield` and `cheshire` are
+  taken: a member can only add to the crew. A repo member replaces a home one of
+  the same name, whole.
+- **A bad member is left out,** with a warning naming the file and line (a
+  reserved or invalid name, an unknown key, a blank `description` or `prompt`,
+  another `tools` value). The rest of the file, and the other members, load.
+  Members belong to the whole file, not to one [saved crew](setup.md#saved-crews-133).
+- **Where they show:** the start screen, `/crew` and `/crews` list them with
+  their model and tools; their job is the start of the `description` and the
+  file it came from, e.g. `Reviews SQL migrations for locking and… (.mrpip/config)`.
+- **Editing the config** adds, changes or removes members from the next turn,
+  `delegate` included (#87); no restart. The change is noted on screen and
+  logged as a `config` line.
+- A repo member is still text you didn't write: `/crew` shows where every
+  member came from, so read a cloned repo's `.mrpip/config` before relying on it.
+  Its tools are the read-only profile at most, and its calls ask for approval
+  like anyone's.
