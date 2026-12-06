@@ -111,7 +111,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/memory` | browse the instruction files loaded as memory, or just the notes in them (see [the explorer](tools.md#explorer-skill-and-memory-97)) |
   | `/skill [name] [task]` | browse the skills, or send one's instructions with a task (see [skills](tools.md#skills-skill-and-skill-83)) |
   | `/<skill> [task]` | the same as `/skill <skill> [task]` (#101); a command of the same name wins, so `/skill <name>` always works |
-  | `/compact` | ask `model.summarize` (or the current model if unset) to summarize the conversation and replace history with the summary, freeing context |
+  | `/compact` | ask the session's model (strong with the router on, #134) to summarize the conversation and replace history with the summary, freeing context |
   | `/exit` (`/quit`) | quit |
 
   To send a message that starts with `/`, type `//`: one slash is removed. An
@@ -144,8 +144,9 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   structured metadata, and other blocks remain intact in history until you
   compaction (`/compact` or automatic) or a new session.
 - **`/compact`** (#46) makes one inference request with the current history and
-  a summary prompt, using `model.summarize` (`MRPIP_MODEL_SUMMARIZE`) if set,
-  otherwise the current model, and the current output budget. A complete,
+  a summary prompt, on the session's model (with the router on, `model.strong`,
+  since it re-reads everything uncached; #134) and the current output budget.
+  Compaction is a chat feature, not a crew member, so it has no `model.<role>`. A complete,
   nonempty text reply replaces history with a note and the summary; system and
   project instructions stay unchanged. Tool calls are not executed during
   compaction. Empty history, API errors, cancellation, invalid replies and

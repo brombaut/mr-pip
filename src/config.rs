@@ -7,7 +7,7 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
 
 /// (file key, env var) for every setting the config file may hold.
-const SETTINGS: [(&str, &str); 17] = [
+const SETTINGS: [(&str, &str); 16] = [
     ("router", "MRPIP_ROUTER"),
     ("model.strong", "MRPIP_MODEL_STRONG"),
     ("model.weak", "MRPIP_MODEL_WEAK"),
@@ -15,7 +15,6 @@ const SETTINGS: [(&str, &str); 17] = [
     ("model.mittens", "MRPIP_MODEL_MITTENS"),
     ("model.garfield", "MRPIP_MODEL_GARFIELD"),
     ("model.cheshire", "MRPIP_MODEL_CHESHIRE"),
-    ("model.summarize", "MRPIP_MODEL_SUMMARIZE"),
     ("api", "MRPIP_API"),
     ("base_url", "MRPIP_BASE_URL"),
     ("api_key", "MRPIP_API_KEY"),
@@ -229,7 +228,7 @@ pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
 }
 
 /// One setting as `lookup` resolves it: env var first, then the file. A
-/// crew or summarize model may name a router tier (#85): `model.socks = weak`
+/// crew model may name a router tier (#85): `model.socks = weak`
 /// is whatever `model.weak` is (unset if that is).
 pub fn setting(file: &ConfigFile, key: &str) -> Option<String> {
     let env = |name: &str| env::var(name).ok();
@@ -260,8 +259,8 @@ pub fn router(file: &ConfigFile) -> Result<Option<crate::router::Router>, Config
     }
 }
 
-/// The model for a crew member or for `/compact` (#76): `model.socks`,
-/// `model.mittens`, `model.garfield`, `model.cheshire`, `model.summarize`.
+/// The model for a crew member (#76): `model.socks`, `model.mittens`,
+/// `model.garfield`, `model.cheshire`.
 /// Unset means the session's `model`.
 pub fn role_model(file: &ConfigFile, role: &str) -> Option<String> {
     setting(file, &format!("model.{role}"))
@@ -490,7 +489,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, default_model, model.<socks|mittens|garfield|cheshire|summarize|strong|weak>, router, max_tokens, sessions, context_window, web_search or price.<model>"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, default_model, model.<socks|mittens|garfield|cheshire|strong|weak>, router, max_tokens, sessions, context_window, web_search or price.<model>"
             ),
             Self::FilePrice(line) => write!(
                 f,

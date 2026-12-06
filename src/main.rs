@@ -43,8 +43,8 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
   api_key     MRPIP_API_KEY   credential sent only to base_url
   api_key_env MRPIP_API_KEY_ENV  instead of api_key: the env var holding the key, e.g. ANTHROPIC_API_KEY
   default_model  MRPIP_MODEL  starting model ID; /model doesn't save changes
-  model.socks, model.mittens, model.garfield, model.cheshire, model.summarize  (MRPIP_MODEL_SOCKS, ...)
-              the model for one crew member or for /compact; unset uses the session's model; strong or weak names a router tier
+  model.socks, model.mittens, model.garfield, model.cheshire  (MRPIP_MODEL_SOCKS, ...)
+              the model for one crew member; unset uses the session's model; strong or weak names a router tier
   router      MRPIP_ROUTER    auto picks model.strong or model.weak for each turn from your message (responses API);
               !strong or !weak at the start of a message forces one turn; /model auto|strong|weak; off (default)
   model.strong, model.weak  (MRPIP_MODEL_STRONG, MRPIP_MODEL_WEAK)  the router's two models
@@ -56,7 +56,7 @@ Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lin
               price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
-Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew>, model.summarize and price.*;
+Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew> and price.*;
   the others need a restart.
 Saved crews: a `[name]` line starts one; the lines after it override the top of the file, e.g. stronger models
   or another provider and key. /crews lists each one's models; /crew <name> picks one mid-session (same api only),
@@ -524,9 +524,6 @@ async fn start(
                 }
                 agent.set_crew(crew);
             }
-            // With the router, /compact re-reads everything uncached: strong.
-            let strong = router.as_ref().map(|router| router.strong.clone());
-            agent.set_summarize_model(role_model(&chat.file, "summarize").or(strong));
             agent.set_router(router);
             agent.set_instructions(prompt);
             agent.set_history(history);

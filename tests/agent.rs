@@ -229,6 +229,28 @@ async fn instructions_go_with_every_request_and_survive_compact() {
 }
 
 #[tokio::test]
+async fn compact_uses_the_session_model_or_strong_with_the_router() {
+    use mr_pip::{router::Router, tools::Cancellation};
+    let client = MockClient::new([reply("one"), reply("summary"), reply("summary")]);
+    let mut agent = Agent::new(client.clone(), "session", 64);
+    agent.send_message("first").await.unwrap();
+    for router in [None, Some(Router::new("big".into(), "small".into()))] {
+        agent.set_router(router);
+        agent
+            .compact("summarize", "note", 0, Cancellation::default(), &mut |_| {})
+            .await
+            .unwrap();
+    }
+    let models: Vec<_> = client
+        .requests
+        .borrow()
+        .iter()
+        .map(|r| r.model.clone())
+        .collect();
+    assert_eq!(models, ["session", "session", "big"]);
+}
+
+#[tokio::test]
 async fn invalid_responses_leave_history_unchanged_and_are_not_replayed() {
     // A tool call in text-only chat, no output, and an unknown status.
     let mut tool_call = response_json("calling a tool");

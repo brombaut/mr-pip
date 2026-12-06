@@ -124,8 +124,6 @@ pub struct Agent<C> {
     request: Request,
     tools: Option<(ToolRegistry, ToolContext)>,
     crew: Vec<Role>,
-    /// The model for `/compact`, if not the session's.
-    summarize: Option<String>,
     /// Picks the orchestrator's model each turn (#85); `None`: `model` always.
     router: Option<Router>,
     /// The crew's histories, for follow-ups (#116).
@@ -169,7 +167,6 @@ impl<C: ModelClient> Agent<C> {
             },
             tools: None,
             crew: Vec::new(),
-            summarize: None,
             router: None,
             kept: RefCell::default(),
             goals: Vec::new(),
@@ -211,10 +208,6 @@ impl<C: ModelClient> Agent<C> {
         if let Some(role) = self.crew.iter_mut().find(|role| role.name == name) {
             role.model = model;
         }
-    }
-
-    pub fn set_summarize_model(&mut self, model: Option<String>) {
-        self.summarize = model;
     }
 
     /// The system prompt sent with every request (#55). It lives outside
@@ -306,8 +299,10 @@ impl<C: ModelClient> Agent<C> {
         let split = kept_turns(&self.request.input, keep, note);
         let mut pending = self.request.clone();
         let kept = pending.input.split_off(split);
-        if let Some(model) = &self.summarize {
-            pending.model = model.clone();
+        // The session's model; with the router, strong, since compaction
+        // re-reads everything uncached (#134).
+        if let Some(router) = &self.router {
+            pending.model = router.strong.clone();
         }
         pending.input.push(user_message(prompt));
         events(AgentEvent::Request(pending.input.len()));

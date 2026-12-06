@@ -51,7 +51,7 @@ Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_ROUTER`, `MRPIP_MODEL_STRONG`,
 `MRPIP_MODEL_WEAK`, `MRPIP_MODEL_SOCKS`, `MRPIP_MODEL_MITTENS`, `MRPIP_MODEL_GARFIELD`,
-`MRPIP_MODEL_CHESHIRE`, `MRPIP_MODEL_SUMMARIZE`.
+`MRPIP_MODEL_CHESHIRE`.
 `MRPIP_MODEL` still overrides `default_model`. The old file key `model` is a
 legacy alias: a non-blank `default_model` wins if both are present, regardless of
 line order. `/model` switches models for the current run without editing the file.
@@ -69,7 +69,7 @@ binary from the checkout.
 
 Before the first turn, mrpip fetches the provider's model list (`GET {base_url}/models`,
 as `/model` does) once and checks every model setting against it: `default_model`,
-`model.<crew>`, `model.summarize`, and `model.strong`/`model.weak` when the router is on.
+`model.<crew>`, and `model.strong`/`model.weak` when the router is on.
 Any that aren't listed are named in one warning, with the setting each came from. It's
 only a warning, since some providers leave models out of their list. If the list can't
 be fetched (no such endpoint, offline), nothing is said. A config edit that changes a
@@ -79,7 +79,7 @@ model setting is checked the same way.
 
 Before each line you enter, mrpip checks whether `~/.mrpip/config` has changed
 (its mtime) and rereads it if so. These settings apply from the next turn on:
-`default_model`, `model.<crew>`, `model.summarize` and the `price.*` lines. The others
+`default_model`, `model.<crew>` and the `price.*` lines. The others
 (`api`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
 `web_search`, `router`, `model.strong`, `model.weak`) are fixed for the run, so changing one only prints a note to
 restart. An env var still wins over the file.
@@ -178,8 +178,8 @@ model.weak = gpt-5-mini
   never moves back within the turn. A forced `!weak` turn doesn't escalate.
 - The crew keeps its own models: a crew member with `model.<role>` set always
   uses it; one without follows the orchestrator's model for that turn.
-  `model.<role>` and `model.summarize` may say `strong` or `weak` for that
-  tier's model. `/compact` uses `model.summarize`, else strong.
+  `model.<role>` may say `strong` or `weak` for that tier's model.
+  Compaction (`/compact` and automatic) uses strong (#134).
 - `/model` shows `auto → weak (heuristic:score=-1[weak:rename])`.
   `/model strong`, `/model weak` or `/model <id>` pins a model and turns
   routing off; `/model auto` turns it back on. The status bar shows the tier

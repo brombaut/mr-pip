@@ -1509,6 +1509,7 @@ const HELP: &str = "\
 /skill [name] [task]  browse skills, or send one's instructions with a task
 /<skill> [task]    the same as /skill <skill> [task], unless a command has that name
 /compact           replace the history with a summary of it, to free context
+                   (on the session's model; strong with the router)
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.
 Keys: esc stops the work, ctrl+o shows or hides every tool call.";
@@ -1724,7 +1725,7 @@ const RESTART_ONLY: [&str; 11] = [
     "context_window",
     "web_search",
 ];
-const ROLES: [&str; 5] = ["socks", "mittens", "garfield", "cheshire", "summarize"];
+const ROLES: [&str; 4] = ["socks", "mittens", "garfield", "cheshire"];
 
 impl Reload {
     /// `file` is what the session started with, as config `name` sees it.
@@ -1848,10 +1849,7 @@ fn apply<C: ModelClient>(
                 "config: {key} is now {}",
                 model.as_deref().unwrap_or("the session's model")
             ));
-            match role {
-                "summarize" => agent.set_summarize_model(model.clone()),
-                _ => agent.set_role_model(role, model.clone()),
-            }
+            agent.set_role_model(role, model.clone());
             applied.insert(key, model.into());
         }
     }
