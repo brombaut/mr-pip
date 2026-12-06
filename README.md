@@ -71,14 +71,12 @@ api_key = "sk-..."
 default_model = "gpt-5"
 ```
 
-Those three are required unless `router = auto` supplies the starting model. To keep the key out of the file, use `api_key_env = ANTHROPIC_API_KEY` (any env var that already holds it) instead of `api_key`. The optional ones:
+Those three are required. To keep the key out of the file, use `api_key_env = ANTHROPIC_API_KEY` (any env var that already holds it) instead of `api_key`. The optional ones:
 
 | Setting | Default | What it does |
 |---|---|---|
 | `api` | `responses` | Wire protocol: `responses` (OpenAI Responses) or `anthropic` (Anthropic Messages, text-only chat). |
 | `max_tokens` | `4096` | Output budget per request. |
-| `router` | `off` | `auto` picks one of `model.strong` / `model.weak` for each message from its content; needs `api = responses`. |
-| `model.strong`, `model.weak` | unset | The router's two models (both required with `router = auto`, ids without whitespace). |
 | `model.socks`, `model.mittens`, `model.garfield`, `model.cheshire` | session's model | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is as a share; at 80% the next message compacts history first. |
 | `price.<model>` | unset | Your rates for a model, so the session cost can be estimated when the provider doesn't report it: `price.gpt-5 = 1.25 10 0.125` is USD per million input, output, cached-input (and optionally cache-write) tokens. Matches any model id starting with `<model>`. File only. See [session cost](docs/reference/chat.md#session-cost-84). |
@@ -165,7 +163,7 @@ Type a message and press Enter. For a newline inside a message, use Shift+Enter,
 | `/memory` | Browse the instruction files loaded as memory, or just the notes in them. |
 | `/skill [name] [task]` | Browse your skills, or send one's instructions with a task. |
 | `/<skill> [task]` | The same as `/skill <skill> [task]`, unless a command has that name. |
-| `/compact` | Summarize the conversation to free up context, on the session's model (strong with the router). |
+| `/compact` | Summarize the conversation to free up context, on the session's model. |
 | `/exit` (`/quit`) | Quit. |
 
 To send a message that starts with `/`, type `//`.

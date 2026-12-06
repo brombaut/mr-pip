@@ -7,10 +7,7 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
 
 /// (file key, env var) for every setting the config file may hold.
-const SETTINGS: [(&str, &str); 16] = [
-    ("router", "MRPIP_ROUTER"),
-    ("model.strong", "MRPIP_MODEL_STRONG"),
-    ("model.weak", "MRPIP_MODEL_WEAK"),
+const SETTINGS: [(&str, &str); 13] = [
     ("model.socks", "MRPIP_MODEL_SOCKS"),
     ("model.mittens", "MRPIP_MODEL_MITTENS"),
     ("model.garfield", "MRPIP_MODEL_GARFIELD"),
@@ -227,36 +224,9 @@ pub fn sessions_enabled(file: &ConfigFile) -> Result<bool, ConfigError> {
     }
 }
 
-/// One setting as `lookup` resolves it: env var first, then the file. A
-/// crew model may name a router tier (#85): `model.socks = weak`
-/// is whatever `model.weak` is (unset if that is).
+/// One setting as `lookup` resolves it: env var first, then the file.
 pub fn setting(file: &ConfigFile, key: &str) -> Option<String> {
-    let env = |name: &str| env::var(name).ok();
-    let value = lookup(&env, file, key)?;
-    let tier = key.starts_with("model.") && !matches!(key, "model.strong" | "model.weak");
-    match value.as_str() {
-        "strong" | "weak" if tier => lookup(&env, file, &format!("model.{value}")),
-        _ => Some(value),
-    }
-}
-
-/// `router = auto` (#85): the strong and weak models, both required, on the
-/// responses API. `off` (default): no router.
-pub fn router(file: &ConfigFile) -> Result<Option<crate::router::Router>, ConfigError> {
-    match setting(file, "router").as_deref() {
-        None | Some("off") => Ok(None),
-        Some("auto") => {
-            let tier =
-                |key| setting(file, key).filter(|model| !model.contains(char::is_whitespace));
-            match (api(file)?, tier("model.strong"), tier("model.weak")) {
-                (Api::Responses, Some(strong), Some(weak)) => {
-                    Ok(Some(crate::router::Router::new(strong, weak)))
-                }
-                _ => Err(ConfigError::InvalidRouter),
-            }
-        }
-        Some(_) => Err(ConfigError::InvalidRouter),
-    }
+    lookup(&|name| env::var(name).ok(), file, key)
 }
 
 /// The model for a crew member (#76): `model.socks`, `model.mittens`,
@@ -358,10 +328,7 @@ impl Config {
         let api = parse_api(get("api").as_deref())?;
         let base_url = get("base_url").ok_or(ConfigError::Missing("base_url"))?;
         let api_key = api_key(&env, file)?;
-        // With the router on, `default_model` is optional: it starts on strong (#85).
-        let default_model = get("default_model")
-            .or_else(|| (get("router").as_deref() == Some("auto")).then(|| get("model.strong"))?)
-            .ok_or(ConfigError::Missing("default_model"))?;
+        let default_model = get("default_model").ok_or(ConfigError::Missing("default_model"))?;
         if default_model.chars().any(char::is_whitespace) {
             return Err(ConfigError::InvalidModel);
         }
@@ -380,7 +347,6 @@ pub fn check(file: &ConfigFile) -> Result<(), ConfigError> {
     sessions_enabled(file)?;
     context_window(file)?;
     web_search(file)?;
-    router(file)?;
     Config::from_sources(|name| env::var(name).ok(), file).map(drop)
 }
 
@@ -422,7 +388,6 @@ pub enum ConfigError {
     InvalidSessions,
     InvalidContextWindow,
     InvalidWebSearch,
-    InvalidRouter,
     FileUnreadable,
     FilePermissions,
     FileSyntax(usize),
@@ -440,7 +405,7 @@ impl fmt::Display for ConfigError {
                 let env_name = SETTINGS.iter().find(|(name, _)| name == key).unwrap().1;
                 write!(
                     f,
-                    "set {env_name} or `{key}` in {CONFIG_PATH}; mrpip needs base_url, an API key and a default_model (optional with router = auto); api defaults to responses"
+                    "set {env_name} or `{key}` in {CONFIG_PATH}; mrpip needs base_url, an API key and a default_model; api defaults to responses"
                 )
             }
             Self::KeyEnvUnset(name) => write!(
@@ -475,10 +440,6 @@ impl fmt::Display for ConfigError {
                 f,
                 "web_search (MRPIP_WEB_SEARCH or {CONFIG_PATH}) must be `local`, `hosted` or `off`"
             ),
-            Self::InvalidRouter => write!(
-                f,
-                "router (MRPIP_ROUTER or {CONFIG_PATH}) must be `off` or `auto`; auto needs model.strong and model.weak (model IDs without whitespace) and api = responses"
-            ),
             Self::FileUnreadable => write!(f, "cannot read {CONFIG_PATH}"),
             Self::FilePermissions => write!(
                 f,
@@ -489,7 +450,7 @@ impl fmt::Display for ConfigError {
             }
             Self::FileUnknownKey(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, default_model, model.<socks|mittens|garfield|cheshire|strong|weak>, router, max_tokens, sessions, context_window, web_search or price.<model>"
+                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, default_model, model.<socks|mittens|garfield|cheshire>, max_tokens, sessions, context_window, web_search or price.<model>"
             ),
             Self::FilePrice(line) => write!(
                 f,
@@ -637,15 +598,6 @@ mod tests {
     }
 
     #[test]
-    fn router_supplies_default_model_when_unset() {
-        let file =
-            "base_url = x\napi_key = k\nrouter = auto\nmodel.strong = big\nmodel.weak = small\n";
-        assert_eq!(load(&[], file).unwrap().default_model, "big");
-        let file = format!("{file}default_model = explicit\n");
-        assert_eq!(load(&[], &file).unwrap().default_model, "explicit");
-    }
-
-    #[test]
     fn api_key_env_names_the_var_holding_the_key() {
         let file = "base_url = x\ndefault_model = m\napi_key_env = MY_KEY\n";
         assert_eq!(load(&[("MY_KEY", "k")], file).unwrap().api_key, "k");
@@ -773,34 +725,6 @@ mod tests {
                 parse_context_window(Some(bad)),
                 Err(ConfigError::InvalidContextWindow),
                 "{bad}"
-            );
-        }
-    }
-
-    #[test]
-    fn router_needs_both_tiers_and_roles_can_name_a_tier() {
-        let file = |text: &str| ConfigFile::parse(text).unwrap();
-        assert_eq!(router(&file("")), Ok(None));
-        assert_eq!(router(&file("router = off\n")), Ok(None));
-        let on = file(
-            "router = auto\nmodel.strong = big\nmodel.weak = small\nmodel.socks = weak\nmodel.cheshire = other\n",
-        );
-        let found = router(&on).unwrap().unwrap();
-        assert_eq!(
-            (&*found.strong, &*found.weak, found.auto),
-            ("big", "small", true)
-        );
-        assert_eq!(role_model(&on, "socks").as_deref(), Some("small"));
-        assert_eq!(role_model(&on, "cheshire").as_deref(), Some("other"));
-        for text in [
-            "router = auto\nmodel.strong = big\n",
-            "router = sometimes\n",
-            "router = auto\napi = anthropic\nmodel.strong = a\nmodel.weak = b\n",
-        ] {
-            assert_eq!(
-                router(&file(text)),
-                Err(ConfigError::InvalidRouter),
-                "{text}"
             );
         }
     }

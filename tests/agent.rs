@@ -228,26 +228,25 @@ async fn instructions_go_with_every_request_and_survive_compact() {
     );
 }
 
+/// Compaction runs on the session's model, whatever `/model` last set (#134).
 #[tokio::test]
-async fn compact_uses_the_session_model_or_strong_with_the_router() {
-    use mr_pip::{router::Router, tools::Cancellation};
-    let client = MockClient::new([reply("one"), reply("summary"), reply("summary")]);
-    let mut agent = Agent::new(client.clone(), "session", 64);
+async fn compact_uses_the_session_model() {
+    use mr_pip::tools::Cancellation;
+    let client = MockClient::new([reply("one"), reply("summary")]);
+    let mut agent = Agent::new(client.clone(), "start", 64);
     agent.send_message("first").await.unwrap();
-    for router in [None, Some(Router::new("big".into(), "small".into()))] {
-        agent.set_router(router);
-        agent
-            .compact("summarize", "note", 0, Cancellation::default(), &mut |_| {})
-            .await
-            .unwrap();
-    }
+    agent.set_model("switched");
+    agent
+        .compact("summarize", "note", 0, Cancellation::default(), &mut |_| {})
+        .await
+        .unwrap();
     let models: Vec<_> = client
         .requests
         .borrow()
         .iter()
         .map(|r| r.model.clone())
         .collect();
-    assert_eq!(models, ["session", "session", "big"]);
+    assert_eq!(models, ["start", "switched"]);
 }
 
 #[tokio::test]

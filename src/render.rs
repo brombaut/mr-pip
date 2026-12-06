@@ -851,11 +851,6 @@ pub(crate) fn display_event(
                 "tool output {}",
                 json!({"call_id": call.call_id, "outcome": outcome})
             )),
-            AgentEvent::Route {
-                tier,
-                model,
-                reason,
-            } => Some(format!("route {tier} {model} ({reason})")),
             AgentEvent::Crew(..)
             | AgentEvent::Task(_)
             | AgentEvent::Stopped(_)
@@ -888,8 +883,7 @@ pub(crate) fn display_event(
         | AgentEvent::UnseenDelta(_)
         | AgentEvent::Task(_)
         | AgentEvent::Stopped(_)
-        | AgentEvent::Transcript(_)
-        | AgentEvent::Route { .. } => Ok(()),
+        | AgentEvent::Transcript(_) => Ok(()),
         // Of what a crew member does (#76), only its tool lines show, nested
         // under the delegation and named: `socks: read_file path="…"`, then
         // `socks: result: ok`, since crew members running at once (#116)

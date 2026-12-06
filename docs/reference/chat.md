@@ -100,7 +100,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/new` (`/clear`) | start a fresh session with empty history (a new log file when sessions are on); on a terminal it clears the screen and redraws the banner and the crew |
   | `/resume [id\|last]` | switch to a saved session, with the same checks as `--resume` |
   | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
-  | `/model [id]` | show the model and the provider's model list (`*` marks the current one), or switch it from the next request on. The list comes from `GET {base_url}/models` each time; it's what the provider offers, not necessarily what your account can use (Zen lists models that answer 403 when your workspace hasn't enabled them). If the provider has no list, you get the model and a note. `/model <id>` doesn't check the ID against the list (model settings are checked at startup: see [setup](setup.md#model-ids-are-checked-at-startup-111)). With the [router](setup.md#the-strongweak-router-85) on, `/model` also shows its last pick, and takes `auto`, `strong` or `weak` |
+  | `/model [id]` | show the model and the provider's model list (`*` marks the current one), or switch it from the next request on. The list comes from `GET {base_url}/models` each time; it's what the provider offers, not necessarily what your account can use (Zen lists models that answer 403 when your workspace hasn't enabled them). If the provider has no list, you get the model and a note. `/model <id>` doesn't check the ID against the list (model settings are checked at startup: see [setup](setup.md#model-ids-are-checked-at-startup-111)). |
   | `/config` | show the active settings and session id; the key is never among them |
   | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history; each model's cost and the session's in USD, split into provider-reported and estimated amounts (see [session cost](#session-cost-84)) |
   | `/context` | what fills the context window, by source: the system prompt (with the environment and git status), each tool's definition, each loaded instruction file by path, the skills listing, the conversation (a `/compact` summary counts here) and, with `context_window` set, what is free; each as a token count and a share of the window (or of the total without one). Counts are estimates at 4 characters a token; the latest request's reported input tokens are shown to check them against (#110) |
@@ -111,7 +111,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/memory` | browse the instruction files loaded as memory, or just the notes in them (see [the explorer](tools.md#explorer-skill-and-memory-97)) |
   | `/skill [name] [task]` | browse the skills, or send one's instructions with a task (see [skills](tools.md#skills-skill-and-skill-83)) |
   | `/<skill> [task]` | the same as `/skill <skill> [task]` (#101); a command of the same name wins, so `/skill <name>` always works |
-  | `/compact` | ask the session's model (strong with the router on, #134) to summarize the conversation and replace history with the summary, freeing context |
+  | `/compact` | ask the session's model (#134) to summarize the conversation and replace history with the summary, freeing context |
   | `/exit` (`/quit`) | quit |
 
   To send a message that starts with `/`, type `//`: one slash is removed. An
@@ -144,8 +144,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   structured metadata, and other blocks remain intact in history until you
   compaction (`/compact` or automatic) or a new session.
 - **`/compact`** (#46) makes one inference request with the current history and
-  a summary prompt, on the session's model (with the router on, `model.strong`,
-  since it re-reads everything uncached; #134) and the current output budget.
+  a summary prompt, on the session's model (#134) and the current output budget.
   Compaction is a chat feature, not a crew member, so it has no `model.<role>`. A complete,
   nonempty text reply replaces history with a note and the summary; system and
   project instructions stay unchanged. Tool calls are not executed during
@@ -335,7 +334,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 
 | `type` | Fields |
 |---|---|
-| `session_start`, `resume`, `switch` | `switch` is a change of [saved crew](setup.md#saved-crews-133) (#133). `version`, `crew` (the saved crew, `null` for the top of the file), `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`), `router` (`off` or `auto`), `model.strong`, `model.weak` |
+| `session_start`, `resume`, `switch` | `switch` is a change of [saved crew](setup.md#saved-crews-133) (#133). `version`, `crew` (the saved crew, `null` for the top of the file), `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`) |
 | `user` | `text` |
 | `request` | `history_items` (pair with the next `response` for latency) |
 | `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items; `cost`: `{"usd", "exact"}` for that request, or `null` when unknown |
@@ -348,7 +347,6 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `turn` | `status` (`ok`, `error`, `interrupted`, `cancelled`), `error`, and `items`: the history this turn committed, as Responses items |
 | `compact` | `items`: the complete replacement history after successful `/compact` |
 | `transcript` | `items`: a crew member's whole history when its delegation ends (#76) |
-| `route` | `tier` (`strong` or `weak`), `model`, `reason` (`heuristic:score=4[keyword:debug,keyword:why]`, `override:!weak`, `escalate:tool_errors=3`, `escalate:repeat_call=bash x3`): the router's pick for a turn, or an escalation within it (#85) |
 
 `request`, `response`, `assistant_text`, `tool_call`, `tool_result` and `transcript` lines also carry `agent`: `mrpip` or a crew member's name (#76).
 

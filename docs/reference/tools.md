@@ -395,7 +395,7 @@ context; only the report does.
   `done` and `report`. If any is empty the call is refused and nobody runs.
 - **Models:** each role uses the session's model unless `model.socks`, `model.mittens`,
   `model.garfield` or `model.cheshire` is set (env: `MRPIP_MODEL_SOCKS`, ...).
-  Compaction isn't a role: it uses the session's model, strong with the router (#134).
+  Compaction isn't a role: it uses the session's model (#134).
 - **Rules in code:** a crew member cannot delegate. It gets at most 40 requests
   per delegation, then stops with "ran out of turns". Approvals, `--purr`,
   workspace checks and Esc/Ctrl-C work for the crew as for Mr. Pip. Nobody on

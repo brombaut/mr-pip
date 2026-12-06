@@ -1497,7 +1497,6 @@ const HELP: &str = "\
 /resume [id|last]  switch to a saved session (default: last)
 /sessions          list recent saved sessions
 /model [id]        show the model and the provider's list, or switch from the next turn on
-                   (with the router: auto, strong or weak; any other pins a model)
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
 /context           show what fills the context window, by source (estimated)
@@ -1509,7 +1508,6 @@ const HELP: &str = "\
 /skill [name] [task]  browse skills, or send one's instructions with a task
 /<skill> [task]    the same as /skill <skill> [task], unless a command has that name
 /compact           replace the history with a summary of it, to free context
-                   (on the session's model; strong with the router)
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.
 Keys: esc stops the work, ctrl+o shows or hides every tool call.";
@@ -1679,16 +1677,7 @@ pub fn lineups(file: &ConfigFile) -> Vec<Lineup> {
             let setting = |key: &str| config::setting(&named, key);
             let api = setting("api").unwrap_or_else(|| "responses".into());
             let url = setting("base_url").unwrap_or_else(|| "no base_url".into());
-            let pip = match (
-                setting("router").as_deref(),
-                setting("model.strong"),
-                setting("model.weak"),
-            ) {
-                (Some("auto"), Some(strong), Some(weak)) => {
-                    format!("router: strong {strong}, weak {weak}")
-                }
-                _ => setting("default_model").unwrap_or_else(|| "no default_model".into()),
-            };
+            let pip = setting("default_model").unwrap_or_else(|| "no default_model".into());
             let roles = ROLES.iter().map(|role| {
                 let model = config::role_model(&named, role);
                 (*role, model.unwrap_or_else(|| "same as pip".into()))
@@ -1712,10 +1701,7 @@ pub struct Reload {
 
 /// What a reload can change live: the models and prices. The rest is fixed
 /// for the run (the client, tools, sessions), so a change there is only noted.
-const RESTART_ONLY: [&str; 11] = [
-    "router",
-    "model.strong",
-    "model.weak",
+const RESTART_ONLY: [&str; 8] = [
     "api",
     "base_url",
     "api_key",
@@ -1757,7 +1743,7 @@ impl Reload {
             Ok(file) => {
                 let old = std::mem::replace(&mut self.file, file);
                 let mut lines = apply(&old, &self.file, agent, settings, stats, session)?;
-                let keys: Vec<String> = model_keys(false)
+                let keys: Vec<String> = model_keys()
                     .into_iter()
                     .filter(|key| config::setting(&old, key) != config::setting(&self.file, key))
                     .collect();
@@ -1771,16 +1757,10 @@ impl Reload {
     }
 }
 
-/// Every setting that names a model (#111); the router's tiers only when it is on.
-pub fn model_keys(router: bool) -> Vec<String> {
-    let tiers = if router { &["strong", "weak"][..] } else { &[] };
+/// Every setting that names a model (#111).
+pub fn model_keys() -> Vec<String> {
     std::iter::once("default_model".to_owned())
-        .chain(
-            ROLES
-                .iter()
-                .chain(tiers)
-                .map(|role| format!("model.{role}")),
-        )
+        .chain(ROLES.iter().map(|role| format!("model.{role}")))
         .collect()
 }
 
@@ -1984,36 +1964,12 @@ pub async fn command<C: ModelClient>(
                     .collect(),
                 Err(error) => format!("\ncouldn't list models: {error}"),
             };
-            // The router's state first (#85).
-            let route = match agent.router() {
-                Some(router) if router.auto => match &router.last {
-                    Some((tier, reason)) => format!("auto → {tier} ({reason})\n"),
-                    None => "auto: the router picks strong or weak from your next message\n".into(),
-                },
-                Some(_) => "pinned: the router is off until /model auto\n".into(),
-                None => String::new(),
-            };
-            Ok(format!("{route}model {current}{list}"))
-        }
-        Command::Model(Some("auto")) if agent.route_again() => {
-            Ok("model: auto (the router picks strong or weak from each message)".into())
+            Ok(format!("model {current}{list}"))
         }
         Command::Model(Some(model)) => {
-            // A tier name pins that tier's model.
-            let (model, tier) = match agent.router() {
-                Some(router) if matches!(model, "strong" | "weak") => {
-                    (router.model(model).to_owned(), format!(" ({model})"))
-                }
-                _ => (model.to_owned(), String::new()),
-            };
-            let again = if agent.router().is_some() {
-                "; /model auto routes again"
-            } else {
-                ""
-            };
-            agent.set_model(&model);
-            settings["model"] = model.clone().into();
-            Ok(format!("model is now {model}{tier}{again}"))
+            agent.set_model(model);
+            settings["model"] = model.into();
+            Ok(format!("model is now {model}"))
         }
         Command::Crew(Some(name)) => switchable(Some(name), settings).map(|_| {
             *switch = Some(

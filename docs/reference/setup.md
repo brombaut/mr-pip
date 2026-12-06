@@ -42,15 +42,14 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    To keep the key out of the file, replace `api_key` with `api_key_env`, the
    name of an env var that already holds it (e.g. `api_key_env = ANTHROPIC_API_KEY`).
    Setting both is an error. `MRPIP_API_KEY` still wins over either.
-   `base_url`, `api_key` (or `api_key_env`) and `default_model` are required (except that `router = auto` can supply the starting model).
+   `base_url`, `api_key` (or `api_key_env`) and `default_model` are required.
    A missing or blank required setting is named in the startup error. For OpenCode Zen, set
    `base_url = "https://opencode.ai/zen/v1"` and a Zen model ID such as `default_model = "gpt-5.5"`.
 5. Run `mrpip` from any directory.
 
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
-`MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_ROUTER`, `MRPIP_MODEL_STRONG`,
-`MRPIP_MODEL_WEAK`, `MRPIP_MODEL_SOCKS`, `MRPIP_MODEL_MITTENS`, `MRPIP_MODEL_GARFIELD`,
+`MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_MODEL_SOCKS`, `MRPIP_MODEL_MITTENS`, `MRPIP_MODEL_GARFIELD`,
 `MRPIP_MODEL_CHESHIRE`.
 `MRPIP_MODEL` still overrides `default_model`. The old file key `model` is a
 legacy alias: a non-blank `default_model` wins if both are present, regardless of
@@ -69,7 +68,7 @@ binary from the checkout.
 
 Before the first turn, mrpip fetches the provider's model list (`GET {base_url}/models`,
 as `/model` does) once and checks every model setting against it: `default_model`,
-`model.<crew>`, and `model.strong`/`model.weak` when the router is on.
+and `model.<crew>`.
 Any that aren't listed are named in one warning, with the setting each came from. It's
 only a warning, since some providers leave models out of their list. If the list can't
 be fetched (no such endpoint, offline), nothing is said. A config edit that changes a
@@ -81,7 +80,7 @@ Before each line you enter, mrpip checks whether `~/.mrpip/config` has changed
 (its mtime) and rereads it if so. These settings apply from the next turn on:
 `default_model`, `model.<crew>` and the `price.*` lines. The others
 (`api`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
-`web_search`, `router`, `model.strong`, `model.weak`) are fixed for the run, so changing one only prints a note to
+`web_search`) are fixed for the run, so changing one only prints a note to
 restart. An env var still wins over the file.
 
 Only settings whose value changed in the file are applied. Editing a price line
@@ -118,7 +117,7 @@ default_model = gpt-5.5
   picks one. `/crew` names the crew in use.
 - `/crew <name>` picks one from the next turn on; `/crew default` goes back
   to the top. Everything is rebuilt from that crew's settings (provider, key, models,
-  router, `max_tokens`, `context_window`, `web_search`), and the conversation,
+  `max_tokens`, `context_window`, `web_search`), and the conversation,
   goals, usage and session carry over. The switch is logged as a `switch` line.
 - A switch is checked first, the same way startup is. It is refused if the crew's
   settings are broken or use the other `api`, since history belongs to one API: start
@@ -151,46 +150,6 @@ Native history is
 bound to that client; it is not portable across protocols. Inference can consume
 your provider quota.
 
-### The strong/weak router (#85)
-
-Off by default. With it on, mrpip picks one of two models for each of your
-messages, on the same `base_url` and key:
-
-```toml
-router = auto            # off (default) | auto
-model.strong = gpt-5.5
-model.weak = gpt-5-mini
-```
-
-- `router = auto` needs both models and `api = responses`; otherwise mrpip
-  won't start, and says why. `default_model` becomes optional (it starts on strong).
-- Each message is scored like agent-scaffold-router does: over 2,000
-  characters +2; up to two of `architect design refactor debug investigate why
-  "root cause" race deadlock performance security migrate plan` +2 each; three
-  or more file paths +1; a fenced block over 50 lines +1; up to two of `rename
-  typo format lint "run the tests" commit list "show me"` -1 each. 3 or more
-  goes to strong. Keywords match whole words, any case.
-- `!strong` or `!weak` at the start of a message forces that turn; the token
-  is removed before the message enters history.
-- The tier holds for every request in the turn (so the prompt cache keeps
-  working), except that a weak turn chosen by the score moves to strong after
-  three failing tool results in a row, or the same tool call three times. It
-  never moves back within the turn. A forced `!weak` turn doesn't escalate.
-- The crew keeps its own models: a crew member with `model.<role>` set always
-  uses it; one without follows the orchestrator's model for that turn.
-  `model.<role>` may say `strong` or `weak` for that tier's model.
-  Compaction (`/compact` and automatic) uses strong (#134).
-- `/model` shows `auto → weak (heuristic:score=-1[weak:rename])`.
-  `/model strong`, `/model weak` or `/model <id>` pins a model and turns
-  routing off; `/model auto` turns it back on. The status bar shows the tier
-  before the model while routing, e.g. `weak gpt-5-mini`.
-- Each decision and escalation is a `route` line in the session log, and
-  `session_start` records `router`, `model.strong` and `model.weak`. `/usage`
-  already splits spend by model.
-- The keyword lists, threshold and escalation counts are fixed for now. The
-  router's own benchmarks don't show that routing pays off, which is why it is
-  off by default.
-
 ## Flags and settings (#72)
 
 ```
@@ -206,7 +165,7 @@ The rule for which a choice is:
   the config file or a saved session, so that authority is always granted for
   one run by the person starting it.
 - A **setting** is a durable preference: `api`, `base_url`, `api_key`,
-  `default_model` (and `model.<role>`), `router`, `model.strong`, `model.weak`, `max_tokens`, `sessions`, `context_window`,
+  `default_model` (and `model.<role>`), `max_tokens`, `sessions`, `context_window`,
   `web_search`, `price.<model>`. Settings
   come from `MRPIP_*` environment variables, then `~/.mrpip/config`.
 - The **workspace** is neither: it is the directory mrpip is started in.
