@@ -37,25 +37,26 @@ const SYNOPSIS: &str =
 
 const HELP: &str = "
 
-Settings are read from MRPIP_* env vars, then ~/.mrpip/config (`key = value` lines, mode 0600):
+Settings are read from MRPIP_* env vars, then .mrpip/config at the repo's git root, then ~/.mrpip/config
+(both TOML; the home one mode 0600). A repo file can't set api, base_url, api_key or api_key_env.
   api         MRPIP_API       responses (OpenAI Responses API, default) or anthropic (Messages API)
   base_url    MRPIP_BASE_URL  API root, e.g. https://api.openai.com/v1
   api_key     MRPIP_API_KEY   credential sent only to base_url
   api_key_env MRPIP_API_KEY_ENV  instead of api_key: the env var holding the key, e.g. ANTHROPIC_API_KEY
   default_model  MRPIP_MODEL  starting model ID; /model doesn't save changes
-  model.socks, model.mittens, model.garfield, model.cheshire  (MRPIP_MODEL_SOCKS, ...)
+  [models] socks, mittens, garfield, cheshire  (MRPIP_MODEL_SOCKS, ...)
               the model for one crew member; unset uses the session's model
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
-  sessions    MRPIP_SESSIONS  on (default) saves every session to ~/.mrpip/sessions/<id>.jsonl; off
+  sessions    MRPIP_SESSIONS  true (default; on in the env) saves every session to ~/.mrpip/sessions/<id>.jsonl
   context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is and
               a message at 80% compacts history first (optional; a too-long request compacts either way)
-  price.<model>  (file only)  USD per million input, output[, cached input[, cache write]] tokens, e.g.
-              price.gpt-5 = 1.25 10 0.125; estimates the session cost when the provider doesn't report it
+  [prices] <model> = [input, output, cached input?, cache write?]  (file only) USD per million tokens,
+              e.g. \"gpt-5\" = [1.25, 10, 0.125]; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
-Edits to ~/.mrpip/config apply from the next turn for default_model, model.<crew> and price.*;
-  the others need a restart.
-Saved crews: a `[name]` line starts one; the lines after it override the top of the file, e.g. stronger models
+Edits to either file apply from the next turn for default_model, [models] and [prices]; the others need a restart.
+  /config shows which file or env var each setting came from.
+Saved crews: a [crews.<name>] table overrides the top of the file, e.g. stronger models
   or another provider and key. /crews lists each one's models; /crew <name> picks one mid-session (same api only),
   and /crew default goes back to the top of the file.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
@@ -252,7 +253,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Sessions are on or off for the whole run, whatever a switch says.
     let save = sessions_enabled(&file.named(options.crew.as_deref())?)?;
     if options.resume.is_some() && !save {
-        return Err("--resume needs sessions = on".into());
+        return Err("--resume needs sessions on".into());
     }
     let mut resumed = options.resume.as_deref().map(Session::resume).transpose()?;
     // The crew a resumed session last used, unless --crew names one (#133).
@@ -370,6 +371,8 @@ async fn start(
         // Search is a tool either way, so it follows --no-tools (#54, #59).
         "web_search": if tools.is_some() { web_search } else { "off" },
         "workspace": tools.as_ref().map(|(_, context, _)| &context.workspace),
+        // Which file or env var each setting came from (#137).
+        "sources": chat::sources_json(&file),
         // "ask", "guarded" (--purr) or "all" (--dangerously-purr). This run's flag only: never read back on resume.
         "approve": tools.as_ref().map_or("ask", |(.., approve)| approve),
     });
@@ -581,8 +584,15 @@ async fn run_chat<C: ModelClient>(
         write!(screen, "{}", roster(&agent, style))?;
     }
     // Before the first turn, not on the first request that uses a bad ID (#111).
-    if let Some(warning) = chat::check_models(&agent, &chat.file, &chat::model_keys()).await {
-        let mut errors = Padded::new(io::stderr(), style.tty, style.color);
+    let models = chat::check_models(&agent, &chat.file, &chat::model_keys()).await;
+    let mut errors = Padded::new(io::stderr(), style.tty, style.color);
+    for warning in chat
+        .file
+        .warnings()
+        .iter()
+        .map(|w| format!("config: {w}"))
+        .chain(models)
+    {
         writeln!(errors, "{warning}")?;
     }
     let mut options = ChatOptions {

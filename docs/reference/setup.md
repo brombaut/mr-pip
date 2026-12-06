@@ -28,19 +28,24 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    $EDITOR ~/.mrpip/config
    ```
    ```toml
-   # ~/.mrpip/config: `key = value` lines, `#` comments, quotes optional
+   # ~/.mrpip/config: TOML (https://toml.io); strings in quotes
    base_url = "https://api.openai.com/v1"
    api_key = "sk-..."
    default_model = "gpt-5"
-   # api = "anthropic"   # default: responses (OpenAI Responses API)
-   # max_tokens = 8192    # default: 4096
+   # api = "anthropic"        # default: responses (OpenAI Responses API)
+   # max_tokens = 8192        # default: 4096
    # context_window = 128000  # optional; set to your model's actual context window
-   # sessions = off       # default: on (see "Saved sessions")
-   # web_search = local   # default: off (see "`web_search`")
-   # price.gpt-5 = 1.25 10 0.125  # optional; USD per million input, output, cached tokens
+   # sessions = false         # default: true (see "Saved sessions")
+   # web_search = "local"     # default: off (see "`web_search`")
+
+   # [models]                 # optional; a crew member's model, else the session's
+   # socks = "gpt-5-mini"
+
+   # [prices]                 # optional; USD per million input, output, cached tokens
+   # "gpt-5" = [1.25, 10, 0.125]
    ```
    To keep the key out of the file, replace `api_key` with `api_key_env`, the
-   name of an env var that already holds it (e.g. `api_key_env = ANTHROPIC_API_KEY`).
+   name of an env var that already holds it (e.g. `api_key_env = "ANTHROPIC_API_KEY"`).
    Setting both is an error. `MRPIP_API_KEY` still wins over either.
    `base_url`, `api_key` (or `api_key_env`) and `default_model` are required.
    A missing or blank required setting is named in the startup error. For OpenCode Zen, set
@@ -51,12 +56,32 @@ Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_MODEL_SOCKS`, `MRPIP_MODEL_MITTENS`, `MRPIP_MODEL_GARFIELD`,
 `MRPIP_MODEL_CHESHIRE`.
-`MRPIP_MODEL` still overrides `default_model`. The old file key `model` is a
-legacy alias: a non-blank `default_model` wins if both are present, regardless of
-line order. `/model` switches models for the current run without editing the file.
+`MRPIP_MODEL` overrides `default_model`, and `MRPIP_MODEL_SOCKS` etc. the
+`[models]` entries. `MRPIP_SESSIONS` takes `on` or `off`. `/model` switches models
+for the current run without editing the file.
 
-`price.<model>` is **file only**: there is no `MRPIP_PRICE_*` env var, so prices
-have to come from `~/.mrpip/config`.
+`[prices]` is **file only**: there is no `MRPIP_PRICE_*` env var.
+
+A file that isn't valid TOML, or has a key mrpip doesn't know, is an error that
+names the file and line, never the text (it may hold your key). The config moved
+to TOML in #137; the old `key = value` format without quotes is refused the same way.
+
+### The repo's `.mrpip/config` (#137)
+
+A repo can have its own `.mrpip/config` at its git root (in the startup
+directory if there is no git repo), found the way `AGENTS.md` is. It's read
+before `~/.mrpip/config`, and each setting it has wins; env vars still win over
+both. `[prices]` from both files apply, the repo's winning a tie. A saved crew in
+both gets the repo's settings over the home ones.
+
+- **No provider settings.** `api`, `base_url`, `api_key` and `api_key_env` are
+  read only from `~/.mrpip/config` and the environment, so a cloned repo can't
+  point mrpip at another server with your key. A repo file that sets one (at the
+  top or in a crew) is left out whole, with a warning naming the line.
+- **A bad repo file doesn't stop mrpip.** One that doesn't parse is left out with a
+  warning, and the home config loads as usual.
+- It needs no special mode, since it can't hold a key.
+- `/config` lists where each setting came from: the file, or `env MRPIP_…`.
 
 Blank env vars are ignored except `MRPIP_MAX_TOKENS`: a blank value is an error. The key is sent only to `base_url` (never to
 redirects), which must be HTTP(S) without embedded credentials, query, or
@@ -68,7 +93,7 @@ binary from the checkout.
 
 Before the first turn, mrpip fetches the provider's model list (`GET {base_url}/models`,
 as `/model` does) once and checks every model setting against it: `default_model`,
-and `model.<crew>`.
+and `[models]`.
 Any that aren't listed are named in one warning, with the setting each came from. It's
 only a warning, since some providers leave models out of their list. If the list can't
 be fetched (no such endpoint, offline), nothing is said. A config edit that changes a
@@ -76,14 +101,14 @@ model setting is checked the same way.
 
 ### Editing the config mid-session (#87)
 
-Before each line you enter, mrpip checks whether `~/.mrpip/config` has changed
-(its mtime) and rereads it if so. These settings apply from the next turn on:
-`default_model`, `model.<crew>` and the `price.*` lines. The others
+Before each line you enter, mrpip checks whether `~/.mrpip/config` or the repo's
+`.mrpip/config` has changed (its mtime) and rereads both if so. These settings apply
+from the next turn on: `default_model`, `[models]` and `[prices]`. The others
 (`api`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
 `web_search`) are fixed for the run, so changing one only prints a note to
 restart. An env var still wins over the file.
 
-Only settings whose value changed in the file are applied. Editing a price line
+Only settings whose value changed in the file are applied. Editing a price
 doesn't undo a model you picked with `/model`, but changing `default_model` itself does.
 Removing a model setting keeps the model in use. A broken edit (bad syntax,
 permissions) prints a warning and the previous settings stay. Each applied
@@ -91,25 +116,28 @@ change is logged as a `config` line in the session log.
 
 ### Saved crews (#133)
 
-A `[name]` line starts a saved crew: a named set of settings, usually stronger
-models for harder work, or another provider and key. Its lines override the top
-of the file, which is the crew called `default`; everything else comes from the top. Price
-lines in a section are added after the top's and win a tie.
+A `[crews.<name>]` table is a saved crew: a named set of settings, usually stronger
+models for harder work, or another provider and key. Its settings override the top
+of the file, which is the crew called `default`; everything else comes from the top.
+Its `[crews.<name>.prices]` are added after the top's and win a tie. `/crews` lists
+crews in file order.
 
 ```toml
 base_url = "https://opencode.ai/zen/v1"
-api_key_env = ZEN_API_KEY
-default_model = gpt-6-luna
+api_key_env = "ZEN_API_KEY"
+default_model = "gpt-6-luna"
 
-[hard]
-default_model = gpt-6.2-sol
-model.mittens = gpt-6.2-sol
-model.garfield = claude-sonnet-5-5
+[crews.hard]
+default_model = "gpt-6.2-sol"
 
-[work]
+[crews.hard.models]
+mittens = "gpt-6.2-sol"
+garfield = "claude-sonnet-5-5"
+
+[crews.work]
 base_url = "https://api.openai.com/v1"
-api_key_env = OPENAI_API_KEY
-default_model = gpt-5.5
+api_key_env = "OPENAI_API_KEY"
+default_model = "gpt-5.5"
 ```
 
 - `/crews` lists every crew: its API, `base_url`, and the model Mr. Pip and
@@ -134,8 +162,8 @@ the token count either way). A message sent when the
 latest request used 80% or more of it compacts history first
 ([automatic compaction](chat.md#chat-behavior), #112). It does not change the provider's limit.
 
-`price.<model> = <input> <output> [<cached input> [<cache write>]]` (file only,
-any number of lines) gives your rates in USD per million tokens, so the session
+`[prices]` entries, `"<model>" = [<input>, <output>, <cached input>?, <cache write>?]`
+(file only), give your rates in USD per million tokens, so the session
 cost can be estimated when the provider doesn't report one. `<model>` is a
 prefix of the model id the provider replies with; the longest match wins.
 Cached input and cache writes default to the input rate. mrpip ships no price
@@ -165,9 +193,10 @@ The rule for which a choice is:
   the config file or a saved session, so that authority is always granted for
   one run by the person starting it.
 - A **setting** is a durable preference: `api`, `base_url`, `api_key`,
-  `default_model` (and `model.<role>`), `max_tokens`, `sessions`, `context_window`,
-  `web_search`, `price.<model>`. Settings
-  come from `MRPIP_*` environment variables, then `~/.mrpip/config`.
+  `default_model` (and `[models]`), `max_tokens`, `sessions`, `context_window`,
+  `web_search`, `[prices]`. Settings
+  come from `MRPIP_*` environment variables, then the repo's `.mrpip/config`, then
+  `~/.mrpip/config` (#137).
 - The **workspace** is neither: it is the directory mrpip is started in.
 
 A flag's value may be written `--flag VALUE` or `--flag=VALUE`. `--help`/`-h`

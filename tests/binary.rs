@@ -33,7 +33,9 @@ impl Scratch {
 
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mrpip"));
+        // In the scratch directory, so no repo `.mrpip/config` is read (#137).
         command
+            .current_dir(&self.0)
             .env("HOME", &self.0)
             .env_remove("MRPIP_API")
             .env("MRPIP_BASE_URL", &self.1)
@@ -1040,14 +1042,14 @@ async fn config_edits_apply_between_turns() {
     let scratch = Scratch::new(&server.uri());
     let config = scratch.0.join(".mrpip/config");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(&config, "default_model = a\n").unwrap();
+    fs::write(&config, "default_model = 'a'\n").unwrap();
     fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
     let path = config.clone();
     let requests = AtomicUsize::new(0);
     Mock::given(method("POST"))
         .respond_with(move |_: &wiremock::Request| {
             let n = requests.fetch_add(1, Ordering::SeqCst);
-            let edit = ["default_model = b\n", "default_model b\n", "default_model = b\nprice.b = 1 2\n"];
+            let edit = ["default_model = 'b'\n", "default_model 'b'\n", "default_model = 'b'\n[prices]\nb = [1, 2]\n"];
             if let Some(text) = edit.get(n) {
                 fs::write(&path, text).unwrap();
                 // Coarse mtimes could hide a quick edit; move it on explicitly.
@@ -1092,7 +1094,7 @@ async fn config_edits_apply_between_turns() {
     assert!(output.status.success(), "{errors}");
     for expected in [
         "config: default_model is now b",
-        "config: ~/.mrpip/config line 1: expected `key = value`; keeping the previous settings",
+        "config: ~/.mrpip/config line 1: not a valid setting.",
         "config: prices updated",
         "model is now c",
     ] {
@@ -1106,7 +1108,7 @@ async fn config_edits_apply_between_turns() {
     assert_eq!(models, ["a", "b", "b", "c"]);
     assert_eq!(
         fs::read_to_string(config).unwrap(),
-        "default_model = b\nprice.b = 1 2\n"
+        "default_model = 'b'\n[prices]\nb = [1, 2]\n"
     );
     let log = fs::read_dir(home.join(".mrpip/sessions"))
         .unwrap()
@@ -1142,7 +1144,7 @@ async fn saved_crews_switch_provider_and_models_and_resume_on_them() {
     let config = scratch.0.join(".mrpip/config");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     let text = format!(
-        "base_url = {}\napi_key = key-a\ndefault_model = a\n\n[hard]\nbase_url = {}\napi_key = key-b\ndefault_model = big\nmodel.socks = s\n",
+        "base_url = '{}'\napi_key = 'key-a'\ndefault_model = 'a'\n\n[crews.hard]\nbase_url = '{}'\napi_key = 'key-b'\ndefault_model = 'big'\n[crews.hard.models]\nsocks = 's'\n",
         first.uri(),
         second.uri()
     );
@@ -1185,7 +1187,7 @@ async fn saved_crews_switch_provider_and_models_and_resume_on_them() {
         "  hard     responses",
         "    socks      s",
         "    pip        big",
-        "has no `[nope]` crew",
+        "no saved crew `nope`",
         "switching to crew hard",
         "crew       hard\n",
     ] {

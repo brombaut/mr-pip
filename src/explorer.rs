@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn crews_start_on_the_one_in_use_show_its_lineup_and_pick_with_enter() {
         let file = crate::config::ConfigFile::parse(
-            "base_url = u\ndefault_model = a\n[hard]\ndefault_model = big\nmodel.socks = s\n",
+            "base_url = 'u'\ndefault_model = 'a'\n[crews.hard]\ndefault_model = 'big'\n[crews.hard.models]\nsocks = 's'\n",
         )
         .unwrap();
         let mut explorer = Explorer::crews(crate::chat::lineups(&file), "hard");

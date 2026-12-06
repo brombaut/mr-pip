@@ -9,7 +9,7 @@ A system-design tour of Mr. Pip: the parts, what each is responsible for, what s
   <img src="img/cycle.gif" width="880" alt="Animated turn cycle: you type a message, the agent stages it and asks the model, the model calls a tool, the tool is checked, approved and run, the results are committed, the model is asked again and answers">
 </picture>
 
-Both the animation and the still below depict the default session-logging path: each step on the chat-rules path is appended to the session log; stream deltas reach the terminal but aren't persisted. With `sessions = off` (see [Saved sessions](reference/chat.md#saved-sessions-41)), no log is written.
+Both the animation and the still below depict the default session-logging path: each step on the chat-rules path is appended to the session log; stream deltas reach the terminal but aren't persisted. With `sessions = false` (see [Saved sessions](reference/chat.md#saved-sessions-41)), no log is written.
 
 1. **You** type a message.
 2. The **agent** stages it with the conversation so far and sends that to the model.
@@ -54,7 +54,7 @@ Startup is a straight line, ordered so that authority is fixed before anything t
 | 1 | **Arguments, then settings** | Settings come from `MRPIP_*` environment variables, falling back to `~/.mrpip/config`. The config file can hold the API key, so it is refused if other users can read it. The chat loop rereads it when its mtime changes, and applies only the model and price settings live (#87). |
 | 2 | **Tools and their authority** | If tools are on (the default with the Responses protocol), the registry is built and each tool is registered against the workspace. The workspace directory is opened and *pinned* once: the file tools hold that open directory for the life of the process instead of re-resolving a path on every call. The approval channel is created here too, and handed to the tools as their only way to ask the user anything. |
 | 3 | **Credentials** | Only now are the endpoint, key and model required and checked. |
-| 4 | **Session** | With sessions on (the default), a new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)); set [`sessions = off`](reference/chat.md#saved-sessions-41) to write nothing. The log's first line is the active settings, never the key. |
+| 4 | **Session** | With sessions on (the default), a new session log is created, or an existing one is opened and replayed into history (see [Persistence](#persistence-and-resume)); set [`sessions = false`](reference/chat.md#saved-sessions-41) to write nothing. The log's first line is the active settings, never the key. |
 | 5 | **Agent** | A client for the configured protocol and an agent around it. The system prompt is assembled once (see below). |
 | 6 | **Terminal** | The interrupt handler is registered, the terminal goes into raw mode if it is one, an input thread starts, and the chat loop begins. |
 

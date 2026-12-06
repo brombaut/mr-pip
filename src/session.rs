@@ -326,7 +326,7 @@ pub enum SessionError {
 
 impl fmt::Display for SessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let off = "(or set `sessions = off` in ~/.mrpip/config)";
+        let off = "(or set `sessions = false` in ~/.mrpip/config)";
         match self {
             Self::NoHome => write!(f, "cannot save the session: HOME is not set {off}"),
             Self::Unwritable => write!(f, "cannot write to {SESSIONS_PATH} {off}"),

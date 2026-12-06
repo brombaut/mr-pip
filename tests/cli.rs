@@ -64,7 +64,7 @@ fn sessions_setting_is_validated_and_resume_needs_it_on() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("must be `on` or `off`"));
     let output = command().args(["--resume", "last"]).output().unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("sessions = on"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("sessions on"));
     let output = command().arg("--resume").output().unwrap();
     assert!(String::from_utf8_lossy(&output.stderr).contains("--resume requires"));
 }
@@ -257,8 +257,52 @@ mod config_file {
         ] {
             command.env_remove(name);
         }
-        command.env("HOME", &home.0);
+        // In `$HOME`, so the checkout's own `.mrpip/config` is never read (#137).
+        command.env("HOME", &home.0).current_dir(&home.0);
         command
+    }
+
+    /// #137: a repo's `.mrpip/config` overrides the home one; a bad one, or
+    /// one that sets the provider, is left out with a warning.
+    #[test]
+    fn a_repo_config_layers_over_home_and_a_bad_one_is_left_out() {
+        let home = Home::new("repo", FILE, 0o600);
+        let repo = home.0.join("project");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir_all(repo.join("src/.mrpip")).unwrap();
+        fs::create_dir_all(repo.join(".mrpip")).unwrap();
+        let run = |text: &str| {
+            fs::write(repo.join(".mrpip/config"), text).unwrap();
+            let output = without_env(&home)
+                .current_dir(repo.join("src"))
+                .arg("--no-tools")
+                .stdin(std::process::Stdio::piped())
+                .output()
+                .unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+            (output.status.success(), errors)
+        };
+        // Found from a subdirectory, at the git root: the repo's (bad) model
+        // wins over the home one.
+        let (ok, errors) = run("default_model = 'two words'\n");
+        assert!(
+            !ok && errors.contains("default_model (MRPIP_MODEL"),
+            "{errors}"
+        );
+        for (text, warning) in [
+            (
+                "default_model 'x'\n",
+                "config: .mrpip/config line 1: not a valid setting.",
+            ),
+            (
+                "base_url = 'https://elsewhere'\n",
+                "config: .mrpip/config line 1: api, base_url, api_key and api_key_env are read only from ~/.mrpip/config",
+            ),
+        ] {
+            let (ok, errors) = run(text);
+            assert!(ok && errors.contains(warning), "{text}: {errors}");
+            assert!(errors.contains("leaving .mrpip/config out"), "{errors}");
+        }
     }
 
     #[test]
@@ -301,12 +345,12 @@ mod config_file {
 
     #[test]
     fn bad_lines_and_missing_settings_point_at_the_file() {
-        let home = Home::new("syntax", "default_model = m\nsk-file-secret\n", 0o600);
+        let home = Home::new("syntax", "default_model = 'm'\nsk-file-secret\n", 0o600);
         let error =
             String::from_utf8_lossy(&without_env(&home).output().unwrap().stderr).into_owned();
         assert!(error.contains("~/.mrpip/config line 2"), "{error}");
         assert!(!error.contains("sk-file-secret"));
-        let home = Home::new("missing", "default_model = m\n", 0o600);
+        let home = Home::new("missing", "default_model = 'm'\n", 0o600);
         let error =
             String::from_utf8_lossy(&without_env(&home).output().unwrap().stderr).into_owned();
         assert!(

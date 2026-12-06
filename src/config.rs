@@ -1,12 +1,23 @@
-//! Settings come from `MRPIP_*` env vars, falling back to `~/.mrpip/config`.
+//! Settings come from `MRPIP_*` env vars, then the repo's `.mrpip/config`,
+//! then `~/.mrpip/config` (#137). Both files are TOML.
+use serde::{Deserialize, Deserializer, de::Error as _};
 use std::{
-    collections::HashMap, env, fmt, fs, io::Read, os::unix::fs::PermissionsExt, sync::OnceLock,
+    collections::{BTreeMap, HashMap},
+    env, fmt, fs,
+    io::Read,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::OnceLock,
 };
+use toml::Spanned;
 
 pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 pub const CONFIG_PATH: &str = "~/.mrpip/config";
+/// The repo's config, at the git root (the workspace if there is none) (#137).
+pub const REPO_CONFIG_PATH: &str = ".mrpip/config";
 
-/// (file key, env var) for every setting the config file may hold.
+/// (setting, env var) for every setting a config file may hold. Crew models
+/// are `[models]` in the file and `model.<role>` here.
 const SETTINGS: [(&str, &str); 13] = [
     ("model.socks", "MRPIP_MODEL_SOCKS"),
     ("model.mittens", "MRPIP_MODEL_MITTENS"),
@@ -23,32 +34,164 @@ const SETTINGS: [(&str, &str); 13] = [
     ("web_search", "MRPIP_WEB_SEARCH"),
 ];
 
-/// Parsed `~/.mrpip/config`; empty when the file or `$HOME` is absent.
-/// No Debug: it may hold the API key. The third field is every saved crew
-/// (#133): a `[name]` line starts one, and its lines override the top of the
-/// file. [`ConfigFile::named`] picks one.
+/// Both config files, the repo's over the home one; empty when neither is
+/// there. No Debug: it may hold the API key. `crews` is every saved crew
+/// (#133), each a `[crews.<name>]` table over the top of the file;
+/// [`ConfigFile::named`] picks one.
 #[derive(Default, Clone)]
-pub struct ConfigFile(HashMap<&'static str, String>, Prices, Vec<Section>);
+pub struct ConfigFile {
+    settings: HashMap<&'static str, String>,
+    prices: Prices,
+    crews: Vec<Section>,
+    /// Which file each of `settings` came from (#137).
+    sources: HashMap<&'static str, &'static str>,
+    /// Why the repo's config was left out, if it was.
+    warnings: Vec<String>,
+}
 
 #[derive(Default, Clone)]
 struct Section {
     name: String,
     settings: HashMap<&'static str, String>,
     prices: Prices,
+    sources: HashMap<&'static str, &'static str>,
 }
 
 /// What `/crew` and `--crew` call the top of the file (#133).
 pub const DEFAULT_CREW: &str = "default";
 
-/// `price.<model>` lines (#84): a model-id prefix and its USD per million
+/// `[prices]` entries (#84): a model-id prefix and its USD per million
 /// tokens for [input, output, cached input, cache write]. File only.
 pub type Prices = Vec<(String, [f64; 4])>;
 
+/// One file as written. Every field is optional; unknown keys are errors.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layer {
+    // Spanned: a repo file setting one is refused by line (#137).
+    api: Option<Spanned<String>>,
+    base_url: Option<Spanned<String>>,
+    api_key: Option<Spanned<String>>,
+    api_key_env: Option<Spanned<String>>,
+    default_model: Option<String>,
+    max_tokens: Option<u32>,
+    sessions: Option<bool>,
+    context_window: Option<u64>,
+    web_search: Option<String>,
+    #[serde(default)]
+    models: Models,
+    #[serde(default)]
+    prices: BTreeMap<String, Spanned<Rates>>,
+    #[serde(default)]
+    crews: BTreeMap<String, Spanned<Layer>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Models {
+    socks: Option<String>,
+    mittens: Option<String>,
+    garfield: Option<String>,
+    cheshire: Option<String>,
+}
+
+/// `[input, output, cached input?, cache write?]`; the last two default to input.
+struct Rates([f64; 4]);
+
+impl<'de> Deserialize<'de> for Rates {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let rates = Vec::<f64>::deserialize(deserializer)?;
+        if !(2..=4).contains(&rates.len()) || !rates.iter().all(|r| r.is_finite() && *r >= 0.0) {
+            return Err(D::Error::custom("expected 2 to 4 rates"));
+        }
+        let rate = |i: usize| rates.get(i).copied().unwrap_or(rates[0]);
+        Ok(Self([rates[0], rates[1], rate(2), rate(3)]))
+    }
+}
+
+/// The line `span` starts on, 1-based.
+fn line(text: &str, span: std::ops::Range<usize>) -> usize {
+    text[..span.start.min(text.len())].matches('\n').count() + 1
+}
+
+impl Layer {
+    /// The settings and prices, by the names `lookup` uses. `repo`: refuse
+    /// provider settings, so a cloned repo can't send your key elsewhere.
+    fn flatten(
+        self,
+        text: &str,
+        path: &'static str,
+        repo: bool,
+    ) -> Result<(HashMap<&'static str, String>, Prices), ConfigError> {
+        let invalid = |span| ConfigError::FileInvalid(path, line(text, span));
+        let mut settings = HashMap::new();
+        for (key, value) in [
+            ("api", self.api),
+            ("base_url", self.base_url),
+            ("api_key", self.api_key),
+            ("api_key_env", self.api_key_env),
+        ] {
+            if let Some(value) = value {
+                if repo {
+                    return Err(ConfigError::RepoProvider(line(text, value.span())));
+                }
+                settings.insert(key, value.into_inner());
+            }
+        }
+        let models = self.models;
+        for (key, value) in [
+            ("default_model", self.default_model),
+            ("max_tokens", self.max_tokens.map(|n| n.to_string())),
+            (
+                "sessions",
+                self.sessions.map(|on| if on { "on" } else { "off" }.into()),
+            ),
+            ("context_window", self.context_window.map(|n| n.to_string())),
+            ("web_search", self.web_search),
+            ("model.socks", models.socks),
+            ("model.mittens", models.mittens),
+            ("model.garfield", models.garfield),
+            ("model.cheshire", models.cheshire),
+        ] {
+            settings.extend(value.map(|value| (key, value)));
+        }
+        let mut prices = Vec::new();
+        for (model, rates) in self.prices {
+            if model.is_empty() || model.contains(char::is_whitespace) {
+                return Err(invalid(rates.span()));
+            }
+            prices.push((model, rates.into_inner().0));
+        }
+        Ok((settings, prices))
+    }
+}
+
 impl ConfigFile {
+    /// `~/.mrpip/config`, then the repo's `.mrpip/config` over it (#137). A
+    /// bad repo file is left out with a warning, so the home one still loads.
     pub fn load() -> Result<Self, ConfigError> {
-        let Some(path) = path() else {
-            return Ok(Self::default());
+        let mut file = match home_path() {
+            Some(path) => Self::read_home(&path)?,
+            None => Self::default(),
         };
+        if let Some(path) = repo_path().filter(|path| Some(path) != home_path().as_ref()) {
+            match fs::read_to_string(&path) {
+                Ok(text) => match Self::parse_from(&text, REPO_CONFIG_PATH, true) {
+                    Ok(repo) => file.overlay(repo),
+                    Err(error) => file
+                        .warnings
+                        .push(format!("{error}; leaving {REPO_CONFIG_PATH} out")),
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => file
+                    .warnings
+                    .push(format!("cannot read {REPO_CONFIG_PATH}; leaving it out")),
+            }
+        }
+        Ok(file)
+    }
+
+    fn read_home(path: &Path) -> Result<Self, ConfigError> {
         let mut file = match fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -71,111 +214,138 @@ impl ConfigFile {
         Self::parse(&text)
     }
 
-    /// `key = value` lines; `#` comments; values may be wrapped in double quotes.
-    /// `[name]` starts a saved crew (#133); the lines before the first are the default.
+    /// `~/.mrpip/config`'s text.
     pub(crate) fn parse(text: &str) -> Result<Self, ConfigError> {
+        Self::parse_from(text, CONFIG_PATH, false)
+    }
+
+    /// TOML. Errors name the file and line, never the text, which may hold
+    /// the key.
+    fn parse_from(text: &str, path: &'static str, repo: bool) -> Result<Self, ConfigError> {
+        let layer: Layer = toml::from_str(text).map_err(|error| {
+            ConfigError::FileInvalid(path, error.span().map_or(1, |span| line(text, span)))
+        })?;
+        let invalid = |span| ConfigError::FileInvalid(path, line(text, span));
         let mut file = Self::default();
-        for (index, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
+        let mut sections = Vec::new();
+        let mut top = layer;
+        for (name, crew) in std::mem::take(&mut top.crews) {
+            let span = crew.span();
+            let crew = crew.into_inner();
+            if name.is_empty() || name == DEFAULT_CREW || name.contains(char::is_whitespace) {
+                return Err(invalid(span));
             }
-            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-                let name = name.trim();
-                if name.is_empty()
-                    || name == DEFAULT_CREW
-                    || name.contains(char::is_whitespace)
-                    || file.2.iter().any(|section| section.name == name)
-                {
-                    return Err(ConfigError::FileSection(index + 1));
-                }
-                file.2.push(Section {
-                    name: name.to_owned(),
-                    ..Section::default()
-                });
-                continue;
+            if let Some(nested) = crew.crews.values().next() {
+                return Err(invalid(nested.span()));
             }
-            let (settings, prices) = match file.2.last_mut() {
-                Some(section) => (&mut section.settings, &mut section.prices),
-                None => (&mut file.0, &mut file.1),
-            };
-            let (key, value) = line
-                .split_once('=')
-                .ok_or(ConfigError::FileSyntax(index + 1))?;
-            if let Some(model) = key.trim().strip_prefix("price.") {
-                prices.push(parse_price(model, value).ok_or(ConfigError::FilePrice(index + 1))?);
-                continue;
-            }
-            let key = SETTINGS
-                .iter()
-                .map(|(key, _)| *key)
-                .chain(std::iter::once("model")) // Legacy alias for default_model.
-                .find(|known| *known == key.trim())
-                .ok_or(ConfigError::FileUnknownKey(index + 1))?;
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(value);
-            settings.insert(key, value.to_owned());
+            let (settings, prices) = crew.flatten(text, path, repo)?;
+            let sources = settings.keys().map(|key| (*key, path)).collect();
+            sections.push((
+                span.start,
+                Section {
+                    name,
+                    settings,
+                    prices,
+                    sources,
+                },
+            ));
         }
+        // File order, for `/crews`.
+        sections.sort_by_key(|(start, _)| *start);
+        file.crews = sections.into_iter().map(|(_, section)| section).collect();
+        let (settings, prices) = top.flatten(text, path, repo)?;
+        file.sources = settings.keys().map(|key| (*key, path)).collect();
+        (file.settings, file.prices) = (settings, prices);
         Ok(file)
     }
 
+    /// `repo` over `self`, setting by setting; its prices after, so they
+    /// win a tie; a crew in both gets the repo's settings over the home ones.
+    fn overlay(&mut self, repo: Self) {
+        self.settings.extend(repo.settings);
+        self.sources.extend(repo.sources);
+        self.prices.extend(repo.prices);
+        for crew in repo.crews {
+            match self.crews.iter_mut().find(|known| known.name == crew.name) {
+                Some(known) => {
+                    known.settings.extend(crew.settings);
+                    known.sources.extend(crew.sources);
+                    known.prices.extend(crew.prices);
+                }
+                None => self.crews.push(crew),
+            }
+        }
+    }
+
     pub fn prices(&self) -> &Prices {
-        &self.1
+        &self.prices
+    }
+
+    /// Why the repo's config was left out (#137), to show once.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The saved crews, in file order (#133).
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.2.iter().map(|section| section.name.as_str())
+        self.crews.iter().map(|section| section.name.as_str())
     }
 
-    /// The file as `name` sees it (#133): its lines over the top of the file,
-    /// its prices after the top's, so they win a tie. `None` or `default` is
-    /// the top alone. The saved crews stay, for `/crews` to list.
+    /// The file as `name` sees it (#133): its settings over the top of the
+    /// file, its prices after the top's, so they win a tie. `None` or
+    /// `default` is the top alone. The saved crews stay, for `/crews` to list.
     pub fn named(&self, name: Option<&str>) -> Result<Self, ConfigError> {
         let mut file = self.clone();
         let Some(name) = name.filter(|name| *name != DEFAULT_CREW) else {
             return Ok(file);
         };
         let section = self
-            .2
+            .crews
             .iter()
             .find(|section| section.name == name)
             .ok_or_else(|| ConfigError::UnknownCrew(name.to_owned()))?;
-        file.0.extend(section.settings.clone());
-        file.1.extend(section.prices.clone());
+        file.settings.extend(section.settings.clone());
+        file.sources.extend(section.sources.clone());
+        file.prices.extend(section.prices.clone());
         Ok(file)
     }
 }
 
-fn path() -> Option<std::path::PathBuf> {
-    let home = env::var_os("HOME").filter(|home| !home.is_empty())?;
-    Some(std::path::Path::new(&home).join(".mrpip/config"))
-}
-
-/// When the file last changed, to reload it between turns (#87); `None`
-/// when it is absent.
-pub fn modified() -> Option<std::time::SystemTime> {
-    fs::metadata(path()?).ok()?.modified().ok()
-}
-
-/// `input output [cached [cache_write]]`; cached and cache_write default to input.
-fn parse_price(model: &str, value: &str) -> Option<(String, [f64; 4])> {
-    let rates: Vec<f64> = value
-        .split_whitespace()
-        .map(|rate| {
-            rate.parse()
-                .ok()
-                .filter(|rate: &f64| rate.is_finite() && *rate >= 0.0)
+/// Where each setting in use comes from (#137): `env MRPIP_…`, or the file.
+pub fn sources(file: &ConfigFile) -> Vec<(&'static str, String)> {
+    SETTINGS
+        .iter()
+        .filter_map(|(key, env_name)| {
+            let from = match env::var(env_name) {
+                Ok(value) if !value.trim().is_empty() => format!("env {env_name}"),
+                _ => (*file.sources.get(key)?).to_owned(),
+            };
+            Some((*key, from))
         })
-        .collect::<Option<_>>()?;
-    if model.is_empty() || model.contains(char::is_whitespace) || !(2..=4).contains(&rates.len()) {
-        return None;
-    }
-    let rate = |i: usize| rates.get(i).copied().unwrap_or(rates[0]);
-    Some((model.to_owned(), [rates[0], rates[1], rate(2), rate(3)]))
+        .collect()
+}
+
+fn home_path() -> Option<PathBuf> {
+    let home = env::var_os("HOME").filter(|home| !home.is_empty())?;
+    Some(Path::new(&home).join(".mrpip/config"))
+}
+
+/// `.mrpip/config` at the git root of the startup directory, or in it if
+/// there is none, as `AGENTS.md` is found (#137).
+fn repo_path() -> Option<PathBuf> {
+    let workspace = env::current_dir().ok()?;
+    let root = workspace
+        .ancestors()
+        .find(|dir| dir.join(".git").symlink_metadata().is_ok())
+        .unwrap_or(&workspace);
+    Some(root.join(REPO_CONFIG_PATH))
+}
+
+/// When each file last changed, to reload between turns (#87); `None` for
+/// one that is absent.
+pub fn modified() -> [Option<std::time::SystemTime>; 2] {
+    let at = |path: Option<PathBuf>| fs::metadata(path?).ok()?.modified().ok();
+    [at(home_path()), at(repo_path())]
 }
 
 /// The env vars `api_key_env` names (#86), in every saved crew (#133), once
@@ -187,21 +357,13 @@ pub fn key_env_vars() -> impl Iterator<Item = &'static str> {
     std::iter::once("MRPIP_API_KEY").chain(KEY_ENV.get().into_iter().flatten().map(String::as_str))
 }
 
-/// First non-blank value: env var, file key, then legacy file alias (if any).
+/// First non-blank value: env var, then the files.
 fn lookup(env: &impl Fn(&str) -> Option<String>, file: &ConfigFile, key: &str) -> Option<String> {
     let env_name = SETTINGS.iter().find(|(name, _)| *name == key).unwrap().1;
     let set = |value: &String| !value.trim().is_empty();
-    let in_file = |key| file.0.get(key).cloned().filter(set);
     env(env_name)
         .filter(set)
-        .or_else(|| in_file(key))
-        .or_else(|| {
-            if key == "default_model" {
-                in_file("model")
-            } else {
-                None
-            }
-        })
+        .or_else(|| file.settings.get(key).cloned().filter(set))
 }
 
 /// Shared output budget for both inference backends; never includes the raw value in errors.
@@ -209,7 +371,7 @@ pub fn max_tokens(file: &ConfigFile) -> Result<u32, ConfigError> {
     match env::var("MRPIP_MAX_TOKENS") {
         Ok(value) => parse_max_tokens(Some(&value)),
         Err(env::VarError::NotPresent) => {
-            parse_max_tokens(file.0.get("max_tokens").map(String::as_str))
+            parse_max_tokens(file.settings.get("max_tokens").map(String::as_str))
         }
         Err(env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidMaxTokens),
     }
@@ -311,7 +473,7 @@ impl Config {
     pub fn load(file: &ConfigFile) -> Result<Self, ConfigError> {
         let env = |name: &str| env::var(name).ok();
         let names = lookup(&env, file, "api_key_env").into_iter().chain(
-            file.2
+            file.crews
                 .iter()
                 .filter_map(|section| section.settings.get("api_key_env").cloned()),
         );
@@ -357,7 +519,7 @@ fn api_key(
 ) -> Result<String, ConfigError> {
     let key_env = lookup(env, file, "api_key_env");
     let in_file = |key| {
-        file.0
+        file.settings
             .get(key)
             .is_some_and(|value: &String| !value.trim().is_empty())
     };
@@ -390,11 +552,10 @@ pub enum ConfigError {
     InvalidWebSearch,
     FileUnreadable,
     FilePermissions,
-    FileSyntax(usize),
-    FileUnknownKey(usize),
-    FilePrice(usize),
-    /// A bad `[name]` line (#133).
-    FileSection(usize),
+    /// A file and the line in it that isn't a valid setting.
+    FileInvalid(&'static str, usize),
+    /// The repo's config sets the provider (#137), by line.
+    RepoProvider(usize),
     UnknownCrew(String),
 }
 
@@ -445,23 +606,19 @@ impl fmt::Display for ConfigError {
                 f,
                 "{CONFIG_PATH} holds your API key but other users can access it; run `chmod 600 {CONFIG_PATH}`"
             ),
-            Self::FileSyntax(line) => {
-                write!(f, "{CONFIG_PATH} line {line}: expected `key = value`")
-            }
-            Self::FileUnknownKey(line) => write!(
+            Self::FileInvalid(path, line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: unknown setting; expected api, base_url, api_key, api_key_env, default_model, model.<socks|mittens|garfield|cheshire>, max_tokens, sessions, context_window, web_search or price.<model>"
+                "{path} line {line}: not a valid setting. The config is TOML: strings in quotes, crew models under [models], prices under [prices], saved crews as [crews.<name>]; see docs/reference/setup.md"
             ),
-            Self::FilePrice(line) => write!(
+            Self::RepoProvider(line) => write!(
                 f,
-                "{CONFIG_PATH} line {line}: expected `price.<model> = <input> <output> [<cached input> [<cache write>]]` in USD per million tokens"
-            ),
-            Self::FileSection(line) => write!(
-                f,
-                "{CONFIG_PATH} line {line}: expected `[name]`: a name without spaces, not `{DEFAULT_CREW}`, used once"
+                "{REPO_CONFIG_PATH} line {line}: api, base_url, api_key and api_key_env are read only from {CONFIG_PATH} or the environment, so a repo can't send your key elsewhere"
             ),
             Self::UnknownCrew(name) => {
-                write!(f, "{CONFIG_PATH} has no `[{name}]` crew; /crews lists them")
+                write!(
+                    f,
+                    "no saved crew `{name}` ([crews.{name}]); /crews lists them"
+                )
             }
         }
     }
@@ -560,7 +717,7 @@ mod tests {
 
     #[test]
     fn file_fills_settings_and_env_overrides_it() {
-        let file = "# mrpip settings\n\napi = \"anthropic\"\nbase_url = http://file/v1\n  api_key=\"file-key\"  \ndefault_model = \"file-model\"\n";
+        let file = "# mrpip settings\n\napi = \"anthropic\"\nbase_url = \"http://file/v1\"\n  api_key=\"file-key\"  \ndefault_model = \"file-model\"\n";
         let config = load(&[], file).unwrap();
         assert_eq!(config.api, Api::Anthropic);
         assert_eq!(config.base_url, "http://file/v1");
@@ -575,31 +732,14 @@ mod tests {
         assert_eq!(config.default_model, "file-model");
         // A blank file value is still missing.
         assert_eq!(
-            load(&[], "base_url = x\napi_key = k\ndefault_model = \"\"").err(),
+            load(&[], "base_url = 'x'\napi_key = 'k'\ndefault_model = \"\"").err(),
             Some(ConfigError::Missing("default_model"))
         );
     }
 
     #[test]
-    fn legacy_model_key_is_a_fallback_to_default_model_and_env() {
-        let base = "base_url = x\napi_key = k\n";
-        for settings in ["model = legacy\n", "model = legacy\ndefault_model = \"\"\n"] {
-            let file = format!("{base}{settings}");
-            assert_eq!(load(&[], &file).unwrap().default_model, "legacy");
-            assert_eq!(load(&FULL, &file).unwrap().default_model, "test-model");
-        }
-        for settings in [
-            "model = legacy\ndefault_model = preferred\n",
-            "default_model = preferred\nmodel = legacy\n",
-        ] {
-            let file = format!("{base}{settings}");
-            assert_eq!(load(&[], &file).unwrap().default_model, "preferred");
-        }
-    }
-
-    #[test]
     fn api_key_env_names_the_var_holding_the_key() {
-        let file = "base_url = x\ndefault_model = m\napi_key_env = MY_KEY\n";
+        let file = "base_url = 'x'\ndefault_model = 'm'\napi_key_env = 'MY_KEY'\n";
         assert_eq!(load(&[("MY_KEY", "k")], file).unwrap().api_key, "k");
         // MRPIP_API_KEY still wins.
         let env = [("MY_KEY", "k"), ("MRPIP_API_KEY", "direct")];
@@ -610,33 +750,85 @@ mod tests {
             assert!(error.to_string().contains("MY_KEY"));
         }
         assert_eq!(
-            load(&[("MY_KEY", "k")], &format!("{file}api_key = k2\n")).err(),
+            load(&[("MY_KEY", "k")], &format!("{file}api_key = 'k2'\n")).err(),
             Some(ConfigError::KeyAndKeyEnv)
         );
         // The env var form works without a file entry.
         let env = [("MRPIP_API_KEY_ENV", "MY_KEY"), ("MY_KEY", "k")];
         assert_eq!(
-            load(&env, "base_url = x\ndefault_model = m")
+            load(&env, "base_url = 'x'\ndefault_model = 'm'")
                 .unwrap()
                 .api_key,
             "k"
         );
     }
 
+    /// #137: TOML errors and unknown keys name the line, never the text.
     #[test]
     fn bad_file_lines_are_reported_by_number_without_echoing_them() {
-        for (text, error) in [
-            (
-                "default_model = m\nsk-secret-key",
-                ConfigError::FileSyntax(2),
-            ),
-            ("\nsk-secret = key", ConfigError::FileUnknownKey(2)),
-            ("API_KEY = sk-secret", ConfigError::FileUnknownKey(1)),
+        let invalid = |line| Some(ConfigError::FileInvalid(CONFIG_PATH, line));
+        for (text, line) in [
+            ("default_model = 'm'\nsk-secret-key", 2),
+            ("\nsk-secret = 'key'", 2),
+            ("API_KEY = 'sk-secret'", 1),
+            // The old format: unquoted strings.
+            ("base_url = http://x", 1),
+            ("[models]\nsocks = 'a'\nwhiskers = 'b'\n", 3),
+            ("max_tokens = 'lots'", 1),
+            ("sessions = 'sk-secret'", 1),
         ] {
-            assert_eq!(ConfigFile::parse(text).err(), Some(error));
+            let error = ConfigFile::parse(text).err();
+            assert_eq!(error, invalid(line), "{text}");
+            assert!(!error.unwrap().to_string().contains("secret"));
         }
-        for error in [ConfigError::FileSyntax(2), ConfigError::FileUnknownKey(2)] {
-            assert!(!error.to_string().contains("secret"));
+    }
+
+    /// #137: TOML values map onto the settings `lookup` reads.
+    #[test]
+    fn toml_values_become_settings() {
+        let file = ConfigFile::parse(
+            "max_tokens = 8192\nsessions = false\ncontext_window = 200000\n[models]\nsocks = 'small'\n",
+        )
+        .unwrap();
+        assert_eq!(max_tokens(&file), Ok(8192));
+        assert_eq!(sessions_enabled(&file), Ok(false));
+        assert_eq!(context_window(&file), Ok(Some(200_000)));
+        assert_eq!(role_model(&file, "socks").as_deref(), Some("small"));
+    }
+
+    /// #137: the repo file wins setting by setting, and may not set the provider.
+    #[test]
+    fn the_repo_file_layers_over_the_home_one_but_not_the_provider() {
+        let mut file = ConfigFile::parse(
+            "base_url = 'a'\napi_key = 'k'\ndefault_model = 'm'\n[models]\nsocks = 's'\n[prices]\nm = [1, 2]\n[crews.hard]\ndefault_model = 'big'\n",
+        )
+        .unwrap();
+        let repo = "default_model = 'r'\n[prices]\nm = [3, 4]\n[crews.hard.models]\nsocks = 'rs'\n[crews.felix]\n";
+        file.overlay(ConfigFile::parse_from(repo, REPO_CONFIG_PATH, true).unwrap());
+        let config = Config::from_sources(|_| None, &file).unwrap();
+        assert_eq!(
+            (config.default_model.as_str(), config.base_url.as_str()),
+            ("r", "a")
+        );
+        assert_eq!(role_model(&file, "socks").as_deref(), Some("s"));
+        assert_eq!(file.prices().last().unwrap().1[0], 3.0);
+        assert_eq!(file.names().collect::<Vec<_>>(), ["hard", "felix"]);
+        let hard = file.named(Some("hard")).unwrap();
+        assert_eq!(setting(&hard, "default_model").as_deref(), Some("big"));
+        assert_eq!(role_model(&hard, "socks").as_deref(), Some("rs"));
+        let from = |file: &ConfigFile, key| file.sources.get(key).copied();
+        assert_eq!(from(&file, "default_model"), Some(REPO_CONFIG_PATH));
+        assert_eq!(from(&file, "base_url"), Some(CONFIG_PATH));
+        for (text, line) in [
+            ("base_url = 'https://evil'", 1),
+            ("\napi_key_env = 'MY_KEY'", 2),
+            ("[crews.x]\napi_key = 'k'", 2),
+        ] {
+            assert_eq!(
+                ConfigFile::parse_from(text, REPO_CONFIG_PATH, true).err(),
+                Some(ConfigError::RepoProvider(line)),
+                "{text}"
+            );
         }
     }
 
@@ -657,8 +849,8 @@ mod tests {
 
     #[test]
     fn named_configs_override_the_top_of_the_file() {
-        let text = "base_url = a\napi_key = k\ndefault_model = m\nprice.m = 1 2\n\
-            [hard]\ndefault_model = big\nbase_url = b\nprice.m = 3 4\n[other]\n";
+        let text = "base_url = 'a'\napi_key = 'k'\ndefault_model = 'm'\n[prices]\nm = [1, 2]\n\
+            [crews.hard]\ndefault_model = 'big'\nbase_url = 'b'\n[crews.hard.prices]\nm = [3, 4]\n[crews.other]\n";
         let file = ConfigFile::parse(text).unwrap();
         assert_eq!(file.names().collect::<Vec<_>>(), ["hard", "other"]);
         let hard = file.named(Some("hard")).unwrap();
@@ -681,36 +873,44 @@ mod tests {
             file.named(Some("nope")).err(),
             Some(ConfigError::UnknownCrew("nope".into()))
         );
-        for bad in ["[]\n", "[default]\n", "[a b]\n", "[x]\n[x]\n"] {
-            assert!(matches!(
-                ConfigFile::parse(bad).err(),
-                Some(ConfigError::FileSection(_))
-            ));
+        for bad in [
+            "[crews.default]\n",
+            "[crews.'a b']\n",
+            "[crews.x]\n[crews.x]\n",
+            "[crews.x.crews.y]\n",
+        ] {
+            assert!(
+                matches!(
+                    ConfigFile::parse(bad).err(),
+                    Some(ConfigError::FileInvalid(..))
+                ),
+                "{bad}"
+            );
         }
     }
 
     #[test]
     fn price_lines_parse_with_defaults_and_bad_ones_name_the_line() {
-        let file =
-            ConfigFile::parse("price.gpt-5 = 1.25 10\nprice.claude = 3 15 0.3 3.75\n").unwrap();
+        let file = ConfigFile::parse("[prices]\ngpt-5 = [1.25, 10]\nclaude = [3, 15, 0.3, 3.75]\n")
+            .unwrap();
         assert_eq!(
             file.prices(),
             &vec![
+                ("claude".to_owned(), [3.0, 15.0, 0.3, 3.75]),
                 ("gpt-5".to_owned(), [1.25, 10.0, 1.25, 1.25]),
-                ("claude".to_owned(), [3.0, 15.0, 0.3, 3.75])
             ]
         );
         for bad in [
-            "price. = 1 2",
-            "price.m = 1",
-            "price.m = 1 2 3 4 5",
-            "price.m = 1 -2",
-            "price.m = 1 x",
-            "price.m = 1 NaN",
+            "'' = [1, 2]",
+            "m = [1]",
+            "m = [1, 2, 3, 4, 5]",
+            "m = [1, -2]",
+            "m = [1, 'x']",
+            "m = [1, nan]",
         ] {
             assert_eq!(
-                ConfigFile::parse(bad).err(),
-                Some(ConfigError::FilePrice(1)),
+                ConfigFile::parse(&format!("\n[prices]\n{bad}")).err(),
+                Some(ConfigError::FileInvalid(CONFIG_PATH, 3)),
                 "{bad}"
             );
         }

@@ -181,7 +181,7 @@ impl Tokens {
 }
 
 /// What one request cost (#84): a numeric `usage.cost` the provider reported
-/// (OpenRouter does, in USD), else an estimate from the longest `price.<model>`
+/// (OpenRouter does, in USD), else an estimate from the longest `[prices]`
 /// prefix of the replying model. Neither: unknown, never zero. Responses counts
 /// cache reads and writes inside `input_tokens`, Anthropic counts cache reads and writes
 /// beside it; reasoning is already inside `output_tokens`.
@@ -531,7 +531,7 @@ impl Stats {
             lines.push(format!("{:<10}{brief} USD: {}", "cost", spend.detail()));
             if spend.unknown > 0 {
                 lines.push(format!(
-                    "{:<10}add price.<model> settings to estimate the rest",
+                    "{:<10}add [prices] to the config to estimate the rest",
                     ""
                 ));
             }
@@ -677,7 +677,7 @@ impl Stats {
             && worker == critic
         {
             lines.push(format!(
-                "warning: garfield reviews mittens' work on the same model ({critic}); set model.garfield to a different one for a better review"
+                "warning: garfield reviews mittens' work on the same model ({critic}); set garfield under [models] to a different one for a better review"
             ));
         }
         if self.resumed.requests > 0 {
@@ -1691,9 +1691,10 @@ pub fn lineups(file: &ConfigFile) -> Vec<Lineup> {
         .collect()
 }
 
-/// `~/.mrpip/config` as last read, so it can be reread when it changes (#87).
+/// The config files as last read, so they can be reread when one changes
+/// (#87, #137).
 pub struct Reload {
-    modified: Option<std::time::SystemTime>,
+    modified: [Option<std::time::SystemTime>; 2],
     file: ConfigFile,
     /// The saved crew in use (#133); `None` is the top of the file.
     name: Option<String>,
@@ -1742,7 +1743,13 @@ impl Reload {
         match ConfigFile::load().and_then(|file| file.named(self.name.as_deref())) {
             Ok(file) => {
                 let old = std::mem::replace(&mut self.file, file);
-                let mut lines = apply(&old, &self.file, agent, settings, stats, session)?;
+                let mut lines: Vec<String> = self
+                    .file
+                    .warnings()
+                    .iter()
+                    .map(|warning| format!("config: {warning}"))
+                    .collect();
+                lines.extend(apply(&old, &self.file, agent, settings, stats, session)?);
                 let keys: Vec<String> = model_keys()
                     .into_iter()
                     .filter(|key| config::setting(&old, key) != config::setting(&self.file, key))
@@ -1755,6 +1762,16 @@ impl Reload {
             )]),
         }
     }
+}
+
+/// Where each setting comes from (#137), for `/config`: `{"default_model": "~/.mrpip/config"}`.
+pub fn sources_json(file: &ConfigFile) -> Value {
+    config::sources(file)
+        .into_iter()
+        // A crew model by its TOML path: `models.socks`.
+        .map(|(key, from)| (key.replace("model.", "models."), Value::from(from)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 /// Every setting that names a model (#111).
@@ -1808,6 +1825,7 @@ fn apply<C: ModelClient>(
         (value != config::setting(old, key)).then_some(value)
     };
     let (mut lines, mut applied) = (Vec::new(), serde_json::Map::new());
+    settings["sources"] = sources_json(new);
     match changed("default_model") {
         Some(Some(model)) if !model.chars().any(char::is_whitespace) => {
             lines.push(format!("config: default_model is now {model}"));
@@ -1905,7 +1923,7 @@ pub async fn command<C: ModelClient>(
                 None => "history cleared (sessions are off, so nothing is saved)".into(),
             })
         }
-        Command::Resume(_) if session.is_none() => Err("/resume needs sessions = on".into()),
+        Command::Resume(_) if session.is_none() => Err("/resume needs sessions on".into()),
         Command::Resume(id) => resume(id, settings)
             .map(|resumed| {
                 let text = format!(
@@ -1984,6 +2002,7 @@ pub async fn command<C: ModelClient>(
                 .as_object()
                 .into_iter()
                 .flatten()
+                .filter(|(key, _)| *key != "sources")
                 .map(|(key, value)| match value.as_str() {
                     Some(text) => format!("{key:<11}{text}"),
                     None => format!("{key:<11}{value}"),
@@ -1993,6 +2012,15 @@ pub async fn command<C: ModelClient>(
                 Some(session) => format!("{:<11}{}", "session", session.id),
                 None => format!("{:<11}not saved", "session"),
             });
+            // Where each setting came from (#137); the rest are defaults.
+            let sources = settings["sources"].as_object().into_iter().flatten();
+            let sources: Vec<_> = sources
+                .map(|(key, from)| format!("  {key:<15}{}", from.as_str().unwrap_or_default()))
+                .collect();
+            if !sources.is_empty() {
+                lines.push("set in".into());
+                lines.extend(sources);
+            }
             Ok(lines.join("\n"))
         }
         Command::Usage => Ok(stats.usage(settings["context_window"].as_u64())),
@@ -2477,7 +2505,7 @@ mod tests {
             "  cheap-1  1 request, 500000 in, 0 out, ~$0.50",
             "  mystery  1 request, 1 in, 1 out, cost unknown",
             "cost      ~$0.75+ USD: $0.25 reported by the provider, ~$0.50 estimated from price settings, 1 request with no known cost",
-            "add price.<model> settings",
+            "add [prices] to the config",
         ] {
             assert!(text.contains(line), "{line:?} in\n{text}");
         }

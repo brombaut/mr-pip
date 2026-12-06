@@ -101,7 +101,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   | `/resume [id\|last]` | switch to a saved session, with the same checks as `--resume` |
   | `/sessions` | list the 10 newest saved sessions with their first message (`*` marks the current one) |
   | `/model [id]` | show the model and the provider's model list (`*` marks the current one), or switch it from the next request on. The list comes from `GET {base_url}/models` each time; it's what the provider offers, not necessarily what your account can use (Zen lists models that answer 403 when your workspace hasn't enabled them). If the provider has no list, you get the model and a note. `/model <id>` doesn't check the ID against the list (model settings are checked at startup: see [setup](setup.md#model-ids-are-checked-at-startup-111)). |
-  | `/config` | show the active settings and session id; the key is never among them |
+  | `/config` | show the active settings and session id, then where each setting came from: `~/.mrpip/config`, the repo's `.mrpip/config` or `env MRPIP_…` (#137); the key is never among them |
   | `/usage` | this session's turns, requests and tokens in and out (cached and reasoning when the provider reports them), the largest and latest request, a line per model, and tokens from resumed history; each model's cost and the session's in USD, split into provider-reported and estimated amounts (see [session cost](#session-cost-84)) |
   | `/context` | what fills the context window, by source: the system prompt (with the environment and git status), each tool's definition, each loaded instruction file by path, the skills listing, the conversation (a `/compact` summary counts here) and, with `context_window` set, what is free; each as a token count and a share of the window (or of the total without one). Counts are estimates at 4 characters a token; the latest request's reported input tokens are shown to check them against (#110) |
   | `/crew` | a row per member (`pip`, then the crew): what it does in a few words (#118), its model (`same as Pip` without a `model.<name>` setting), its tools (`read+write` with `bash` or `edit_file`, else `read-only` or `none`), and this session's delegations, requests, input, cached and output tokens and cost, priced like `/usage` (#105). `pip`'s row includes `/compact`. Requests from before a resume are not split by member. A warning follows when Garfield is on the same model as Mittens (#114) |
@@ -145,7 +145,7 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   compaction (`/compact` or automatic) or a new session.
 - **`/compact`** (#46) makes one inference request with the current history and
   a summary prompt, on the session's model (#134) and the current output budget.
-  Compaction is a chat feature, not a crew member, so it has no `model.<role>`. A complete,
+  Compaction is a chat feature, not a crew member, so it has no `[models]` entry. A complete,
   nonempty text reply replaces history with a note and the summary; system and
   project instructions stay unchanged. Tool calls are not executed during
   compaction. Empty history, API errors, cancellation, invalid replies and
@@ -286,7 +286,7 @@ its running total between tool calls and at approval prompts, before any reply
 | Shown | Meaning |
 |---|---|
 | `$0.23` | every request's cost was reported by the provider |
-| `~$0.23` | some or all of it is estimated from your `price.<model>` settings |
+| `~$0.23` | some or all of it is estimated from your `[prices]` settings |
 | `$0.23+` | some requests have no known cost, so the real total is higher |
 | `cost unknown` | no request has a known cost; nothing is assumed to be free |
 
@@ -295,7 +295,7 @@ its running total between tool calls and at approval prompts, before any reply
 - **Provider-reported** (exact): a numeric `usage.cost` in a reply, as
   OpenRouter sends, is used as is. It is never recomputed from token rates.
 - **Estimated**: otherwise, the reply's model id is matched against the
-  `price.<model>` settings ([setup](setup.md)), longest prefix first. Fresh
+  `[prices]` settings ([setup](setup.md)), longest prefix first. Fresh
   input, cached input (Responses `input_tokens_details.cached_tokens`, Anthropic
   `cache_read_input_tokens`), cache writes (`cache_creation_input_tokens`) and
   output are priced separately. Reasoning tokens are already in the output
@@ -328,13 +328,13 @@ or loaded project instructions; resume uses the instructions loaded at startup.
 The configured API key and auth headers are not included in log metadata (a test
 checks this), but secrets present in messages or tool data are not filtered.
 The folder is created `0700` and each file `0600`; mrpip refuses to use a sessions folder other users can access. Set
-`sessions = off` (or `MRPIP_SESSIONS=off`) to save nothing.
+`sessions = false` (or `MRPIP_SESSIONS=off`) to save nothing.
 
 Every line has `ts` (Unix milliseconds) and `type`:
 
 | `type` | Fields |
 |---|---|
-| `session_start`, `resume`, `switch` | `switch` is a change of [saved crew](setup.md#saved-crews-133) (#133). `version`, `crew` (the saved crew, `null` for the top of the file), `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`) |
+| `session_start`, `resume`, `switch` | `switch` is a change of [saved crew](setup.md#saved-crews-133) (#133). `version`, `crew` (the saved crew, `null` for the top of the file), `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`), `sources` (where each setting came from, #137) |
 | `user` | `text` |
 | `request` | `history_items` (pair with the next `response` for latency) |
 | `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items; `cost`: `{"usd", "exact"}` for that request, or `null` when unknown |
