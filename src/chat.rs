@@ -2015,7 +2015,7 @@ pub async fn command<C: ModelClient>(
             // Where each setting came from (#137); the rest are defaults.
             let sources = settings["sources"].as_object().into_iter().flatten();
             let sources: Vec<_> = sources
-                .map(|(key, from)| format!("  {key:<15}{}", from.as_str().unwrap_or_default()))
+                .map(|(key, from)| format!("  {key:<17}{}", from.as_str().unwrap_or_default()))
                 .collect();
             if !sources.is_empty() {
                 lines.push("set in".into());
