@@ -182,6 +182,19 @@ default_model = "gpt-5.5"
 - A switch is checked first, the same way startup is. It is refused if the crew's
   settings are broken or use the other `api`, since history belongs to one API: start
   that one with `mrpip --crew <name>` instead. `sessions` is fixed for the run.
+- `/savecrew <name>` saves the crew in use as `[crews.<name>]` (#139), so you
+  don't copy settings by hand: start from a crew, `/model` to what you want, then
+  save. It writes `default_model` (the model in use now, a `/model` choice
+  included), `models` and `apis` as the crew has them, and `api`, `base_url` and
+  `api_key_env` where they differ from the top of the file. Never a key: a crew's
+  own `api_key` is left out, with a note to use `api_key_env`. It goes in
+  `~/.mrpip/config` (created 0600 if missing); `/savecrew <name> repo` writes the
+  repo's `.mrpip/config` instead, without the provider settings, which a repo
+  file can't hold (#137), and says which it left out. A name already in use is
+  refused unless you add `overwrite`, which replaces that crew's tables in the
+  file you save to. `default` and the built-in names (`pip`, `socks`, `mittens`,
+  `garfield`, `cheshire`) are refused. The block it wrote and the file are
+  printed; `/crews` lists it at once and `/crew <name>` picks it.
 - `--crew <name>` starts with a crew. `--resume` (and `/resume`) come back with
   the crew the session last used, unless `--crew` names another.
 - `MRPIP_*` env vars still win over every crew, so `MRPIP_MODEL` pins the model

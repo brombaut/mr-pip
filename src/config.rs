@@ -479,6 +479,113 @@ fn repo_path() -> Option<PathBuf> {
     Some(root.join(REPO_CONFIG_PATH))
 }
 
+/// A `[crews.<name>]` table (#139): `settings` as `key = "value"` lines, then
+/// `models` and `apis` as inline tables. Values are JSON strings, which TOML
+/// reads as the same basic strings.
+pub fn crew_block(
+    name: &str,
+    settings: &[(&str, String)],
+    models: &[(&str, String)],
+    apis: &[(&str, String)],
+) -> String {
+    let quote = |value: &String| serde_json::to_string(value).expect("a string is JSON");
+    let mut block = format!("[crews.{name}]\n");
+    for (key, value) in settings {
+        block += &format!("{key} = {}\n", quote(value));
+    }
+    for (table, entries) in [("models", models), ("apis", apis)] {
+        if !entries.is_empty() {
+            let entries: Vec<String> = entries
+                .iter()
+                .map(|(key, value)| format!("{key} = {}", quote(value)))
+                .collect();
+            block += &format!("{table} = {{ {} }}\n", entries.join(", "));
+        }
+    }
+    block
+}
+
+/// `text` without crew `name`'s tables (#139): from `[crews.<name>]` or
+/// `[crews.<name>.…]` to the next table that isn't one of its own.
+/// ponytail: header lines only; a crew written as an inline table or with a
+/// quoted name stays. Names `/savecrew` writes are never quoted.
+fn without_crew(text: &str, name: &str) -> String {
+    let (own, sub) = (format!("[crews.{name}]"), format!("[crews.{name}."));
+    let mut inside = false;
+    let mut kept = String::new();
+    for line in text.split_inclusive('\n') {
+        let head = line.trim_start();
+        if head.starts_with('[') {
+            inside = head.starts_with(&own) || head.starts_with(&sub);
+        }
+        if !inside {
+            kept += line;
+        }
+    }
+    kept
+}
+
+/// Saves `block` (from [`crew_block`]) as crew `name` (#139): in the repo's
+/// `.mrpip/config` if `repo`, else `~/.mrpip/config` (created 0600). A crew of
+/// that name in the file is replaced only if `overwrite`. The new text must
+/// load, or nothing is written. The file's label comes back.
+pub fn save_crew(
+    name: &str,
+    block: &str,
+    repo: bool,
+    overwrite: bool,
+) -> Result<&'static str, String> {
+    let valid = name.len() <= 24
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !valid {
+        return Err("a crew name is lowercase letters, digits, - and _, starting with a letter, at most 24 characters".into());
+    }
+    if RESERVED.contains(&name) || name == DEFAULT_CREW {
+        return Err(format!(
+            "`{name}` is taken by Mr. Pip's own crew; pick another name"
+        ));
+    }
+    let (path, label) = match repo {
+        true => (repo_path(), REPO_CONFIG_PATH),
+        false => (home_path(), CONFIG_PATH),
+    };
+    let path = path.ok_or("no place for the config file (HOME is unset)")?;
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return Err(format!("cannot read {label}")),
+    };
+    let kept = without_crew(&text, name);
+    if kept != text && !overwrite {
+        return Err(format!(
+            "{label} already has crew {name}; /savecrew {name}{} overwrite replaces it",
+            if repo { " repo" } else { "" }
+        ));
+    }
+    let mut new = kept.trim_end().to_owned();
+    if !new.is_empty() {
+        new += "\n\n";
+    }
+    new += block;
+    ConfigFile::parse_from(&new, label, repo).map_err(|error| format!("not saved: {error}"))?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|_| format!("cannot create {label}"))?;
+    }
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(new.as_bytes()))
+        .map_err(|_| format!("cannot write {label}"))?;
+    Ok(label)
+}
+
 /// When each file last changed, to reload between turns (#87); `None` for
 /// one that is absent.
 pub fn modified() -> [Option<std::time::SystemTime>; 2] {
@@ -980,6 +1087,32 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// #139: a saved crew's block loads back as that crew; replacing one
+    /// drops its own tables only.
+    #[test]
+    fn a_crew_block_loads_back_and_replacing_drops_only_its_tables() {
+        let block = crew_block(
+            "tabby",
+            &[("default_model", "big \"one\"".into())],
+            &[("socks", "s".into())],
+            &[("pip", "anthropic".into())],
+        );
+        let text = format!("default_model = 'a'\n\n{block}");
+        let file = ConfigFile::parse(&text).unwrap();
+        let tabby = file.named(Some("tabby")).unwrap();
+        assert_eq!(
+            setting(&tabby, "default_model").as_deref(),
+            Some("big \"one\"")
+        );
+        assert_eq!(role_model(&tabby, "socks").as_deref(), Some("s"));
+        assert_eq!(role_api(&tabby, "pip").unwrap(), Some(Api::Anthropic));
+        let text = "x = 1\n[crews.tabby]\na = 1\n[crews.tabby.models]\nb = 2\n[crews.tabbycat]\nc = 3\n[prices]\nd = 4\n";
+        assert_eq!(
+            without_crew(text, "tabby"),
+            "x = 1\n[crews.tabbycat]\nc = 3\n[prices]\nd = 4\n"
+        );
     }
 
     /// #149: `[apis]` sets Mr. Pip's and a member's protocol over `api`, in a

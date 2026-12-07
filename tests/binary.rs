@@ -1198,6 +1198,73 @@ async fn config_edits_apply_between_turns() {
     assert!(log.contains(r#"{"applied":{"prices":true},"ts":"#), "{log}");
 }
 
+/// #139: `/savecrew` saves the crew in use (with a `/model` choice) where
+/// `/crews` lists it at once; a taken or built-in name is refused; overwrite
+/// replaces; a repo save leaves out provider settings and never a key.
+#[tokio::test]
+async fn savecrew_saves_the_crew_in_use_without_keys() {
+    use std::{io::Write, os::unix::fs::PermissionsExt, process::Stdio};
+    let scratch = Scratch::new("http://127.0.0.1:9");
+    let config = scratch.0.join(".mrpip/config");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(
+        &config,
+        "base_url = 'http://127.0.0.1:9'\napi_key = 'key-a'\ndefault_model = 'a'\n\n\
+         [crews.hard]\nbase_url = 'http://127.0.0.1:8'\napi_key = 'key-b'\ndefault_model = 'big'\n\
+         [crews.hard.models]\nsocks = 's'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    let repo = scratch.0.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    let mut child = scratch
+        .command()
+        .current_dir(&repo)
+        .env_remove("MRPIP_MODEL")
+        .env_remove("MRPIP_BASE_URL")
+        .env_remove("MRPIP_API_KEY")
+        .args(["--no-tools", "--crew", "hard"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/model bigger\n/savecrew tabby\n/savecrew tabby\n/savecrew socks\n/crews\n/savecrew tabby repo\n/savecrew tabby repo\n/savecrew tabby repo overwrite\n/exit\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+    let home = fs::read_to_string(&config).unwrap();
+    assert!(
+        home.ends_with(
+            "[crews.tabby]\nbase_url = \"http://127.0.0.1:8\"\ndefault_model = \"bigger\"\nmodels = { socks = \"s\" }\n"
+        ),
+        "{home}"
+    );
+    assert!(!home.contains("key-b\"\n"), "{home}");
+    assert_eq!(home.matches("[crews.tabby]").count(), 1, "{home}");
+    for expected in [
+        "saved crew tabby in ~/.mrpip/config:",
+        "api_key left out: a saved crew never copies a key",
+        "crew tabby already exists; add overwrite",
+        "`socks` is taken by Mr. Pip's own crew",
+        "  tabby    responses  http://127.0.0.1:8",
+        "base_url left out: a repo file can't set it",
+        "saved crew tabby in .mrpip/config:",
+    ] {
+        assert!(errors.contains(expected), "{expected}: {errors}");
+    }
+    let shared = fs::read_to_string(repo.join(".mrpip/config")).unwrap();
+    assert_eq!(
+        shared,
+        "[crews.tabby]\ndefault_model = \"bigger\"\nmodels = { socks = \"s\" }\n"
+    );
+}
+
 /// #133: `/crew <name>` moves the chat to a saved crew's provider, key and
 /// models mid-session, `/crews` lists every crew's models, and `--resume`
 /// comes back on the crew the session last used.

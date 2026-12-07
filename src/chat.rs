@@ -1534,6 +1534,12 @@ pub enum Command<'a> {
     Crew(Option<&'a str>),
     /// `/crews` (#133): every saved crew's models.
     Crews,
+    /// `/savecrew <name> [repo] [overwrite]` (#139): save the crew in use.
+    SaveCrew {
+        name: &'a str,
+        repo: bool,
+        overwrite: bool,
+    },
     Tools,
     Memory,
     /// `/skill` alone: list the skills found.
@@ -1552,6 +1558,8 @@ const HELP: &str = "\
 /crew [name]       show each crew member's job, model, tools, delegations, tokens and cost,
                    or pick a saved crew from the next turn on (default: the top of the config)
 /crews             pick a saved crew from a list showing each member's model
+/savecrew <name> [repo] [overwrite]  save the crew in use (models and all) as a saved crew,
+                   in ~/.mrpip/config, or the repo's .mrpip/config with repo
 /tools             show the tools, their limits and this session's calls
 /memory            browse the instruction files loaded as memory (n: just the notes)
 /skill [name] [task]  browse skills, or send one's instructions with a task
@@ -1562,9 +1570,9 @@ Start a message with // to send one that begins with /.
 Keys: esc stops the work, ctrl+o shows or hides every tool call.";
 
 /// Every command name, aliases too, in `/help` order.
-pub const COMMANDS: [&str; 17] = [
+pub const COMMANDS: [&str; 18] = [
     "help", "new", "clear", "resume", "sessions", "model", "config", "usage", "context", "crew",
-    "crews", "tools", "memory", "skill", "compact", "exit", "quit",
+    "crews", "savecrew", "tools", "memory", "skill", "compact", "exit", "quit",
 ];
 
 /// How many leading characters of `line` are a known `/command` (#81), for the
@@ -1641,6 +1649,25 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
     }
     let mut words = rest.split_whitespace();
     let name = words.next().unwrap_or("");
+    // A name, then `repo` and `overwrite` in any order (#139).
+    if name == "savecrew" {
+        let words: Vec<&str> = words.collect();
+        let flags = words.get(1..).unwrap_or_default();
+        return match words.first() {
+            Some(crew)
+                if flags
+                    .iter()
+                    .all(|flag| matches!(*flag, "repo" | "overwrite")) =>
+            {
+                Line::Command(Command::SaveCrew {
+                    name: crew,
+                    repo: flags.contains(&"repo"),
+                    overwrite: flags.contains(&"overwrite"),
+                })
+            }
+            _ => Line::Invalid("usage: /savecrew <name> [repo] [overwrite]".into()),
+        };
+    }
     let (arg, extra) = (words.next(), words.next());
     let command = match (name, arg) {
         _ if extra.is_some() => None,
@@ -1691,6 +1718,68 @@ pub fn switchable(name: Option<&str>, settings: &Value) -> Result<ConfigFile, St
         ));
     }
     Ok(file)
+}
+
+/// `/savecrew` (#139): the crew in use, as it is now (a `/model` choice
+/// included), saved as `[crews.<name>]`. Models and protocols always; the
+/// provider settings only where they differ from the top of the file, and
+/// never into a repo file. Never a key: `api_key` is left out, and said so.
+fn save_crew<C: ModelClient>(
+    agent: &Agent<C>,
+    settings: &Value,
+    name: &str,
+    repo: bool,
+    overwrite: bool,
+) -> Result<String, String> {
+    let loaded = ConfigFile::load().map_err(|error| error.to_string())?;
+    if !overwrite && loaded.names().any(|crew| crew == name) {
+        return Err(format!(
+            "crew {name} already exists; add overwrite to replace it, or pick another name"
+        ));
+    }
+    let active = loaded
+        .named(settings["crew"].as_str())
+        .map_err(|error| error.to_string())?;
+    let top = loaded.named(None).map_err(|error| error.to_string())?;
+    let differs = |key: &str| {
+        let value = config::setting(&active, key);
+        (value != config::setting(&top, key))
+            .then_some(value)
+            .flatten()
+    };
+    let (mut written, mut notes) = (Vec::new(), Vec::new());
+    for key in ["api", "base_url", "api_key_env"] {
+        match (differs(key), repo) {
+            (Some(value), false) => written.push((key, value)),
+            (Some(_), true) => notes.push(format!(
+                "{key} left out: a repo file can't set it (#137); it follows ~/.mrpip/config"
+            )),
+            (None, _) => {}
+        }
+    }
+    if differs("api_key").is_some() {
+        notes.push("api_key left out: a saved crew never copies a key; give it api_key_env".into());
+    }
+    written.push(("default_model", agent.model().to_owned()));
+    // The members' models and protocols are the config's: only Mr. Pip's
+    // model changes with `/model`.
+    let models: Vec<(&str, String)> = ROLES
+        .iter()
+        .filter_map(|role| Some((*role, config::role_model(&active, role)?)))
+        .collect();
+    let apis: Vec<(&str, String)> = std::iter::once("pip")
+        .chain(ROLES)
+        .filter_map(|role| {
+            let api = config::role_api(&active, role).ok().flatten()?;
+            Some((role, api_name(api).to_owned()))
+        })
+        .collect();
+    let block = config::crew_block(name, &written, &models, &apis);
+    let label = config::save_crew(name, &block, repo, overwrite)?;
+    let notes: String = notes.iter().map(|note| format!("{note}\n")).collect();
+    Ok(format!(
+        "saved crew {name} in {label}:\n{block}{notes}/crew {name} picks it; /crews lists it"
+    ))
 }
 
 /// Each saved crew with the provider and the model each crew member would
@@ -2145,6 +2234,11 @@ pub async fn command<C: ModelClient>(
         Command::Crews => ConfigFile::load()
             .map(|file| crews(&file, settings["crew"].as_str()))
             .map_err(|error| error.to_string()),
+        Command::SaveCrew {
+            name,
+            repo,
+            overwrite,
+        } => save_crew(agent, settings, name, repo, overwrite),
         Command::Tools => Ok(stats.tools(agent, settings)),
         Command::Skills => Ok(match settings["workspace"].as_str() {
             Some(workspace) => crate::skills::listing(
