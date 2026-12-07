@@ -376,7 +376,12 @@ under the active goal while they work:
 ```
 
 The last 3 finished goals stay, checked off; older ones are hidden. He doesn't
-ask you to confirm the list. If it's wrong, tell him, pressing **Esc** first to
+ask you to confirm the list. When different readings of a request would lead to
+different goals, he asks first (#131): numbered questions, each with the answer
+he recommends (reply `yes` to take it), in up to two rounds, then sets the goals.
+Facts he can look up himself or with Socks; he asks only for your decisions. Say
+"just start" to skip the rest, or ask him to question you first. It is prompt
+wording, not a tool. If it's wrong, tell him, pressing **Esc** first to
 stop him (see [Esc](chat.md)).
 
 The list lasts for the session. It is kept outside history, so Esc and
