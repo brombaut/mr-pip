@@ -162,7 +162,14 @@ An approved command runs as `bash -c` in the workspace with stdin closed and
 own process group, with a 300-second timeout. stdout and stderr each keep
 their first 4 KiB and last 12 KiB, cut at line breaks where possible, with
 `[... N bytes omitted ...]` between them and `stdout_truncated` or
-`stderr_truncated` set (#122). The model gets `exit_code`, `signal`,
+`stderr_truncated` set (#122). A cut stream is also saved whole, up to 4 MiB,
+in the workspace at `.mrpip/output/bash-<ms>-stdout.txt` (or `-stderr.txt`),
+and the result names it as `stdout_file` or `stderr_file` (#143), so the model
+can `code_search` or `read_file` the middle instead of running the command
+again. The directory holds a `.gitignore` of `*`, so git ignores it, and keeps
+the newest 20 files. It is created beneath the workspace without following
+symlinks; if it can't be written, the result just has no path. Short output
+writes nothing. The model gets `exit_code`, `signal`,
 `stdout` and `stderr` separately: exit 0 is `success`, anything else is `failed`
 (a missing exit code is never reported as 0). On timeout or Ctrl-C the whole
 process group is killed and reaped, and the result is `interrupted` with
