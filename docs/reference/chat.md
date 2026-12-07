@@ -131,7 +131,16 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   produce a warning. Higher budgets do not extend either client's 120-second
   request timeout and can increase latency/cost; large non-streaming outputs are
   not validated.
-- API failures return to the prompt without automatic retry. Text-only turns enter
+- A request that got no answer is sent again (#142): a 429, a 5xx, or a
+  connection that failed or timed out. Up to 4 retries, waiting about 1s, 2s,
+  4s and 8s, or the server's `Retry-After` (in seconds, at most 60). The
+  spinner says `rate limited · retrying` (or `API error · retrying`), `-v`
+  prints each wait, and the session log has a `retry` line. Esc during the
+  wait ends the turn at once. A 400 or other 4xx, a malformed reply, and a
+  reply that broke off after text had arrived are never retried. Retrying
+  never re-runs a tool: only the request is sent again. Crew runs retry the
+  same way.
+- Other API failures return to the prompt. Text-only turns enter
   history only after a valid reply. Registry-enabled library turns also retain
   completed call/output rounds if later inference fails; replay sends their results
   without re-executing them. A model call with a new ID is a new action, not deduplicated
@@ -337,6 +346,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `session_start`, `resume`, `switch` | `switch` is a change of [saved crew](setup.md#saved-crews-133) (#133). `version`, `crew` (the saved crew, `null` for the top of the file), `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`), `sources` (where each setting came from, #137) |
 | `user` | `text` |
 | `request` | `history_items` (pair with the next `response` for latency) |
+| `retry` | `attempt` (1–4), `wait_ms`, `error`: the failed request is sent again after the wait (#142) |
 | `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items; `cost`: `{"usd", "exact"}` for that request, or `null` when unknown |
 | `assistant_text` | `text` shown between tool rounds |
 | `tool_call` | `name`, `call_id`, `arguments` (raw JSON string) |
@@ -348,7 +358,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `compact` | `items`: the complete replacement history after successful `/compact` |
 | `transcript` | `items`: a crew member's whole history when its delegation ends (#76) |
 
-`request`, `response`, `assistant_text`, `tool_call`, `tool_result` and `transcript` lines also carry `agent`: `mrpip` or a crew member's name (#76).
+`request`, `retry`, `response`, `assistant_text`, `tool_call`, `tool_result` and `transcript` lines also carry `agent`: `mrpip` or a crew member's name (#76).
 
 `mrpip --resume <id>` (or `--resume last`) appends to the same file and replays
 each `turn`'s committed `items` as history. A `compact` event replaces the

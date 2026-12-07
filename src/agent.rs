@@ -92,6 +92,13 @@ pub enum AgentEvent<'a> {
     Request(usize),
     /// A received reply, before validation.
     Response(&'a Response),
+    /// The request failed in a way worth trying again (#142): retry
+    /// `attempt` of `api::RETRIES` goes out after `wait`.
+    Retry {
+        attempt: u32,
+        wait: std::time::Duration,
+        error: &'a str,
+    },
     Tool(ToolEvent<'a>),
     /// Something a crew member did during a delegation (#76): its name and
     /// the event. Consumers tag or nest it; it never changes the main history.
@@ -340,7 +347,7 @@ impl<C: ModelClient> Agent<C> {
 
     /// Stage inference; commit only valid text or complete call/output rounds.
     /// Cancel using the token and AWAIT this future: dropping active handlers
-    /// cannot finalize side effects/history. No automatic retry or tool replay.
+    /// cannot finalize side effects/history. Only an unanswered request is retried (#142); no tool replay.
     pub async fn send_message_with_cancellation(
         &mut self,
         text: impl Into<String>,
@@ -412,7 +419,9 @@ fn is_summary_note(item: &Item, note: &str) -> bool {
         .is_some_and(|text| text.starts_with(note))
 }
 
-/// One inference request; only it is dropped on cancellation.
+/// One inference request; only it is dropped on cancellation. A request
+/// never answered (429, 5xx, a failed connection) is sent again after a wait
+/// (#142), unless part of a reply already arrived. Esc ends the wait at once.
 async fn infer<C: ModelClient>(
     client: &C,
     registry: Option<&ToolRegistry>,
@@ -420,16 +429,41 @@ async fn infer<C: ModelClient>(
     cancellation: &Cancellation,
     events: &mut dyn FnMut(AgentEvent<'_>),
 ) -> Result<Response, ApiError> {
-    let mut delta = |delta: Delta<'_>| {
-        events(match delta {
-            Delta::Text(text) => AgentEvent::TextDelta(text),
-            Delta::Unseen(chars) => AgentEvent::UnseenDelta(chars),
-        })
-    };
-    tokio::select! {
-        biased;
-        _ = cancellation.cancelled() => Err(ApiError::Cancelled),
-        reply = client.stream(pending, registry, &mut delta) => reply,
+    let mut attempt = 0;
+    loop {
+        let mut streamed = false;
+        let reply = {
+            let mut delta = |delta: Delta<'_>| {
+                streamed = true;
+                events(match delta {
+                    Delta::Text(text) => AgentEvent::TextDelta(text),
+                    Delta::Unseen(chars) => AgentEvent::UnseenDelta(chars),
+                })
+            };
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => Err(ApiError::Cancelled),
+                reply = client.stream(pending, registry, &mut delta) => reply,
+            }
+        };
+        attempt += 1;
+        let wait = match &reply {
+            Err(error) if !streamed && attempt <= crate::api::RETRIES => error.retry_wait(attempt),
+            _ => None,
+        };
+        let (Some(wait), Err(error)) = (wait, &reply) else {
+            return reply;
+        };
+        events(AgentEvent::Retry {
+            attempt,
+            wait,
+            error: &error.to_string(),
+        });
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(ApiError::Cancelled),
+            _ = tokio::time::sleep(wait) => {}
+        }
     }
 }
 
@@ -1144,6 +1178,97 @@ mod crew_tests {
         let (names, description) = delegate(&agent);
         assert_eq!(names, json!(["socks"]));
         assert!(!description.contains("felix"));
+    }
+
+    /// Fails `model`'s first request with a 503, then answers as `C` (#142).
+    struct Flaky<C>(C, &'static str, std::cell::Cell<bool>);
+    impl<C: ModelClient> Flaky<C> {
+        fn first(&self, request: &Request) -> Result<(), ApiError> {
+            if request.model != self.1 || self.2.replace(true) {
+                return Ok(());
+            }
+            Err(ApiError::Http {
+                status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                request_id: None,
+                error_type: None,
+                message: "overloaded".into(),
+                retry_after: Some(std::time::Duration::ZERO),
+            })
+        }
+    }
+    impl<C: ModelClient> ModelClient for Flaky<C> {
+        async fn create(&self, request: &Request) -> Result<Response, ApiError> {
+            self.first(request)?;
+            self.0.create(request).await
+        }
+        async fn create_with_tools(
+            &self,
+            request: &Request,
+            registry: &ToolRegistry,
+        ) -> Result<Response, ApiError> {
+            self.first(request)?;
+            self.0.create_with_tools(request, registry).await
+        }
+    }
+
+    /// #142: a crew member's 503 is retried inside its run, named in the event.
+    #[tokio::test]
+    async fn a_crew_run_survives_a_server_error() {
+        let scripted = Scripted(
+            |request: &Request| {
+                reply(match (request.model.as_str(), request.input.len()) {
+                    ("main", 1) => json!([call(
+                        "a",
+                        "delegate",
+                        json!({"agent":"socks", "goal":"g", "context":"c", "done":"d", "report":"r"})
+                    )]),
+                    ("main", _) => text("all done"),
+                    _ => text("found it"),
+                })
+            },
+            RefCell::new(Vec::new()),
+        );
+        let mut agent = Agent::new(
+            Flaky(scripted, "socks-model", Default::default()),
+            "main",
+            256,
+        );
+        agent.tools = Some((
+            registry(&["delegate"]),
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        agent.set_crew(vec![Role {
+            name: "socks",
+            instructions: "socks rules".into(),
+            model: Some("socks-model".into()),
+            registry: None,
+            custom: None,
+        }]);
+        let mut retries = Vec::new();
+        let reply = agent
+            .send_message_with_events("go", Cancellation::default(), &mut |event| {
+                if let AgentEvent::Crew(name, AgentEvent::Retry { attempt, error, .. }) = event {
+                    retries.push(format!("{name} {attempt} {error}"));
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(output_text(&reply.output).collect::<String>(), "all done");
+        assert_eq!(retries.len(), 1, "{retries:?}");
+        assert!(
+            retries[0].starts_with("socks#1 1 model API HTTP 503"),
+            "{retries:?}"
+        );
+        assert!(
+            agent.history()[2]["output"]
+                .as_str()
+                .unwrap()
+                .contains("found it")
+        );
     }
 
     /// A brief with an empty field is refused; a full one runs socks on its own

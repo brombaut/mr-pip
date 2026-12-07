@@ -836,6 +836,15 @@ pub(crate) fn display_event(
             | AgentEvent::TextDelta(_)
             | AgentEvent::UnseenDelta(_) => None,
             AgentEvent::Request(items) => Some(format!("api request ({items} history items)")),
+            AgentEvent::Retry {
+                attempt,
+                wait,
+                error,
+            } => Some(format!(
+                "api retry {attempt}/{} in {}s: {error}",
+                crate::api::RETRIES,
+                wait.as_secs()
+            )),
             AgentEvent::Response(reply) => Some(format!(
                 "api response (status={}, input_tokens={}, output_tokens={}, items={})",
                 reply.status,
@@ -878,6 +887,7 @@ pub(crate) fn display_event(
     match event {
         // The terminal draws deltas itself, through a `ReplyStream`.
         AgentEvent::Request(_)
+        | AgentEvent::Retry { .. }
         | AgentEvent::Response(_)
         | AgentEvent::TextDelta(_)
         | AgentEvent::UnseenDelta(_)

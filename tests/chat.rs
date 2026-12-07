@@ -24,9 +24,10 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
         ),
         (
             vec![user("first"), assistant("one"), user("failed")],
-            429,
+            // A 400 is final; a 429 would be retried (#142).
+            400,
             json!({
-                "type": "error", "error": {"type": "rate_limit_error", "message": "try again later"}
+                "type": "error", "error": {"type": "invalid_request_error", "message": "try again later"}
             }),
         ),
         (
@@ -64,7 +65,7 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
         "You: You: Assistant: one\nYou: You: Assistant: two\nYou: \n"
     );
     let errors = String::from_utf8(errors).unwrap();
-    assert!(errors.contains("429"));
+    assert!(errors.contains("400"));
     assert!(errors.contains("try again later"));
     assert_eq!(errors.lines().count(), 1);
     assert_eq!(

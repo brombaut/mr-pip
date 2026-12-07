@@ -240,6 +240,7 @@ async fn preserves_json_api_error_details_without_retrying() {
                 request_id,
                 error_type,
                 message,
+                ..
             } => {
                 assert_eq!(actual.as_u16(), status);
                 assert_eq!(request_id.as_deref(), Some("req_offline"));
@@ -274,6 +275,7 @@ async fn non_json_failure_reports_status_without_echoing_raw_body() {
             request_id,
             error_type,
             message,
+            ..
         } => {
             assert_eq!(status.as_u16(), 502);
             assert_eq!(request_id, &None);

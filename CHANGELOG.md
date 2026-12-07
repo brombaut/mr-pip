@@ -27,6 +27,7 @@ The first beta. Mr. Pip is a small terminal coding agent for Linux.
 - **Crew:** Mr. Pip coordinates and delegates scouting, commands and changes, plan reviews and second opinions to separate agents, each on its own model if you set one.
 - **Memory and skills:** notes saved to `AGENTS.md`, project instructions in the system prompt, and Agent Skills in `.agents/skills/`.
 - **Any provider:** the OpenAI Responses or Anthropic Messages protocol (Anthropic is text-only for now), `/model` to switch mid-chat, and cost in the status bar (with input and output priced apart from your `price.<model>` settings, #130).
+- **Retries:** a rate limit, server error or dropped connection is retried with backoff (up to 4 times, honouring `Retry-After`); Esc stops the wait (#142).
 - **Sessions:** every chat is saved; `--resume last` or `/resume` picks one up, and `/compact` frees up context.
 - **Terminal UI:** slash commands with Tab and ghost-text completion, a queued next message while a turn runs, Esc to cancel, bracketed paste, and styled Markdown replies.
 - **Install:** prebuilt Linux binaries, `npm i -g mr-pip`, or a `curl | sh` installer. `mrpip --version` prints the version.

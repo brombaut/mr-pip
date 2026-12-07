@@ -138,7 +138,7 @@ impl Endpoint {
         Ok(Self { http, url })
     }
 
-    /// Exactly one POST: no retries. A non-success status becomes `ApiError::Http`.
+    /// Exactly one POST; the agent decides on retries (#142). A non-success status becomes `ApiError::Http`.
     pub(crate) async fn post<T: DeserializeOwned>(
         &self,
         body: &impl Serialize,
@@ -198,6 +198,12 @@ async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ApiEr
         .iter()
         .find_map(|name| response.headers().get(*name)?.to_str().ok())
         .map(str::to_owned);
+    // ponytail: delay-seconds only; an HTTP-date falls back to backoff (#142).
+    let retry_after = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok()?.trim().parse().ok())
+        .map(Duration::from_secs);
     if status.is_success() {
         return Ok(response);
     }
@@ -218,6 +224,7 @@ async fn checked(response: reqwest::Response) -> Result<reqwest::Response, ApiEr
         request_id,
         error_type,
         message,
+        retry_after,
     })
 }
 
@@ -376,6 +383,8 @@ pub enum ApiError {
         request_id: Option<String>,
         error_type: Option<String>,
         message: String,
+        /// The server's `Retry-After`, when it sent one (#142).
+        retry_after: Option<Duration>,
     },
     MalformedResponse(serde_json::Error),
     InvalidResponse(&'static str),
@@ -398,6 +407,7 @@ impl fmt::Display for ApiError {
                 request_id,
                 error_type,
                 message,
+                ..
             } => {
                 write!(f, "model API HTTP {status}")?;
                 if let Some(kind) = error_type {
@@ -415,7 +425,36 @@ impl fmt::Display for ApiError {
     }
 }
 
+/// The most retries of one request, and the longest wait honoured (#142).
+pub const RETRIES: u32 = 4;
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
 impl ApiError {
+    /// How long to wait before retry `attempt` (1-based), or None when this
+    /// failure must not be retried (#142). Only a request never answered is
+    /// retried: 429, 5xx, and a connection that failed or timed out. A 400,
+    /// a bad reply or a refusal is final. Waits 1s, 2s, 4s, 8s unless the
+    /// server said how long, capped at a minute.
+    pub fn retry_wait(&self, attempt: u32) -> Option<Duration> {
+        // ponytail: clock-nanos jitter, up to a quarter second; no RNG crate.
+        let jitter = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |now| now.subsec_nanos() % 250_000_000);
+        let backoff = Duration::from_secs(1 << attempt.saturating_sub(1).min(5))
+            + Duration::from_nanos(jitter.into());
+        match self {
+            Self::Http {
+                status,
+                retry_after,
+                ..
+            } if *status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() => {
+                Some(retry_after.unwrap_or(backoff).min(LONGEST_WAIT))
+            }
+            Self::Transport(error) if !error.is_builder() => Some(backoff),
+            _ => None,
+        }
+    }
+
     /// The provider refused the request as too long for the model (#112).
     /// ponytail: matched on the wording OpenAI, Anthropic and their clones
     /// use; add a phrase when a provider words it differently.
@@ -467,6 +506,7 @@ mod tests {
             request_id: None,
             error_type: kind.map(str::to_owned),
             message: message.into(),
+            retry_after: None,
         };
         let openai = http(
             400,
@@ -489,5 +529,26 @@ mod tests {
         assert!(!http(400, None, "invalid model").is_context_overflow());
         assert!(!http(429, None, "too many tokens per minute").is_context_overflow());
         assert!(!ApiError::OutOfTurns.is_context_overflow());
+    }
+
+    /// #142: 429 and 5xx back off (or wait as told, at most a minute); 400 never retries.
+    #[test]
+    fn only_rate_limits_and_server_errors_are_retried() {
+        let http = |status: u16, retry_after: Option<u64>| ApiError::Http {
+            status: StatusCode::from_u16(status).unwrap(),
+            request_id: None,
+            error_type: None,
+            message: "x".into(),
+            retry_after: retry_after.map(Duration::from_secs),
+        };
+        let secs = |error: &ApiError, attempt| error.retry_wait(attempt).map(|d| d.as_secs());
+        assert_eq!(secs(&http(429, None), 1), Some(1));
+        assert_eq!(secs(&http(503, None), 4), Some(8));
+        assert_eq!(secs(&http(429, Some(7)), 1), Some(7));
+        assert_eq!(secs(&http(429, Some(3600)), 1), Some(60));
+        assert_eq!(secs(&http(400, None), 1), None);
+        assert_eq!(secs(&http(404, None), 1), None);
+        assert_eq!(secs(&ApiError::Cancelled, 1), None);
+        assert_eq!(secs(&ApiError::InvalidResponse("x"), 1), None);
     }
 }

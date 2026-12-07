@@ -167,6 +167,14 @@ impl Session {
                 return Ok(());
             }
             AgentEvent::Request(items) => ("request", json!({"history_items": items})),
+            AgentEvent::Retry {
+                attempt,
+                wait,
+                error,
+            } => (
+                "retry",
+                json!({"attempt": attempt, "wait_ms": wait.as_millis() as u64, "error": error}),
+            ),
             AgentEvent::Response(reply) => ("response", json!({"reply": reply, "cost": cost})),
             AgentEvent::Tool(ToolEvent::Requested(call)) => (
                 "tool_call",

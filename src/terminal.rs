@@ -688,6 +688,15 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 }
                 match &event {
                     AgentEvent::Request(_) => spinner.set((spinner.get().0, "thinking")),
+                    // #142: the wait and the error are in the log and `-v`.
+                    AgentEvent::Retry { error, .. } => spinner.set((
+                        spinner.get().0,
+                        if error.contains("429") {
+                            "rate limited · retrying"
+                        } else {
+                            "API error · retrying"
+                        },
+                    )),
                     AgentEvent::Tool(ToolEvent::Requested(call)) => {
                         spinner.set((spinner.get().0, running_label(&call.name)));
                     }
@@ -1396,6 +1405,7 @@ mod tests {
                 request_id: Some("req\u{1b}[2J".into()),
                 error_type: Some("api_error\u{9b}31m".into()),
                 message: "failure\u{1b}]52;c;payload\u{7}".into(),
+                retry_after: None,
             })),
         ]);
         let mut agent = Agent::new(client, "test", 100);
@@ -1554,6 +1564,7 @@ mod tests {
             request_id: None,
             error_type: Some("invalid_request_error (context_length_exceeded)".into()),
             message: "Your input exceeds the context window of this model.".into(),
+            retry_after: None,
         }))
     }
 

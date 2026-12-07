@@ -360,6 +360,7 @@ async fn maps_structured_http_errors_and_never_echoes_non_json_bodies() {
                 request_id,
                 error_type,
                 message,
+                ..
             } => {
                 assert_eq!(actual.as_u16(), status);
                 assert_eq!(request_id.as_deref(), Some("req_offline"));

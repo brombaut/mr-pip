@@ -118,10 +118,12 @@ async fn api_transport_and_malformed_failures_roll_back_without_retry_or_failed_
         .unwrap_err();
     let failures = [
         ApiError::Http {
-            status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+            // A 400 is final (#142); 429 and 5xx are retried.
+            status: reqwest::StatusCode::BAD_REQUEST,
             request_id: Some("req_failed".into()),
-            error_type: Some("rate_limit_error".into()),
-            message: "try later".into(),
+            error_type: Some("invalid_request_error".into()),
+            message: "bad request".into(),
+            retry_after: None,
         },
         ApiError::Transport(transport),
         ApiError::MalformedResponse(malformed),
@@ -441,4 +443,67 @@ async fn compact_replaces_history_only_with_a_complete_text_summary() {
     assert_eq!(last.len(), history.len() + 1);
     assert_eq!(last[..history.len()], history[..]);
     assert_eq!(last[history.len()], user_message("summarize"));
+}
+
+fn http(status: u16, retry_after: Option<u64>) -> ApiError {
+    ApiError::Http {
+        status: reqwest::StatusCode::from_u16(status).unwrap(),
+        request_id: None,
+        error_type: None,
+        message: "busy".into(),
+        retry_after: retry_after.map(std::time::Duration::from_secs),
+    }
+}
+
+/// #142: a 429 is sent again after the wait the server asked for, and logged
+/// as a retry; the history holds the one answered turn.
+#[tokio::test]
+async fn a_rate_limited_request_is_retried_after_retry_after() {
+    use mr_pip::agent::AgentEvent;
+    use mr_pip::tools::Cancellation;
+    let client = MockClient::new([
+        Outcome::Reply(Err(http(429, Some(0)))),
+        Outcome::Reply(Err(http(502, Some(0)))),
+        reply("answer"),
+    ]);
+    let mut agent = Agent::new(client.clone(), "test-model", 123);
+    let mut retries = Vec::new();
+    agent
+        .send_message_with_events("question", Cancellation::default(), &mut |event| {
+            if let AgentEvent::Retry { attempt, wait, .. } = event {
+                retries.push((attempt, wait.as_secs()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(retries, [(1, 0), (2, 0)]);
+    assert_eq!(client.requests.borrow().len(), 3);
+    assert_eq!(
+        agent.history(),
+        [user_message("question"), assistant("answer")]
+    );
+}
+
+/// #142: Esc during the wait ends the turn at once, with nothing sent again.
+#[tokio::test]
+async fn cancelling_during_a_retry_wait_stops_at_once() {
+    use mr_pip::agent::AgentEvent;
+    use mr_pip::tools::Cancellation;
+    let client = MockClient::new([Outcome::Reply(Err(http(429, Some(60))))]);
+    let mut agent = Agent::new(client.clone(), "test-model", 123);
+    let cancellation = Cancellation::default();
+    let cancel = cancellation.clone();
+    let started = std::time::Instant::now();
+    let error = agent
+        .send_message_with_events("question", cancellation, &mut |event| {
+            if let AgentEvent::Retry { .. } = event {
+                cancel.cancel();
+            }
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ApiError::Cancelled), "{error}");
+    assert!(started.elapsed().as_secs() < 5);
+    assert_eq!(client.requests.borrow().len(), 1);
+    assert!(agent.history().is_empty());
 }

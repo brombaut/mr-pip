@@ -553,7 +553,7 @@ async fn intermediate_text_and_safe_tool_events_are_visible_before_execution_and
                     call("bad", "read_file", "{private-malformed"),
                 ]),
                 if fail_final {
-                    ResponseTemplate::new(500)
+                    ResponseTemplate::new(400)
                         .set_body_json(json!({"error":{"message":"final inference failed"}}))
                 } else {
                     ok(vec![text()])
@@ -716,7 +716,7 @@ async fn recoverable_unknown_malformed_denied_unavailable_and_execution_errors()
 #[tokio::test]
 async fn completed_round_survives_later_http_or_malformed_failure_and_explicit_new_turn() {
     for failure in [
-        ResponseTemplate::new(500).set_body_json(json!({"error":{"message":"failed"}})),
+        ResponseTemplate::new(400).set_body_json(json!({"error":{"message":"failed"}})),
         ResponseTemplate::new(200).set_body_raw("{bad", "application/json"),
     ] {
         let server = MockServer::start().await;
