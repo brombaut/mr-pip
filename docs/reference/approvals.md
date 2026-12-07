@@ -105,6 +105,18 @@ push that names no branch isn't caught, since the floor doesn't look up which
 branch you're on. This is a last line of defence against the worst mistakes,
 not a guard: `rm -rf ~/project` runs unasked.
 
+### A call made three times in a row (#141)
+
+When Mr. Pip, or a crew member, makes the same tool call (same name, same
+arguments) three times in a row within one turn or crew run, the third call
+waits for you: `repeat (3 times in a row):` followed by the call. This is a loop
+guard, not a permission, so it asks under `--purr` and `--dangerously-purr` too.
+`y` runs it, and the call after that asks again if it is still the same. Anything
+else answers the model with `rejected`: it repeated itself, so it should change
+approach or say what is blocking it. The turn goes on. A crew member's prompt
+names the run (`socks#1`). The answer is logged as an `approval` line like any
+other.
+
 ### What the `--purr` guard asks about
 
 The rules live in `src/guard.rs` (`ALWAYS` and `rule`). A command is asked

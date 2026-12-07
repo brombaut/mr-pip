@@ -148,6 +148,20 @@ fn bash_command(action: &str) -> Option<&str> {
     Some(command)
 }
 
+/// Why `action` asks despite the flag `auto`, if it does. --purr (#69): the
+/// guard's reason to ask about a bash command; --dangerously-purr (#113): its
+/// short list of catastrophes. A repeated call (#141) asks whatever the flag.
+fn asks_first(auto: Option<&str>, action: &str) -> Option<String> {
+    match (auto, bash_command(action)) {
+        _ if action.starts_with("repeat (") => {
+            Some("the same tool call, again and again".to_owned())
+        }
+        (Some("--purr"), Some(command)) => guard::guard(command),
+        (Some(_), Some(command)) => guard::floor(command),
+        _ => None,
+    }
+}
+
 fn status_items<C: ModelClient>(agent: &Agent<C>, options: &ChatOptions) -> [String; 2] {
     let settings = &options.settings;
     let mut place = vec![agent.model().to_owned()];
@@ -904,13 +918,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             (true, None) => ("  ⎿ ", "  "),
                             (false, None) => ("", ""),
                         };
-                        // --purr (#69): the guard's reason to ask about a bash command;
-                        // --dangerously-purr (#113): its short list of catastrophes.
-                        let flagged = match (auto, bash_command(&prompt.action)) {
-                            (Some("--purr"), Some(command)) => guard::guard(command),
-                            (Some(_), Some(command)) => guard::floor(command),
-                            _ => None,
-                        };
+                        let flagged = asks_first(auto, &prompt.action);
                         let quiet = style.tty && !detail.get();
                         if quiet {
                             let shown = crew.is_none() && (auto.is_none() || flagged.is_some());
@@ -1162,6 +1170,17 @@ mod tests {
     }
 
     use super::*;
+
+    /// #141: a repeated call asks under either flag; other actions as before.
+    #[test]
+    fn a_repeated_call_asks_whatever_the_flag() {
+        let repeat = "repeat (3 times in a row):\nread_file {}";
+        for flag in [Some("--purr"), Some("--dangerously-purr")] {
+            assert!(asks_first(flag, repeat).is_some());
+            assert!(asks_first(flag, "bash in /w:\nls").is_none());
+            assert!(asks_first(flag, "web_fetch:\nGET https://x").is_none());
+        }
+    }
     use crate::api::{ApiError, Request, Response};
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;

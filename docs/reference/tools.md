@@ -44,7 +44,9 @@ Anthropic never advertises tools. Calls execute sequentially once, and assistant
 calls/results commit together before continuation. Native reasoning and output
 ordering survive replay. Malformed arguments, unknown names, denial/unavailable
 approval, and handler errors return JSON outcomes inside `function_call_output`,
-not success strings. Incomplete/truncated call replies never dispatch.
+not success strings. Incomplete/truncated call replies never dispatch. The third
+identical call in a row asks the user first, whatever the approval mode
+([approvals.md](approvals.md#a-call-made-three-times-in-a-row-141), #141).
 
 For library cancellation, call `send_message_with_cancellation` with a fresh token,
 cancel that token, and **await the turn**. The token replaces the context's template

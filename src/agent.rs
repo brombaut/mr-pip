@@ -496,6 +496,8 @@ async fn rounds<C: ModelClient>(
         .into_iter()
         .map(|call| call.call_id)
         .collect();
+    // The last call and how many times in a row it was made (#141).
+    let mut last: (String, String, usize) = Default::default();
     for round in 0.. {
         if round == cap {
             return Err(ApiError::OutOfTurns);
@@ -531,6 +533,17 @@ async fn rounds<C: ModelClient>(
             events(AgentEvent::AssistantText(text));
         }
         let so_far: Vec<&Item> = pending.input.iter().chain(&reply.output).collect();
+        let repeats: Vec<usize> = calls
+            .iter()
+            .map(|call| {
+                if (&last.0, &last.1) == (&call.name, &call.arguments) {
+                    last.2 += 1;
+                } else {
+                    last = (call.name.clone(), call.arguments.clone(), 1);
+                }
+                last.2
+            })
+            .collect();
         // Delegations in a row to crew members who only read run at the same
         // time (#116); any other call runs alone, so there is never more than
         // one writer (#76).
@@ -542,6 +555,7 @@ async fn rounds<C: ModelClient>(
                 true => rest.iter().take_while(|call| parallel(call)).count(),
                 false => 1,
             };
+            let start = calls.len() - rest.len();
             let (batch, tail) = rest.split_at(size);
             rest = tail;
             // Let terminal shutdown signal the token even when preceding
@@ -552,31 +566,43 @@ async fn rounds<C: ModelClient>(
             }
             let shared = RefCell::new(&mut *events);
             let (shared, context, pending, so_far) = (&shared, &context, &pending, &so_far);
-            let runs = batch.iter().map(|call| async move {
-                let mut events = |event: AgentEvent<'_>| (shared.borrow_mut())(event);
-                let result = if call.name == "delegate"
-                    && !crew.is_empty()
-                    && !cancellation.is_cancelled()
-                {
-                    let outcome = delegate(
-                        client,
-                        (crew, kept),
-                        call,
-                        pending,
-                        so_far,
-                        context,
-                        &mut events,
-                    );
-                    ToolResult {
-                        call_id: call.call_id.clone(),
-                        outcome: outcome.await,
-                    }
-                } else {
-                    registry.dispatch(call, context).await
-                };
-                events(AgentEvent::Tool(ToolEvent::Finished(call, &result.outcome)));
-                result
-            });
+            let runs = batch
+                .iter()
+                .zip(&repeats[start..])
+                .map(|(call, &times)| async move {
+                    let mut events = |event: AgentEvent<'_>| (shared.borrow_mut())(event);
+                    let stopped = match times {
+                        0..REPEATS => None,
+                        _ => stuck(call, times, context).await,
+                    };
+                    let result = if let Some(outcome) = stopped {
+                        ToolResult {
+                            call_id: call.call_id.clone(),
+                            outcome,
+                        }
+                    } else if call.name == "delegate"
+                        && !crew.is_empty()
+                        && !cancellation.is_cancelled()
+                    {
+                        let outcome = delegate(
+                            client,
+                            (crew, kept),
+                            call,
+                            pending,
+                            so_far,
+                            context,
+                            &mut events,
+                        );
+                        ToolResult {
+                            call_id: call.call_id.clone(),
+                            outcome: outcome.await,
+                        }
+                    } else {
+                        registry.dispatch(call, context).await
+                    };
+                    events(AgentEvent::Tool(ToolEvent::Finished(call, &result.outcome)));
+                    result
+                });
             results.extend(join_all(runs).await);
         }
         // No await between finalization and the complete-round commit.
@@ -588,6 +614,29 @@ async fn rounds<C: ModelClient>(
         }
     }
     unreachable!("the loop only ends by returning")
+}
+
+/// The same call this many times in a row asks the user first (#141).
+const REPEATS: usize = 3;
+
+/// Asks the user whether to run a call made `times` times in a row (#141);
+/// `None` to run it. A loop guard, not a permission: it asks under `--purr`
+/// and `--dangerously-purr` too (the frontend knows it by `repeat`).
+async fn stuck(call: &ToolCall, times: usize, context: &ToolContext) -> Option<ToolOutcome> {
+    let action = format!(
+        "repeat ({times} times in a row):\n{} {}",
+        call.name, call.arguments
+    );
+    match context.confirm(action).await {
+        Approval::Approved => None,
+        Approval::Cancelled => Some(ToolOutcome::not_executed()),
+        _ => Some(ToolOutcome::Rejected {
+            reason: format!(
+                "not run: you made this same call {times} times in a row and the user stopped it. \
+                 Change your approach, or say what is blocking you."
+            ),
+        }),
+    }
 }
 
 /// A crew member the orchestrator can delegate to (#76). What a role may do
@@ -1178,6 +1227,83 @@ mod crew_tests {
         let (names, description) = delegate(&agent);
         assert_eq!(names, json!(["socks"]));
         assert!(!description.contains("felix"));
+    }
+
+    /// Records each approval prompt, with whose it is, and gives one answer.
+    struct Asks(std::sync::Mutex<Vec<(Option<String>, String)>>, Approval);
+    impl Confirmation for Asks {
+        fn confirm(&self, action: String) -> crate::tools::ToolFuture<Approval> {
+            self.0.lock().unwrap().push((None, action));
+            let answer = self.1;
+            Box::pin(async move { answer })
+        }
+        fn confirm_for(&self, agent: &str, action: String) -> crate::tools::ToolFuture<Approval> {
+            self.0.lock().unwrap().push((Some(agent.into()), action));
+            let answer = self.1;
+            Box::pin(async move { answer })
+        }
+    }
+
+    /// #141: the third identical call in a row asks first; a denial reaches
+    /// the model as a result and the turn goes on. Other arguments don't ask.
+    /// In a crew run the prompt names the run.
+    #[tokio::test]
+    async fn the_same_call_three_times_in_a_row_asks_first() {
+        for (answer, crew) in [(Approval::Denied, false), (Approval::Approved, true)] {
+            let client = Scripted(
+                move |request: &Request| {
+                    let len = request.input.len();
+                    reply(match (request.model.as_str(), len) {
+                        ("main", 1) if crew => json!([call(
+                            "a",
+                            "delegate",
+                            json!({"agent":"socks", "goal":"g", "context":"c", "done":"d", "report":"r"})
+                        )]),
+                        ("main", 1 | 3 | 5) | ("socks-model", 1 | 3 | 5) => {
+                            json!([call(&format!("c{len}"), "fake", json!({}))])
+                        }
+                        ("main", 7) if !crew => json!([call("c7", "fake", json!({"x": 1}))]),
+                        _ => text("done"),
+                    })
+                },
+                RefCell::new(Vec::new()),
+            );
+            let asks = Arc::new(Asks(Default::default(), answer));
+            let mut agent = Agent::new(client, "main", 256);
+            agent.tools = Some((
+                registry(&["delegate", "fake"]),
+                ToolContext {
+                    workspace: "/unused".into(),
+                    confirmation: Some(asks.clone()),
+                    cancellation: Cancellation::default(),
+                },
+            ));
+            agent.set_crew(vec![Role {
+                name: "socks",
+                instructions: "socks rules".into(),
+                model: Some("socks-model".into()),
+                registry: Some(registry(&["fake"])),
+                custom: None,
+            }]);
+            agent.send_message("go").await.unwrap();
+            let whose = crew.then(|| "socks#1".to_owned());
+            assert_eq!(
+                *asks.0.lock().unwrap(),
+                [(whose, "repeat (3 times in a row):\nfake {}".to_owned())]
+            );
+            if !crew {
+                let third: Value =
+                    serde_json::from_str(agent.history()[6]["output"].as_str().unwrap()).unwrap();
+                assert_eq!(third["status"], "rejected", "{third}");
+                assert!(
+                    third["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains("3 times in a row")
+                );
+                assert_eq!(agent.history().len(), 10, "the turn went on");
+            }
+        }
     }
 
     /// Fails `model`'s first request with a 503, then answers as `C` (#142).
