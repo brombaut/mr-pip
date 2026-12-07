@@ -832,6 +832,7 @@ fn job(name: &str) -> &'static str {
         "mittens" => "Makes and tests changes",
         "garfield" => "Reviews plans and diffs",
         "cheshire" => "Advises on tough decisions",
+        "salem" => "Checks goals are really done",
         _ => "",
     }
 }
@@ -928,6 +929,7 @@ pub fn crew_prompt(name: &str, workspace: &Path, today: &str) -> String {
         "socks" => include_str!("../prompts/crew/socks.md"),
         "mittens" => include_str!("../prompts/crew/mittens.md"),
         "garfield" => include_str!("../prompts/crew/garfield.md"),
+        "salem" => include_str!("../prompts/crew/salem.md"),
         _ => include_str!("../prompts/crew/cheshire.md"),
     };
     with_environment(role, workspace, today)
@@ -1882,7 +1884,8 @@ pub struct Reload {
 
 /// What a reload can change live: the models and prices. The rest is fixed
 /// for the run (the client, tools, sessions), so a change there is only noted.
-const RESTART_ONLY: [&str; 13] = [
+const RESTART_ONLY: [&str; 14] = [
+    "api.salem",
     "api",
     "api.pip",
     "api.socks",
@@ -1897,7 +1900,7 @@ const RESTART_ONLY: [&str; 13] = [
     "context_window",
     "web_search",
 ];
-const ROLES: [&str; 4] = ["socks", "mittens", "garfield", "cheshire"];
+const ROLES: [&str; 5] = ["socks", "mittens", "garfield", "cheshire", "salem"];
 
 impl Reload {
     /// `file` is what the session started with, as config `name` sees it.

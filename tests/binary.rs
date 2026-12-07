@@ -1099,8 +1099,8 @@ async fn crew_members_from_the_config_join_and_leave_mid_session() {
             delegate["parameters"]["properties"]["agent"]["enum"].clone()
         })
         .collect();
-    let built_in = json!(["socks", "mittens", "garfield", "cheshire"]);
-    let with_felix = json!(["socks", "mittens", "garfield", "cheshire", "felix"]);
+    let built_in = json!(["socks", "mittens", "garfield", "cheshire", "salem"]);
+    let with_felix = json!(["socks", "mittens", "garfield", "cheshire", "salem", "felix"]);
     assert_eq!(agents, [built_in.clone(), with_felix, built_in]);
 }
 

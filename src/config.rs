@@ -19,7 +19,9 @@ pub const REPO_CONFIG_PATH: &str = ".mrpip/config";
 /// (setting, env var) for every setting a config file may hold. Crew models
 /// are `[models]` in the file and `model.<role>` here; their protocols
 /// `[apis]` and `api.<role>` (#149).
-const SETTINGS: [(&str, &str); 18] = [
+const SETTINGS: [(&str, &str); 20] = [
+    ("model.salem", "MRPIP_MODEL_SALEM"),
+    ("api.salem", "MRPIP_API_SALEM"),
     ("api.pip", "MRPIP_API_PIP"),
     ("api.socks", "MRPIP_API_SOCKS"),
     ("api.mittens", "MRPIP_API_MITTENS"),
@@ -77,7 +79,7 @@ pub struct Member {
 }
 
 /// Names a member can't take: the built-in crew and Mr. Pip.
-pub const RESERVED: [&str; 5] = ["pip", "socks", "mittens", "garfield", "cheshire"];
+pub const RESERVED: [&str; 6] = ["pip", "socks", "mittens", "garfield", "cheshire", "salem"];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,6 +194,7 @@ struct Models {
     mittens: Option<String>,
     garfield: Option<String>,
     cheshire: Option<String>,
+    salem: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -202,6 +205,7 @@ struct Apis {
     mittens: Option<String>,
     garfield: Option<String>,
     cheshire: Option<String>,
+    salem: Option<String>,
 }
 
 /// `[input, output, cached input?, cache write?]`; the last two default to input.
@@ -261,11 +265,13 @@ impl Layer {
             ("model.mittens", models.mittens),
             ("model.garfield", models.garfield),
             ("model.cheshire", models.cheshire),
+            ("model.salem", models.salem),
             ("api.pip", apis.pip),
             ("api.socks", apis.socks),
             ("api.mittens", apis.mittens),
             ("api.garfield", apis.garfield),
             ("api.cheshire", apis.cheshire),
+            ("api.salem", apis.salem),
         ] {
             settings.extend(value.map(|value| (key, value)));
         }

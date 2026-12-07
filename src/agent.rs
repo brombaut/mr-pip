@@ -324,7 +324,9 @@ impl<C: ModelClient> Agent<C> {
         &self.goals
     }
 
+    /// Goals already done stay done without another review (#127).
     pub fn set_goals(&mut self, goals: Vec<Goal>) {
+        self.kept.borrow_mut().done = done_goals(&goals);
         self.goals = goals;
     }
 
@@ -645,6 +647,7 @@ async fn rounds<C: ModelClient>(
                         0..REPEATS => None,
                         _ => stuck(call, times, context).await,
                     };
+                    let stopped = stopped.or_else(|| unconfirmed(crew, kept, call));
                     let result = if let Some(outcome) = stopped {
                         ToolResult {
                             call_id: call.call_id.clone(),
@@ -670,7 +673,11 @@ async fn rounds<C: ModelClient>(
                     } else {
                         registry.dispatch(call, context).await
                     };
-                    events(AgentEvent::Tool(ToolEvent::Finished(call, &result.outcome)));
+                    let finished = AgentEvent::Tool(ToolEvent::Finished(call, &result.outcome));
+                    if let Some(goals) = goals::set_by(&finished) {
+                        kept.borrow_mut().done = done_goals(&goals);
+                    }
+                    events(finished);
                     result
                 });
             results.extend(join_all(runs).await);
@@ -766,6 +773,52 @@ pub struct Kept {
     runs: HashMap<String, Request>,
     /// How many runs each crew member has had.
     issued: HashMap<&'static str, usize>,
+    /// The goal each of the observer's runs reviews (#127), by run id.
+    reviewing: HashMap<String, String>,
+    /// Goals, by their exact text, the observer confirmed are done.
+    confirmed: HashSet<String>,
+    /// Goals already marked done, which stay done without another review.
+    done: HashSet<String>,
+}
+
+/// The plan observer (#127): with it on the crew, a goal is marked done only
+/// once it has confirmed that goal, word for word.
+pub const OBSERVER: &str = "salem";
+
+fn done_goals(goals: &[Goal]) -> HashSet<String> {
+    goals
+        .iter()
+        .filter(|goal| goal.status == goals::Status::Done)
+        .map(|goal| goal.goal.trim().to_owned())
+        .collect()
+}
+
+/// A `goals` call that marks a goal done the observer hasn't confirmed is
+/// refused whole (#127), so both Mr. Pip and the observer agree first. A
+/// reworded goal is a new goal: an earlier confirmation doesn't carry over.
+fn unconfirmed(crew: &[Role], kept: &RefCell<Kept>, call: &ToolCall) -> Option<ToolOutcome> {
+    if call.name != "goals" || !crew.iter().any(|role| role.name == OBSERVER) {
+        return None;
+    }
+    let goals = goals::parse(&call.arguments)?;
+    let kept = kept.borrow();
+    let missing: Vec<String> = goals
+        .iter()
+        .filter(|goal| goal.status == goals::Status::Done)
+        .map(|goal| goal.goal.trim())
+        .filter(|goal| !kept.done.contains(*goal) && !kept.confirmed.contains(*goal))
+        .map(|goal| format!("\"{goal}\""))
+        .collect();
+    (!missing.is_empty()).then(|| ToolOutcome::Rejected {
+        reason: format!(
+            "the list is unchanged: {OBSERVER} hasn't confirmed {}. Delegate to {OBSERVER} \
+             with `goal` set to the goal's exact text, `done` to what finishing it means, \
+             and `context` to the evidence (checks run, what changed, crew reports); mark \
+             it done once {OBSERVER} confirms. A goal the user dropped isn't done: take it \
+             out of the list instead.",
+            missing.join(", ")
+        ),
+    })
 }
 
 impl Kept {
@@ -970,7 +1023,12 @@ async fn delegate<C: ModelClient>(
             input: Vec::new(),
             api: None,
         };
-        (kept.borrow_mut().issue(role.name), request, message)
+        let id = kept.borrow_mut().issue(role.name);
+        if name == OBSERVER {
+            let goal = brief.goal.trim().to_owned();
+            kept.borrow_mut().reviewing.insert(id.clone(), goal);
+        }
+        (id, request, message)
     } else {
         let Some(request) = kept.borrow_mut().take(name, &brief.follow_up) else {
             return ToolOutcome::error(format!(
@@ -1012,12 +1070,19 @@ async fn delegate<C: ModelClient>(
     }));
     kept.borrow_mut().runs.insert(id.clone(), request);
     match reply {
-        Ok(reply) => ToolOutcome::Success {
-            output: json!({
-                "id": id,
-                "report": output_text(&reply.output).collect::<Vec<_>>().join("\n"),
-            }),
-        },
+        Ok(reply) => {
+            let report = output_text(&reply.output).collect::<Vec<_>>().join("\n");
+            // Only a finished review that opens with its verdict counts (#127).
+            if name == OBSERVER && report.trim_start().starts_with("CONFIRMED") {
+                let mut kept = kept.borrow_mut();
+                if let Some(goal) = kept.reviewing.get(&id).cloned() {
+                    kept.confirmed.insert(goal);
+                }
+            }
+            ToolOutcome::Success {
+                output: json!({"id": id, "report": report}),
+            }
+        }
         Err(ApiError::Cancelled) => ToolOutcome::Interrupted {
             output: Value::Null,
             reason: "cancelled".into(),
@@ -1303,6 +1368,86 @@ mod crew_tests {
         let (names, description) = delegate(&agent);
         assert_eq!(names, json!(["socks"]));
         assert!(!description.contains("felix"));
+    }
+
+    /// #127: with salem on the crew, a goal is marked done only once salem
+    /// confirms that exact goal. Not done, or reworded since: refused.
+    #[tokio::test]
+    async fn a_goal_is_done_only_once_salem_confirms_it() {
+        let set = |id: &str, goal: &str, status: &str| {
+            json!([call(
+                id,
+                "goals",
+                json!({"goals": [{"goal": goal, "status": status}]})
+            )])
+        };
+        let review = |id: &str| {
+            json!([call(
+                id,
+                "delegate",
+                json!({"agent": "salem", "goal": "Ship it",
+                "context": "tests pass", "done": "released", "report": "verdict"})
+            )])
+        };
+        let reviews = std::cell::Cell::new(0);
+        let client = Scripted(
+            move |request: &Request| {
+                reply(match (request.model.as_str(), request.input.len()) {
+                    ("salem-model", _) => {
+                        reviews.set(reviews.get() + 1);
+                        text(if reviews.get() == 1 {
+                            "NOT DONE\nno release"
+                        } else {
+                            "CONFIRMED"
+                        })
+                    }
+                    (_, 1) => set("a", "Ship it", "active"),
+                    (_, 3) => set("b", "Ship it", "done"),
+                    (_, 5) => review("c"),
+                    (_, 7) => set("d", "Ship it", "done"),
+                    (_, 9) => review("e"),
+                    (_, 11) => set("f", "Ship it", "done"),
+                    (_, 13) => set("g", "Ship it with docs", "done"),
+                    _ => text("done"),
+                })
+            },
+            RefCell::new(Vec::new()),
+        );
+        let mut agent = Agent::new(client, "main", 256);
+        let mut tools = registry(&["delegate"]);
+        crate::goals::register_goals(&mut tools).unwrap();
+        agent.tools = Some((
+            tools,
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        agent.set_crew(vec![Role {
+            name: OBSERVER,
+            instructions: "salem rules".into(),
+            model: Some("salem-model".into()),
+            api: None,
+            registry: None,
+            custom: None,
+        }]);
+        agent.send_message("go").await.unwrap();
+        let status = |index: usize| -> String {
+            let output: Value =
+                serde_json::from_str(agent.history()[index]["output"].as_str().unwrap()).unwrap();
+            output["status"].as_str().unwrap().to_owned()
+        };
+        // a: set; b: refused; c: NOT DONE; d: refused; e: CONFIRMED; f: done; g: reworded.
+        let statuses: Vec<String> = [2, 4, 6, 8, 10, 12, 14].map(status).into();
+        assert_eq!(
+            statuses,
+            [
+                "success", "rejected", "success", "rejected", "success", "success", "rejected"
+            ]
+        );
+        assert_eq!(agent.goals()[0].status, crate::goals::Status::Done);
+        assert_eq!(agent.goals()[0].goal, "Ship it");
     }
 
     /// Records each approval prompt, with whose it is, and gives one answer.
