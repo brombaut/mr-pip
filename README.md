@@ -33,7 +33,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 - 🧠 **Remember.** Tell him once and he offers to save a note to the repo's `AGENTS.md` or to `~/.agents/AGENTS.md`, asking first unless you started him with `--purr`. `/memory` browses what is loaded.
 - 📜 **Skills.** Keep a workflow in `.agents/skills/<name>/SKILL.md` (or `~/.agents/skills/`). He sees each skill's name and description and loads one when it fits; `/<name>` (or `/skill <name>`) runs it yourself.
 - 🌐 **Read the web.** He fetches docs, release notes and changelogs with `web_fetch` instead of guessing from memory, after you approve each URL. Set `web_search = local` and he can search too, with no API key.
-- 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools need the Responses protocol; Anthropic is text-only chat for now. Switch models mid-chat with `/model`.
+- 🔌 **Bring your own model.** He speaks the OpenAI Responses or Anthropic Messages protocol, so point him at any compatible endpoint. Tools work over either, and each crew member can use its own. Switch models mid-chat with `/model`.
 - 💾 **Never forget a conversation.** Every session is saved, so pick up where you left off with `mrpip --resume last` or `/resume`.
 - ⌨️ **Slash commands.** Start a new session, switch models, check token usage or compact the conversation without leaving the chat.
 - 🛑 **Change your mind.** Press **Esc** mid-turn to stop him and his crew. If he'd barely started, your message comes back to edit; otherwise he remembers what you asked, so just say what to change.
@@ -75,11 +75,12 @@ Those three are required. To keep the key out of the file, use `api_key_env = "A
 
 | Setting | Default | What it does |
 |---|---|---|
-| `api` | `responses` | Wire protocol: `responses` (OpenAI Responses) or `anthropic` (Anthropic Messages, text-only chat). |
+| `api` | `responses` | Wire protocol: `responses` (OpenAI Responses) or `anthropic` (Anthropic Messages). |
 | `max_tokens` | `4096` | Output budget per request. |
 | `[models]` `socks`, `mittens`, `garfield`, `cheshire` | session's model | The model for one crew member, e.g. a cheaper one for Socks and a stronger one for Cheshire. |
+| `[apis]` `pip`, `socks`, `mittens`, `garfield`, `cheshire` | `api` | One member's protocol, so a crew can mix them, e.g. Mr. Pip on a Claude model over `anthropic` and Socks on a GPT model over `responses`. Same `base_url` and key. Needs a restart. |
 | `context_window` | unset | Your model's context window in tokens, so `/usage` and the status bar can show how full it is as a share; at 80% the next message compacts history first. |
-| `[members.<name>]` | none | A crew member of your own beside the built-in four: `description` (what Mr. Pip reads to pick it), `prompt` (its instructions), optional `model` and `tools` (`"read-only"` or `"none"`). In either config file. See [your own crew members](docs/reference/tools.md#your-own-crew-members-125). |
+| `[members.<name>]` | none | A crew member of your own beside the built-in four: `description` (what Mr. Pip reads to pick it), `prompt` (its instructions), optional `model`, `api` and `tools` (`"read-only"` or `"none"`). In either config file. See [your own crew members](docs/reference/tools.md#your-own-crew-members-125). |
 | `[prices]` | unset | Your rates for a model, so the session cost can be estimated when the provider doesn't report it: `"gpt-5" = [1.25, 10, 0.125]` is USD per million input, output, cached-input (and optionally cache-write) tokens. Matches any model id starting with `<model>`. File only. See [session cost](docs/reference/chat.md#session-cost-84). |
 | `sessions` | `true` | Save every session to `~/.mrpip/sessions/`. `false` disables saving and `--resume`. |
 | `web_search` | `off` | `local` adds a `web_search` tool that works with any provider (no key; queries go to [Exa](https://exa.ai)). `hosted` uses the provider's own web search, on providers that run one. |

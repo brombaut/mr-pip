@@ -17,8 +17,14 @@ pub const CONFIG_PATH: &str = "~/.mrpip/config";
 pub const REPO_CONFIG_PATH: &str = ".mrpip/config";
 
 /// (setting, env var) for every setting a config file may hold. Crew models
-/// are `[models]` in the file and `model.<role>` here.
-const SETTINGS: [(&str, &str); 13] = [
+/// are `[models]` in the file and `model.<role>` here; their protocols
+/// `[apis]` and `api.<role>` (#149).
+const SETTINGS: [(&str, &str); 18] = [
+    ("api.pip", "MRPIP_API_PIP"),
+    ("api.socks", "MRPIP_API_SOCKS"),
+    ("api.mittens", "MRPIP_API_MITTENS"),
+    ("api.garfield", "MRPIP_API_GARFIELD"),
+    ("api.cheshire", "MRPIP_API_CHESHIRE"),
     ("model.socks", "MRPIP_MODEL_SOCKS"),
     ("model.mittens", "MRPIP_MODEL_MITTENS"),
     ("model.garfield", "MRPIP_MODEL_GARFIELD"),
@@ -62,6 +68,8 @@ pub struct Member {
     pub prompt: String,
     /// `None`: the session's model.
     pub model: Option<String>,
+    /// `None`: the crew's `api` (#149).
+    pub api: Option<Api>,
     /// Socks' read-only tools, or none.
     pub read_only: bool,
     /// The file that defines it.
@@ -77,6 +85,7 @@ struct MemberFields {
     description: String,
     prompt: String,
     model: Option<String>,
+    api: Option<String>,
     #[serde(default)]
     tools: ToolProfile,
 }
@@ -117,11 +126,16 @@ impl Member {
         {
             return Err("model must be a model ID without whitespace".into());
         }
+        let api = match fields.api.as_deref() {
+            None => None,
+            api => Some(parse_api(api).map_err(|_| "api is responses or anthropic".to_owned())?),
+        };
         Ok(Self {
             name: name.to_owned(),
             description: fields.description.trim().to_owned(),
             prompt: fields.prompt.trim().to_owned(),
             model,
+            api,
             read_only: matches!(fields.tools, ToolProfile::ReadOnly),
             source,
         })
@@ -159,6 +173,9 @@ struct Layer {
     web_search: Option<String>,
     #[serde(default)]
     models: Models,
+    /// Mr. Pip's and each crew member's protocol, over `api` (#149).
+    #[serde(default)]
+    apis: Apis,
     #[serde(default)]
     prices: BTreeMap<String, Spanned<Rates>>,
     #[serde(default)]
@@ -171,6 +188,16 @@ struct Layer {
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Models {
+    socks: Option<String>,
+    mittens: Option<String>,
+    garfield: Option<String>,
+    cheshire: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Apis {
+    pip: Option<String>,
     socks: Option<String>,
     mittens: Option<String>,
     garfield: Option<String>,
@@ -220,7 +247,7 @@ impl Layer {
                 settings.insert(key, value.into_inner());
             }
         }
-        let models = self.models;
+        let (models, apis) = (self.models, self.apis);
         for (key, value) in [
             ("default_model", self.default_model),
             ("max_tokens", self.max_tokens.map(|n| n.to_string())),
@@ -234,6 +261,11 @@ impl Layer {
             ("model.mittens", models.mittens),
             ("model.garfield", models.garfield),
             ("model.cheshire", models.cheshire),
+            ("api.pip", apis.pip),
+            ("api.socks", apis.socks),
+            ("api.mittens", apis.mittens),
+            ("api.garfield", apis.garfield),
+            ("api.cheshire", apis.cheshire),
         ] {
             settings.extend(value.map(|value| (key, value)));
         }
@@ -504,6 +536,12 @@ pub fn role_model(file: &ConfigFile, role: &str) -> Option<String> {
     setting(file, &format!("model.{role}"))
 }
 
+/// `pip`'s or a crew member's own protocol (#149); `None` follows `api`.
+pub fn role_api(file: &ConfigFile, role: &str) -> Result<Option<Api>, ConfigError> {
+    let value = lookup(&|name| env::var(name).ok(), file, &format!("api.{role}"));
+    value.map(|value| parse_api(Some(&value))).transpose()
+}
+
 /// Web search: `off` (default), `local` (our own `web_search` tool, any
 /// provider, #59) or `hosted` (the provider's tool, #54; only some run it).
 pub fn web_search(file: &ConfigFile) -> Result<&'static str, ConfigError> {
@@ -560,12 +598,7 @@ fn parse_api(value: Option<&str>) -> Result<Api, ConfigError> {
     }
 }
 
-/// Wire protocol, not provider: any server speaking one of these works.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Api {
-    Anthropic,
-    Responses,
-}
+pub use crate::api::Api;
 
 /// Credentials deliberately have no Debug implementation.
 pub struct Config {
@@ -615,7 +648,18 @@ pub fn check(file: &ConfigFile) -> Result<(), ConfigError> {
     sessions_enabled(file)?;
     context_window(file)?;
     web_search(file)?;
+    for role in RESERVED {
+        role_api(file, role)?;
+    }
     Config::from_sources(|name| env::var(name).ok(), file).map(drop)
+}
+
+/// The protocol Mr. Pip's history is in (#149): `[apis] pip`, else `api`.
+pub fn pip_api(file: &ConfigFile) -> Result<Api, ConfigError> {
+    match role_api(file, "pip")? {
+        Some(api) => Ok(api),
+        None => api(file),
+    }
 }
 
 /// `MRPIP_API_KEY`, then `api_key`, then the env var `api_key_env` names (#86).
@@ -685,7 +729,7 @@ impl fmt::Display for ConfigError {
             ),
             Self::InvalidApi => write!(
                 f,
-                "api (MRPIP_API or {CONFIG_PATH}) must be `anthropic` or `responses`"
+                "api and each [apis] entry (MRPIP_API, MRPIP_API_<ROLE> or {CONFIG_PATH}) must be `anthropic` or `responses`"
             ),
             Self::InvalidModel => write!(
                 f,
@@ -936,6 +980,37 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// #149: `[apis]` sets Mr. Pip's and a member's protocol over `api`, in a
+    /// saved crew too; a bad one fails the check; a member's own `api` loads.
+    #[test]
+    fn apis_set_each_protocol_over_the_crews() {
+        let file = ConfigFile::parse(
+            "api = 'responses'\n[apis]\npip = 'anthropic'\n[crews.hard.apis]\nsocks = 'anthropic'\n\
+             [members.felix]\ndescription = 'd'\nprompt = 'p'\napi = 'anthropic'\n",
+        )
+        .unwrap();
+        assert_eq!(role_api(&file, "pip").unwrap(), Some(Api::Anthropic));
+        assert_eq!(role_api(&file, "socks").unwrap(), None);
+        assert_eq!(pip_api(&file).unwrap(), Api::Anthropic);
+        let hard = file.named(Some("hard")).unwrap();
+        assert_eq!(role_api(&hard, "socks").unwrap(), Some(Api::Anthropic));
+        assert_eq!(file.members()[0].api, Some(Api::Anthropic));
+        let bad = ConfigFile::parse("[apis]\nmittens = 'grpc'\n").unwrap();
+        assert!(matches!(
+            role_api(&bad, "mittens"),
+            Err(ConfigError::InvalidApi)
+        ));
+        let bad =
+            ConfigFile::parse("[members.felix]\ndescription = 'd'\nprompt = 'p'\napi = 'x'\n")
+                .unwrap();
+        assert!(bad.members().is_empty());
+        assert!(
+            bad.warnings()[0].contains("api is responses or anthropic"),
+            "{:?}",
+            bad.warnings()
+        );
     }
 
     /// #125: members from both files, the repo's replacing a home one of

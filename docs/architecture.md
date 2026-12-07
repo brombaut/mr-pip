@@ -64,7 +64,7 @@ The system prompt is the base prompt, the tool rules if tools are on, the enviro
 
 ![System prompt assembly: five parts joined once at startup (skills only when a working one is found), sent with every request beside the history and the tool list](img/prompt.svg)
 
-Two protocols are supported, chosen by configuration. They are wire formats, not providers: any server speaking one of them works. History is kept in Responses-shaped items in both cases; the Anthropic client translates on the way out and back and is text-only, so tools require the Responses protocol.
+Two protocols are supported, chosen by configuration. They are wire formats, not providers: any server speaking one of them works. History is kept in Responses-shaped items in both cases; the Anthropic client translates on the way out and back, tool calls included. A crew can mix the two (#149): one client holds both, for the same `base_url` and key, and each request goes over its role's protocol (`[apis]`), else the crew's `api`.
 
 ## A turn, end to end
 

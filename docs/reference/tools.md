@@ -10,8 +10,7 @@ cd /path/to/project && mrpip              # another workspace
 mrpip --no-tools                          # text-only chat
 ```
 
-Tools are on by default with the Responses protocol (the default
-`api = responses`); with `api = anthropic`, chat is text-only. The workspace
+Tools are on by default, over either protocol (#149). The workspace
 is the **startup working directory**. Settings are loaded first; the workspace
 is pinned before credentials are required and checked. Starting mrpip in a directory gives the model read access to it (and
 approval-gated `bash`/`edit_file`), so start it where you mean to work.
@@ -39,8 +38,10 @@ or terminal permission UI. Input structs should deny unknown fields; handlers mu
 validate semantic constraints.
 
 `Agent::with_tools(ResponsesClient, model, max_tokens, registry, context)` explicitly
-connects a nonempty registry to the native loop. `Agent::new` stays text-only;
-Anthropic never advertises tools. Calls execute sequentially once, and assistant
+connects a nonempty registry to the native loop. `Agent::new` stays text-only.
+The Anthropic client declares the tools as Anthropic `tools` and translates
+`function_call`/`function_call_output` items to `tool_use`/`tool_result` blocks
+and back (#149); history stays Responses items either way. Calls execute sequentially once, and assistant
 calls/results commit together before continuation. Native reasoning and output
 ordering survive replay. Malformed arguments, unknown names, denial/unavailable
 approval, and handler errors return JSON outcomes inside `function_call_output`,
@@ -59,7 +60,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary gives Mr. Pip `read_file`, `list_files`, `code_search`, `web_fetch`, `remember`, `goals` and `delegate` (and `web_search` when it is `local`, and `skill` when there is one) unless tools are off (`--no-tools` or `api = anthropic`). Only Mittens gets `bash` and `edit_file` ([the crew](#the-crew-delegate-76), #116).
+The binary gives Mr. Pip `read_file`, `list_files`, `code_search`, `web_fetch`, `remember`, `goals` and `delegate` (and `web_search` when it is `local`, and `skill` when there is one) unless tools are off (`--no-tools`). Only Mittens gets `bash` and `edit_file` ([the crew](#the-crew-delegate-76), #116).
 
 ## `read_file` boundary
 
@@ -211,8 +212,7 @@ can't be fully excluded.
 
 `web_fetch(url)` reads one web page so the model can check current docs, release
 notes and versions instead of guessing. It's a plain GET from your machine: no
-search service, separate API key or search quota. It is available with tools
-on the Responses protocol; Anthropic chat remains text-only. It does not
+search service, separate API key or search quota. It is available whenever tools are on. It does not
 search: the model must know the URL, or find it with `web_search` (below).
 
 - **Requests approval**: the exact URL is shown. By default it is fetched only
@@ -235,7 +235,7 @@ search: the model must know the URL, or find it with `web_search` (below).
 ## `web_search` (#54, #59)
 
 `web_search` (or `MRPIP_WEB_SEARCH`) is `off` (default), `local` or `hosted`.
-Either way it needs tools on (it follows `--no-tools` and `api = anthropic`),
+Either way it needs tools on (it follows `--no-tools`); `hosted` is only sent on Responses requests,
 needs no approval since it only reads, and **queries leave your machine**: the
 model writes them, possibly from workspace content.
 
@@ -476,6 +476,7 @@ either config file: `~/.mrpip/config` for every project, or the repo's
 description = "Reviews SQL migrations for locking and data loss"
 model = "claude-haiku-5-5"   # optional: unset uses the session's model
 tools = "read-only"          # "read-only" (socks' tools) or "none" (default)
+api = "anthropic"            # optional: unset uses the crew's api (#149)
 prompt = """
 You review SQL migrations. Look for table locks, data loss and missing indexes.
 """
@@ -496,7 +497,7 @@ You review SQL migrations. Look for table locks, data loss and missing indexes.
   the same name, whole.
 - **A bad member is left out,** with a warning naming the file and line (a
   reserved or invalid name, an unknown key, a blank `description` or `prompt`,
-  another `tools` value). The rest of the file, and the other members, load.
+  another `tools` or `api` value). The rest of the file, and the other members, load.
   Members belong to the whole file, not to one [saved crew](setup.md#saved-crews-133).
 - **Where they show:** the start screen and `/crew` list them with
   their model and tools; their job is the start of the `description` and the

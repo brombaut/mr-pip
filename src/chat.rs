@@ -4,7 +4,7 @@
 //! for history, the session log and approvals live here so every frontend gets
 //! the same ones.
 use crate::agent::{Agent, AgentEvent, ModelClient, WRITERS};
-use crate::api::{ApiError, Cost, Response, Usage};
+use crate::api::{Api, ApiError, Cost, Response, Usage};
 use crate::config::{self, ConfigFile, Prices};
 use crate::session::{Resumed, Session};
 use crate::tools::{
@@ -691,11 +691,7 @@ impl Stats {
 
     fn tools<C: ModelClient>(&self, agent: &Agent<C>, settings: &Value) -> String {
         if settings["tools"] != true {
-            return if settings["api"] == "anthropic" {
-                "tools are off: api = anthropic is text-only".into()
-            } else {
-                "tools are off (--no-tools)".into()
-            };
+            return "tools are off (--no-tools)".into();
         }
         let mut lines = vec![
             format!("{:<10}{}", "workspace", settings["workspace"].as_str().unwrap_or("?")),
@@ -840,6 +836,13 @@ fn job(name: &str) -> &'static str {
     }
 }
 
+fn api_name(api: Api) -> &'static str {
+    match api {
+        Api::Anthropic => "anthropic",
+        Api::Responses => "responses",
+    }
+}
+
 /// A user's own member's description, cut at 40 characters (#125, #148).
 fn short(description: &str) -> String {
     let mut about: String = description.chars().take(40).collect();
@@ -860,9 +863,14 @@ fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'sta
             _ => "read-only",
         }
     }
+    // A protocol of its own shows beside the model (#149).
+    let on = |model: &str, api: Option<Api>| match api {
+        Some(api) => format!("{model} ({})", api_name(api)),
+        None => model.to_owned(),
+    };
     let mut members = vec![(
         "pip",
-        agent.model().to_owned(),
+        on(agent.model(), agent.api()),
         reach(agent.tool_definitions()),
         job("pip").to_owned(),
     )];
@@ -873,7 +881,7 @@ fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'sta
         };
         members.push((
             role.name,
-            role.model.clone().unwrap_or_else(|| "same as Pip".into()),
+            on(role.model.as_deref().unwrap_or("same as Pip"), role.api),
             role.registry
                 .as_ref()
                 .map_or("none", |registry| reach(registry.definitions())),
@@ -1671,8 +1679,9 @@ pub fn switchable(name: Option<&str>, settings: &Value) -> Result<ConfigFile, St
         .and_then(|file| file.named(name))
         .and_then(|file| config::check(&file).map(|()| file))
         .map_err(|error| error.to_string())?;
-    let api = match config::api(&file) {
-        Ok(config::Api::Anthropic) => "anthropic",
+    // Mr. Pip's own protocol is the one his history is in (#149).
+    let api = match config::pip_api(&file) {
+        Ok(Api::Anthropic) => "anthropic",
         _ => "responses",
     };
     if settings["api"] != api {
@@ -1736,18 +1745,28 @@ pub fn lineups(file: &ConfigFile) -> Vec<Lineup> {
             let api = setting("api").unwrap_or_else(|| "responses".into());
             let url = setting("base_url").unwrap_or_else(|| "no base_url".into());
             let pip = setting("default_model").unwrap_or_else(|| "no default_model".into());
+            let on = |model: String, api: Option<Api>| match api {
+                Some(api) => format!("{model} ({})", api_name(api)),
+                None => model,
+            };
+            let own_api = |role: &str| config::role_api(&named, role).ok().flatten();
+            let pip = on(pip, own_api("pip"));
             let roles = ROLES.iter().map(|role| {
                 let model = config::role_model(&named, role);
                 (
                     role.to_string(),
-                    model.unwrap_or_else(|| "same as pip".into()),
+                    on(model.unwrap_or_else(|| "same as pip".into()), own_api(role)),
                     job(role).to_owned(),
                 )
             });
             // The user's own (#125), the same in every crew.
             let own = named.members().iter().map(|member| {
                 let model = member.model.clone().unwrap_or_else(|| "same as pip".into());
-                (member.name.clone(), model, short(&member.description))
+                (
+                    member.name.clone(),
+                    on(model, member.api),
+                    short(&member.description),
+                )
             });
             Some(Lineup {
                 name: name.to_owned(),
@@ -1774,8 +1793,13 @@ pub struct Reload {
 
 /// What a reload can change live: the models and prices. The rest is fixed
 /// for the run (the client, tools, sessions), so a change there is only noted.
-const RESTART_ONLY: [&str; 8] = [
+const RESTART_ONLY: [&str; 13] = [
     "api",
+    "api.pip",
+    "api.socks",
+    "api.mittens",
+    "api.garfield",
+    "api.cheshire",
     "base_url",
     "api_key",
     "api_key_env",
@@ -2718,6 +2742,7 @@ mod tests {
             name,
             instructions: String::new(),
             model: model.map(Into::into),
+            api: None,
             registry,
             custom: None,
         };

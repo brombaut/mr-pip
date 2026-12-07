@@ -41,6 +41,9 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
    # [models]                 # optional; a crew member's model, else the session's
    # socks = "gpt-5-mini"
 
+   # [apis]                   # optional; one member's protocol, else api (#149)
+   # pip = "anthropic"
+
    # [prices]                 # optional; USD per million input, output, cached tokens
    # "gpt-5" = [1.25, 10, 0.125]
    ```
@@ -55,7 +58,8 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_MODEL_SOCKS`, `MRPIP_MODEL_MITTENS`, `MRPIP_MODEL_GARFIELD`,
-`MRPIP_MODEL_CHESHIRE`.
+`MRPIP_MODEL_CHESHIRE`, `MRPIP_API_PIP`, `MRPIP_API_SOCKS`, `MRPIP_API_MITTENS`,
+`MRPIP_API_GARFIELD`, `MRPIP_API_CHESHIRE`.
 `MRPIP_MODEL` overrides `default_model`, and `MRPIP_MODEL_SOCKS` etc. the
 `[models]` entries. `MRPIP_SESSIONS` takes `on` or `off`. `/model` switches models
 for the current run without editing the file.
@@ -89,6 +93,33 @@ fragment. `.env` files are ignored by Git but are **not** loaded by the
 application. During development, `cargo run --locked -- <flags>` runs the same
 binary from the checkout.
 
+### Mixing protocols in a crew (#149)
+
+`api` is the crew's protocol. `[apis]` gives Mr. Pip (`pip`) or a built-in
+member its own, and a [member of your own](tools.md#your-own-crew-members-125)
+takes an `api` key. Each request goes over its role's protocol, to the same
+`base_url` with the same key, so the provider has to serve both (`/responses` and
+`/messages`), as OpenCode Zen does. A member with no `api` of its own follows
+the crew's `api`, not Mr. Pip's, so moving Mr. Pip to another protocol doesn't
+move the crew:
+
+```toml
+api = "responses"
+default_model = "claude-sonnet-5-5"
+
+[apis]
+pip = "anthropic"            # Mr. Pip over Anthropic Messages
+
+[models]
+socks = "gpt-6-luna"         # Socks stays on the crew's api: Responses
+```
+
+Tools work over both. Mr. Pip's history is in his protocol, so `--resume` and
+`/crew` only carry a session on to a crew where Mr. Pip uses the same one.
+`/crew` and `/crews` show a member's protocol beside its model when it has its
+own. `[apis]` can be in a repo's `.mrpip/config` and in a saved crew; changing it
+needs a restart. Hosted `web_search` is only sent on Responses requests.
+
 ### Model IDs are checked at startup (#111)
 
 Before the first turn, mrpip fetches the provider's model list (`GET {base_url}/models`,
@@ -104,7 +135,7 @@ model setting is checked the same way.
 Before each line you enter, mrpip checks whether `~/.mrpip/config` or the repo's
 `.mrpip/config` has changed (its mtime) and rereads both if so. These settings apply
 from the next turn on: `default_model`, `[models]`, [`[members]`](tools.md#your-own-crew-members-125) and `[prices]`. The others
-(`api`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
+(`api`, `[apis]`, `base_url`, the key, `max_tokens`, `sessions`, `context_window`,
 `web_search`) are fixed for the run, so changing one only prints a note to
 restart. An env var still wins over the file.
 

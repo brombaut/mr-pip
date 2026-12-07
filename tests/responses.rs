@@ -20,6 +20,7 @@ fn request() -> Request {
         instructions: None,
         max_output_tokens: 256,
         input: vec![user_message("Hello")],
+        api: None,
     }
 }
 

@@ -51,8 +51,7 @@ slowed down notes made in the open.
 
 - Opt-in per run: never read from config or the environment and never saved.
   A resumed session does not get the flag back; pass it again. Both flags
-  need tools (`--no-tools` is an error). With `api = anthropic` there are no
-  tools, so they have no effect.
+  need tools (`--no-tools` is an error).
 - Each action is still logged. It is shown under
   `auto-approved (--purr):` or `auto-approved (--dangerously-purr):`
   instead of `confirm:`, with the same command text or diff and no question,

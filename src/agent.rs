@@ -1,4 +1,6 @@
-use crate::api::{AnthropicClient, ApiError, Item, Request, Response, output_text, user_message};
+use crate::api::{
+    AnthropicClient, Api, ApiError, Item, Request, Response, output_text, user_message,
+};
 use crate::{
     goals::{self, Goal},
     responses::{self, ResponsesClient},
@@ -72,8 +74,66 @@ impl ModelClient for AnthropicClient {
         AnthropicClient::create(self, request).await
     }
 
+    async fn create_with_tools(
+        &self,
+        request: &Request,
+        registry: &ToolRegistry,
+    ) -> Result<Response, ApiError> {
+        let tools = crate::api::anthropic_tools(registry.definitions());
+        AnthropicClient::create_with_tools(self, request, &tools).await
+    }
+
     async fn models(&self) -> Result<Vec<String>, ApiError> {
         AnthropicClient::models(self).await
+    }
+}
+
+/// Both protocols at one `base_url` with one key (#149): each request goes
+/// over its own `api`, else `default`, the crew's. Only Responses streams.
+pub struct Wire {
+    pub responses: ResponsesClient,
+    pub anthropic: AnthropicClient,
+    pub default: Api,
+}
+
+impl ModelClient for Wire {
+    async fn create(&self, request: &Request) -> Result<Response, ApiError> {
+        match request.api.unwrap_or(self.default) {
+            Api::Responses => ModelClient::create(&self.responses, request).await,
+            Api::Anthropic => ModelClient::create(&self.anthropic, request).await,
+        }
+    }
+
+    async fn create_with_tools(
+        &self,
+        request: &Request,
+        registry: &ToolRegistry,
+    ) -> Result<Response, ApiError> {
+        match request.api.unwrap_or(self.default) {
+            Api::Responses => self.responses.create_with_tools(request, registry).await,
+            Api::Anthropic => {
+                ModelClient::create_with_tools(&self.anthropic, request, registry).await
+            }
+        }
+    }
+
+    async fn stream(
+        &self,
+        request: &Request,
+        registry: Option<&ToolRegistry>,
+        delta: &mut dyn FnMut(Delta<'_>),
+    ) -> Result<Response, ApiError> {
+        match request.api.unwrap_or(self.default) {
+            Api::Responses => self.responses.stream(request, registry, delta).await,
+            Api::Anthropic => self.anthropic.stream(request, registry, delta).await,
+        }
+    }
+
+    async fn models(&self) -> Result<Vec<String>, ApiError> {
+        match self.default {
+            Api::Responses => ModelClient::models(&self.responses).await,
+            Api::Anthropic => ModelClient::models(&self.anthropic).await,
+        }
     }
 }
 
@@ -130,12 +190,12 @@ pub struct Agent<C> {
     goals: Vec<Goal>,
 }
 
-impl Agent<ResponsesClient> {
+impl<C: ModelClient> Agent<C> {
     /// Explicit opt-in with real handlers. Empty registries are rejected, not
     /// advertised. No built-ins or terminal approval policy are supplied here.
     /// Each turn supplies a fresh cancellation token; the context token is replaced.
     pub fn with_tools(
-        client: ResponsesClient,
+        client: C,
         model: impl Into<String>,
         max_output_tokens: u32,
         registry: ToolRegistry,
@@ -161,6 +221,7 @@ impl<C: ModelClient> Agent<C> {
                 instructions: None,
                 max_output_tokens,
                 input: Vec::new(),
+                api: None,
             },
             tools: None,
             crew: Vec::new(),
@@ -286,6 +347,15 @@ impl<C: ModelClient> Agent<C> {
     /// Used from the next request on (#44).
     pub fn set_model(&mut self, model: impl Into<String>) {
         self.request.model = model.into();
+    }
+
+    /// Mr. Pip's own protocol (#149); `None` is the client's.
+    pub fn set_api(&mut self, api: Option<Api>) {
+        self.request.api = api;
+    }
+
+    pub fn api(&self) -> Option<Api> {
+        self.request.api
     }
 
     /// Replace history with the model's summary of it (#46): one request with
@@ -646,6 +716,8 @@ pub struct Role {
     pub instructions: String,
     /// `None`: whatever model the orchestrator is on.
     pub model: Option<String>,
+    /// `None`: the crew's protocol, not Mr. Pip's (#149).
+    pub api: Option<Api>,
     /// `None`: no tools at all. Never holds `delegate`, so depth stays 1.
     pub registry: Option<ToolRegistry>,
     /// One the user added (#125); `None` for the built-in crew.
@@ -896,6 +968,7 @@ async fn delegate<C: ModelClient>(
             instructions: Some(role.instructions.clone()),
             max_output_tokens: 0,
             input: Vec::new(),
+            api: None,
         };
         (kept.borrow_mut().issue(role.name), request, message)
     } else {
@@ -910,6 +983,7 @@ async fn delegate<C: ModelClient>(
     };
     // Settings as they are now, as for a new run (#87).
     request.model = role.model.clone().unwrap_or_else(|| parent.model.clone());
+    request.api = role.api;
     request.max_output_tokens = parent.max_output_tokens;
     let mut tagged = |event: AgentEvent<'_>| events(AgentEvent::Crew(&id, &event));
     tagged(AgentEvent::Task(&task));
@@ -1176,6 +1250,7 @@ mod crew_tests {
             name: "socks",
             instructions: "socks rules".into(),
             model: None,
+            api: None,
             registry: None,
             custom: None,
         };
@@ -1183,6 +1258,7 @@ mod crew_tests {
             name: "felix",
             instructions: "felix rules".into(),
             model: Some("felix-model".into()),
+            api: None,
             registry: None,
             custom: Some(Custom {
                 description: "Reviews SQL migrations".into(),
@@ -1282,6 +1358,7 @@ mod crew_tests {
                 name: "socks",
                 instructions: "socks rules".into(),
                 model: Some("socks-model".into()),
+                api: None,
                 registry: Some(registry(&["fake"])),
                 custom: None,
             }]);
@@ -1371,6 +1448,7 @@ mod crew_tests {
             name: "socks",
             instructions: "socks rules".into(),
             model: Some("socks-model".into()),
+            api: None,
             registry: None,
             custom: None,
         }]);
@@ -1456,6 +1534,7 @@ mod crew_tests {
             name,
             instructions: format!("{name} rules"),
             model: Some(model.into()),
+            api: None,
             registry: tools.map(registry),
             custom: None,
         };
@@ -1569,6 +1648,7 @@ mod crew_tests {
             name,
             instructions: format!("{name} rules"),
             model: Some(name.into()),
+            api: None,
             registry: Some(registry(tools)),
             custom: None,
         };
@@ -1659,6 +1739,7 @@ mod crew_tests {
             name,
             instructions: format!("{name} rules"),
             model: Some(model.into()),
+            api: None,
             registry: Some(registry(tools)),
             custom: None,
         };

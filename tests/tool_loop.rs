@@ -289,6 +289,7 @@ async fn tty_auto_approval_for_crew_tool_replaces_request_and_aligns_nested_outp
         name: "socks",
         instructions: "test socks".into(),
         model: None,
+        api: None,
         registry: Some(fetch),
         custom: None,
     }]);
@@ -409,6 +410,7 @@ async fn crew_members_running_at_once_are_named_apart() {
         name: "socks",
         instructions: "test socks".into(),
         model: None,
+        api: None,
         registry: Some(fetch),
         custom: None,
     }]);
@@ -1109,6 +1111,7 @@ async fn tool_transport_rejects_invalid_history_before_http() {
             instructions: None,
             max_output_tokens: 256,
             input: vec![user_message("go"), fake_call("a", "one")],
+            api: None,
         };
         request.input.extend(items);
         assert!(client.create_with_tools(&request, &registry).await.is_err());

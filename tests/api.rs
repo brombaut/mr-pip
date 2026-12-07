@@ -15,6 +15,7 @@ fn request() -> Request {
         instructions: None,
         max_output_tokens: 256,
         input: vec![user_message("Weather in London?")],
+        api: None,
     }
 }
 
@@ -191,16 +192,63 @@ async fn truncated_reply_is_incomplete() {
     assert_eq!(reply.status, "incomplete");
 }
 
+/// #149: calls and results in history go out as `tool_use` and `tool_result`
+/// blocks, in alternating messages, with the tools declared; reasoning is left
+/// out. A `tool_use` reply comes back as a `function_call` item.
 #[tokio::test]
-async fn non_message_history_is_refused_before_any_request() {
+async fn tool_rounds_translate_both_ways() {
     let server = MockServer::start().await;
+    let mut reply = response();
+    reply["content"] = json!([
+        {"type": "text", "text": "checking"},
+        {"type": "tool_use", "id": "toolu_2", "name": "read_file", "input": {"path": "b"}}
+    ]);
+    reply["stop_reason"] = json!("tool_use");
+    let tools =
+        json!([{"name": "read_file", "description": "d", "input_schema": {"type": "object"}}]);
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .and(body_json(json!({
+            "model": "claude-test-model",
+            "max_tokens": 256,
+            "tools": tools,
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "Weather in London?"}]},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "two reads"},
+                    {"type": "tool_use", "id": "a", "name": "read_file", "input": {"path": "x"}},
+                    {"type": "tool_use", "id": "b", "name": "read_file", "input": {}}
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "a", "content": "{\"status\":\"success\"}"},
+                    {"type": "tool_result", "tool_use_id": "b", "content": "{\"status\":\"error\"}"}
+                ]}
+            ]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+        .expect(1)
+        .mount(&server)
+        .await;
     let mut request = request();
-    request
-        .input
-        .push(json!({"type": "function_call_output", "call_id": "c", "output": "{}"}));
-    let error = client(&server).create(&request).await.unwrap_err();
-    assert!(matches!(error, ApiError::InvalidResponse(_)), "{error:?}");
-    assert!(server.received_requests().await.unwrap().is_empty());
+    request.input.extend([
+        json!({"type": "reasoning", "id": "rs", "summary": []}),
+        json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "two reads"}]}),
+        json!({"type": "function_call", "id": "fc_a", "call_id": "a", "name": "read_file", "arguments": "{\"path\":\"x\"}"}),
+        json!({"type": "function_call", "id": "fc_b", "call_id": "b", "name": "read_file", "arguments": "{bad"}),
+        json!({"type": "function_call_output", "call_id": "a", "output": "{\"status\":\"success\"}"}),
+        json!({"type": "function_call_output", "call_id": "b", "output": "{\"status\":\"error\"}"}),
+    ]);
+    let reply = client(&server)
+        .create_with_tools(&request, tools.as_array().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(reply.status, "completed");
+    assert_eq!(reply.output[0]["content"][0]["text"], "checking");
+    assert_eq!(
+        reply.output[1],
+        json!({"type": "function_call", "id": "fc_toolu_2", "call_id": "toolu_2",
+            "name": "read_file", "arguments": "{\"path\":\"b\"}"})
+    );
 }
 
 #[tokio::test]

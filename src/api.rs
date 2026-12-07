@@ -35,6 +35,13 @@ pub fn output_text(items: &[Item]) -> impl Iterator<Item = &str> {
         })
 }
 
+/// Wire protocol, not provider: any server speaking one of these works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Api {
+    Anthropic,
+    Responses,
+}
+
 /// One inference request, in OpenAI Responses terms. The Responses client
 /// sends it almost unchanged; the Anthropic client renames it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -44,6 +51,10 @@ pub struct Request {
     pub instructions: Option<String>,
     pub max_output_tokens: u32,
     pub input: Vec<Item>,
+    /// The protocol to send it over, for a client that speaks both (#149);
+    /// `None` is the client's own.
+    #[serde(skip)]
+    pub api: Option<Api>,
 }
 
 /// One reply. `status` is `completed`, or `incomplete` when the output budget
@@ -264,10 +275,28 @@ impl AnthropicClient {
     }
 
     /// A single request, without automatic retries or conversation mutation.
-    /// Text only: history must be `message` items, and a tool call is refused.
+    /// Text only: a tool call in the reply is refused.
     pub async fn create(&self, request: &Request) -> Result<Response, ApiError> {
-        let reply: AnthropicReply = self.0.post(&anthropic_body(request)?).await?;
-        reply.into_response()
+        self.send(request, &[]).await
+    }
+
+    /// A request declaring `tools` (from [`anthropic_tools`]): the reply may
+    /// call them (#149).
+    pub async fn create_with_tools(
+        &self,
+        request: &Request,
+        tools: &[Value],
+    ) -> Result<Response, ApiError> {
+        self.send(request, tools).await
+    }
+
+    async fn send(&self, request: &Request, tools: &[Value]) -> Result<Response, ApiError> {
+        let mut body = anthropic_body(request)?;
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
+        let reply: AnthropicReply = self.0.post(&body).await?;
+        reply.into_response(!tools.is_empty())
     }
 
     pub async fn models(&self) -> Result<Vec<String>, ApiError> {
@@ -275,32 +304,77 @@ impl AnthropicClient {
     }
 }
 
+/// Anthropic tool declarations: name, description and JSON Schema (#149).
+pub fn anthropic_tools<'a>(
+    tools: impl IntoIterator<Item = &'a crate::tools::ToolDefinition>,
+) -> Vec<Value> {
+    tools
+        .into_iter()
+        .map(|tool| {
+            json!({
+                "name": tool.name,
+                "description": tool.description,
+                "input_schema": tool.input_schema,
+            })
+        })
+        .collect()
+}
+
 /// `instructions` → `system`, items → `messages`, `input_text`/`output_text`
 /// parts → `text`. Other parts (thinking, citations) pass through untouched.
+/// A `function_call` becomes a `tool_use` block and its output a
+/// `tool_result` (#149); blocks for the same role in a row share a message,
+/// as Anthropic wants turns to alternate. Responses `reasoning` and hosted
+/// tool items have no Anthropic form and are left out.
 fn anthropic_body(request: &Request) -> Result<Value, ApiError> {
-    let mut messages = Vec::new();
+    let mut messages: Vec<(&str, Vec<Value>)> = Vec::new();
     for item in &request.input {
-        let (Some("message"), Some(role @ ("user" | "assistant")), Some(content)) = (
-            item["type"].as_str(),
-            item["role"].as_str(),
-            item["content"].as_array(),
-        ) else {
-            return Err(ApiError::InvalidResponse(
-                "Anthropic history holds only user and assistant messages",
-            ));
+        let (role, blocks) = match item["type"].as_str() {
+            Some("message") => {
+                let (Some(role @ ("user" | "assistant")), Some(content)) =
+                    (item["role"].as_str(), item["content"].as_array())
+                else {
+                    return Err(ApiError::InvalidResponse(
+                        "Anthropic history holds only user and assistant messages",
+                    ));
+                };
+                let content = content.iter().map(|part| {
+                    let mut part = part.clone();
+                    if matches!(part["type"].as_str(), Some("input_text" | "output_text")) {
+                        part["type"] = json!("text");
+                    }
+                    part
+                });
+                (role, content.collect())
+            }
+            Some("function_call") => {
+                // Arguments that aren't a JSON object were refused locally;
+                // the call still needs an object here.
+                let input = item["arguments"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| json!({}));
+                let block = json!({"type": "tool_use", "id": item["call_id"],
+                    "name": item["name"], "input": input});
+                ("assistant", vec![block])
+            }
+            Some("function_call_output") => {
+                let block = json!({"type": "tool_result", "tool_use_id": item["call_id"],
+                    "content": item["output"]});
+                ("user", vec![block])
+            }
+            _ => continue,
         };
-        let content: Vec<Value> = content
-            .iter()
-            .map(|part| {
-                let mut part = part.clone();
-                if matches!(part["type"].as_str(), Some("input_text" | "output_text")) {
-                    part["type"] = json!("text");
-                }
-                part
-            })
-            .collect();
-        messages.push(json!({"role": role, "content": content}));
+        match messages.last_mut() {
+            Some((last, content)) if *last == role => content.extend(blocks),
+            _ => messages.push((role, blocks)),
+        }
     }
+    let messages: Vec<Value> = messages
+        .into_iter()
+        .map(|(role, content)| json!({"role": role, "content": content}))
+        .collect();
     let mut body = json!({
         "model": request.model,
         "max_tokens": request.max_output_tokens,
@@ -325,39 +399,51 @@ struct AnthropicReply {
 }
 
 impl AnthropicReply {
-    /// One assistant `message` item; `text` blocks become `output_text`.
-    fn into_response(self) -> Result<Response, ApiError> {
+    /// One assistant `message` item; `text` blocks become `output_text`. With
+    /// `tools`, each `tool_use` block becomes a `function_call` item after it
+    /// (#149); without, a tool call is refused.
+    fn into_response(self, tools: bool) -> Result<Response, ApiError> {
         if self.kind != "message" || self.role != "assistant" {
             return Err(ApiError::InvalidResponse("expected an assistant message"));
         }
         let malformed = |message| ApiError::MalformedResponse(de::Error::custom(message));
-        let mut content = Vec::new();
+        let unsupported = || ApiError::InvalidResponse("Anthropic tool use needs tools");
+        let (mut content, mut calls) = (Vec::new(), Vec::new());
         for mut block in self.content {
             match block.get("type").and_then(Value::as_str) {
                 Some("text") if block.get("text").is_some_and(Value::is_string) => {
                     block.insert("type".into(), json!("output_text"));
                 }
                 Some("text") => return Err(malformed("text block needs a string text")),
-                Some("tool_use") => {
-                    return Err(ApiError::InvalidResponse(
-                        "Anthropic tool use is not supported",
-                    ));
+                Some("tool_use") if tools => {
+                    let (Some(id), Some(name)) = (
+                        block.get("id").and_then(Value::as_str),
+                        block.get("name").and_then(Value::as_str),
+                    ) else {
+                        return Err(malformed("tool_use block needs a string id and name"));
+                    };
+                    let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
+                    calls.push(json!({"type": "function_call", "id": format!("fc_{id}"),
+                        "call_id": id, "name": name, "arguments": input.to_string()}));
+                    continue;
                 }
+                Some("tool_use") => return Err(unsupported()),
                 Some(_) => {}
                 None => return Err(malformed("content block must have a string type")),
             }
             content.push(Value::Object(block));
         }
         let status = match self.stop_reason.as_deref() {
-            Some("tool_use") => {
-                return Err(ApiError::InvalidResponse(
-                    "Anthropic tool use is not supported",
-                ));
-            }
+            Some("tool_use") if !tools => return Err(unsupported()),
             Some("max_tokens") => "incomplete",
             _ => "completed",
         };
-        if content.is_empty() {
+        let mut output = Vec::new();
+        if !content.is_empty() {
+            output.push(json!({"type": "message", "role": "assistant", "content": content}));
+        }
+        output.extend(calls);
+        if output.is_empty() {
             return Err(ApiError::InvalidResponse(
                 "assistant response has no content",
             ));
@@ -366,7 +452,7 @@ impl AnthropicReply {
             id: self.id,
             model: self.model,
             status: status.into(),
-            output: vec![json!({"type": "message", "role": "assistant", "content": content})],
+            output,
             usage: self.usage,
         })
     }

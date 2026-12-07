@@ -1,5 +1,5 @@
 use mr_pip::{
-    agent::{Agent, Custom, ModelClient, Role, WRITERS, register_delegate},
+    agent::{Agent, Custom, ModelClient, Role, WRITERS, Wire, register_delegate},
     api::AnthropicClient,
     bash::register_bash,
     chat::{self, Approvals, Prompt, Stats},
@@ -46,6 +46,8 @@ Settings are read from MRPIP_* env vars, then .mrpip/config at the repo's git ro
   default_model  MRPIP_MODEL  starting model ID; /model doesn't save changes
   [models] socks, mittens, garfield, cheshire  (MRPIP_MODEL_SOCKS, ...)
               the model for one crew member; unset uses the session's model
+  [apis] pip, socks, mittens, garfield, cheshire  (MRPIP_API_PIP, ...)
+              one member's protocol, so a crew can mix them; unset uses api
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
   sessions    MRPIP_SESSIONS  true (default; on in the env) saves every session to ~/.mrpip/sessions/<id>.jsonl
   context_window  MRPIP_CONTEXT_WINDOW  the model's context window in tokens, so /usage can show how full it is and
@@ -54,18 +56,18 @@ Settings are read from MRPIP_* env vars, then .mrpip/config at the repo's git ro
               e.g. \"gpt-5\" = [1.25, 10, 0.125]; estimates the session cost when the provider doesn't report it
   web_search  MRPIP_WEB_SEARCH  local adds a web_search tool that works on any provider (no key; queries go to Exa, exa.ai);
               hosted uses the provider's own web_search tool (only some providers run one); off (default)
-Edits to either file apply from the next turn for default_model, [models], [members] and [prices]; the others need a restart.
+Edits to either file apply from the next turn for default_model, [models], [members] and [prices]; the others ([apis] too) need a restart.
   /config shows which file or env var each setting came from.
 Your own crew members: a [members.<name>] table with description, prompt, and optional model and
   tools (\"read-only\" or \"none\", the default) adds one beside the built-in four, in either file.
 Saved crews: a [crews.<name>] table overrides the top of the file, e.g. stronger models
-  or another provider and key. /crews lists each one's models; /crew <name> picks one mid-session (same api only),
+  or another provider and key. /crews lists each one's models; /crew <name> picks one mid-session (Mr. Pip on the same api only),
   and /crew default goes back to the top of the file.
 Settings are what you want on every run. Flags are choices for this run only, and anything that skips a question
   (--purr, --dangerously-purr) is only ever a flag: it is never read from the environment, the config file or a saved session.
 Tools are on by default (responses API; Linux kernel 5.6+). Mr. Pip coordinates with read_file, list_files, code_search,
   web_fetch, remember, goals and delegate. Commands and edits are Mittens' job, on his crew: only Mittens has bash and edit_file.
-  With api = anthropic, chat is text-only. The workspace is the directory mrpip is started in.
+  Tools work over either api. The workspace is the directory mrpip is started in.
   bash's working directory is the workspace, but that is NOT a sandbox: approved commands can reach any path or the network.
 --no-tools: text-only chat.
 By default every bash command, file edit, web fetch and note to memory is shown and happens only if you answer y.
@@ -322,9 +324,8 @@ async fn start(
     let web_search = web_search(&file)?;
     // Validate and pin authority before discovery or any inference request.
     let (confirmation, mut prompts) = Approvals::new();
-    // Tools are on by default, in the startup directory; the anthropic API is text-only.
-    let api = config::api(&file)?;
-    let tools = if !options.no_tools && api == Api::Responses {
+    // Tools are on by default, in the startup directory, over either API (#149).
+    let tools = if !options.no_tools {
         let workspace = std::env::current_dir().map_err(|_| "cannot resolve startup workspace")?;
         // Without tools there is nothing to approve.
         let approve = options.approve.unwrap_or("ask");
@@ -355,7 +356,9 @@ async fn start(
         None
     };
     let config = Config::load(&file)?;
-    let api_name = match config.api {
+    // Mr. Pip's own protocol, which his history is native to (#149).
+    let pip_api = config::role_api(&file, "pip")?;
+    let api_name = match pip_api.unwrap_or(config.api) {
         Api::Anthropic => "anthropic",
         Api::Responses => "responses",
     };
@@ -458,18 +461,15 @@ async fn start(
         banner: info,
         terminal,
     };
-    match (config.api, tools) {
-        (Api::Anthropic, _) => {
-            let client = AnthropicClient::new(&config.api_key, &config.base_url)?;
-            let mut agent = Agent::new(client, config.default_model, max_tokens);
-            agent.set_instructions(chat::system_prompt(None, &session::today()));
-            agent.set_history(history);
-            agent.set_goals(goals);
-            run_chat(agent, chat).await
-        }
-        (Api::Responses, tools) => {
-            let client = ResponsesClient::new(&config.api_key, &config.base_url)?
-                .with_web_search(chat.settings["web_search"] == "hosted");
+    {
+        {
+            // Both protocols to the one base_url; each request picks (#149).
+            let client = Wire {
+                responses: ResponsesClient::new(&config.api_key, &config.base_url)?
+                    .with_web_search(chat.settings["web_search"] == "hosted"),
+                anthropic: AnthropicClient::new(&config.api_key, &config.base_url)?,
+                default: config.api,
+            };
             let workspace = tools
                 .as_ref()
                 .map(|(_, context, _)| context.workspace.clone());
@@ -480,6 +480,7 @@ async fn start(
                 }
                 None => Agent::new(client, config.default_model, max_tokens),
             };
+            agent.set_api(pip_api);
             let mut prompt = chat::system_prompt(workspace.as_deref(), &session::today());
             if let Some(workspace) = &workspace {
                 let mut environment = chat::approvals(approve.unwrap_or("ask")).to_owned();
@@ -517,6 +518,7 @@ async fn start(
                             + &environment
                             + rules,
                         model: role_model(&chat.file, name),
+                        api: config::role_api(&chat.file, name)?,
                         registry,
                         custom: None,
                     });
@@ -539,6 +541,7 @@ async fn start(
                                     &session::today(),
                                 ) + &rules,
                                 model: member.model.clone(),
+                                api: member.api,
                                 registry: member
                                     .read_only
                                     .then(|| registry(&workspace, read_only()).ok())

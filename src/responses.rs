@@ -588,6 +588,7 @@ mod protocol_tests {
             instructions: None,
             max_output_tokens: 42,
             input: vec![user_message("go")],
+            api: None,
         };
         request.input.extend(reply.output);
         let declarations = vec![json!({"type":"function", "name":"fake"})];
@@ -630,6 +631,7 @@ mod protocol_tests {
                 instructions: None,
                 max_output_tokens: 42,
                 input: logged.clone(),
+                api: None,
             };
             request_body(&request, &tools).unwrap()["input"].clone()
         };

@@ -26,7 +26,7 @@ The first beta. Mr. Pip is a small terminal coding agent for Linux.
 - **Tools:** `read_file` (with `start_line`/`max_lines` so a long file comes back in parts, #122), `list_files`, `code_search` (ripgrep), `bash`, `edit_file`, `web_fetch`, and `web_search` (`web_search = local`, no API key); `bash` keeps stdout/stderr bounded and tells you when bytes are dropped (#122). `bash`, file edits, web fetches and notes to memory ask first unless you start with `--purr`.
 - **Crew:** Mr. Pip coordinates and delegates scouting, commands and changes, plan reviews and second opinions to separate agents, each on its own model if you set one.
 - **Memory and skills:** notes saved to `AGENTS.md`, project instructions in the system prompt, and Agent Skills in `.agents/skills/`.
-- **Any provider:** the OpenAI Responses or Anthropic Messages protocol (Anthropic is text-only for now), `/model` to switch mid-chat, and cost in the status bar (with input and output priced apart from your `price.<model>` settings, #130).
+- **Any provider:** the OpenAI Responses or Anthropic Messages protocol, both with tools, and a crew can mix them with `[apis]` (#149), `/model` to switch mid-chat, and cost in the status bar (with input and output priced apart from your `price.<model>` settings, #130).
 - **`/crews` shows who does what:** each member's job (or your own member's description) beside their model (#148).
 - **Long output:** when `bash` cuts a stream, the whole of it is saved under `.mrpip/output/` for the model to search or read (#143).
 - **Loop guard:** the same tool call three times in a row asks you before it runs again, even under `--purr` (#141).
