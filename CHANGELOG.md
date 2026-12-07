@@ -27,6 +27,7 @@ The first beta. Mr. Pip is a small terminal coding agent for Linux.
 - **Crew:** Mr. Pip coordinates and delegates scouting, commands and changes, plan reviews and second opinions to separate agents, each on its own model if you set one.
 - **Memory and skills:** notes saved to `AGENTS.md`, project instructions in the system prompt, and Agent Skills in `.agents/skills/`.
 - **Any provider:** the OpenAI Responses or Anthropic Messages protocol, both with tools, and a crew can mix them with `[apis]` (#149), `/model` to switch mid-chat, and cost in the status bar (with input and output priced apart from your `price.<model>` settings, #130).
+- **Steer mid-turn:** Ctrl+Enter (or Ctrl-G) sends a message that joins the turn after the running tool calls, without stopping it (#146).
 - **Questions when the goals aren't clear:** Mr. Pip asks a round or two of numbered questions, each with a recommended answer, before setting goals for a vague request (#131).
 - **Salem, the plan observer:** a goal is marked done only once Salem has checked the whole goal was met (#127).
 - **`/savecrew`:** save the crew in use as a saved crew without editing the config by hand (#139).

@@ -313,19 +313,26 @@ impl View {
 /// The messages waiting for the turn to end (#129), the next to go first: a
 /// row each, at most `limit`.
 pub(crate) fn queued_rows(
-    queue: &VecDeque<String>,
+    (steering, queue): (&[String], &VecDeque<String>),
     style: Style,
     width: usize,
     limit: usize,
 ) -> Vec<String> {
-    let mut rows: Vec<String> = queue
+    // Steering first: it joins this turn; the queue waits for the next (#146).
+    let mut rows: Vec<String> = steering
         .iter()
-        .map(|line| format!("  queued: {}", one_line(line)))
+        .map(|line| format!("  steering: {}", one_line(line)))
+        .chain(
+            queue
+                .iter()
+                .map(|line| format!("  queued: {}", one_line(line))),
+        )
         .collect();
+    let total = rows.len();
     if rows.len() > limit {
         rows.truncate(limit.saturating_sub(1));
         if limit > 0 {
-            rows.push(format!("  … {} more queued", queue.len() - rows.len()));
+            rows.push(format!("  … {} more queued", total - rows.len()));
         }
     }
     let (dim, reset) = (style.paint(DIM), style.paint(RESET));
@@ -492,7 +499,7 @@ mod tests {
     #[test]
     fn queued_messages_take_a_row_each_in_the_order_they_go() {
         let queue = VecDeque::from(["one\ntwo", "three", "four"].map(String::from));
-        let rows = |width, limit| queued_rows(&queue, Style::default(), width, limit);
+        let rows = |width, limit| queued_rows((&[], &queue), Style::default(), width, limit);
         assert_eq!(
             rows(80, 3),
             ["  queued: one two", "  queued: three", "  queued: four"]

@@ -167,6 +167,7 @@ impl Session {
                 return Ok(());
             }
             AgentEvent::Request(items) => ("request", json!({"history_items": items})),
+            AgentEvent::Steered(text) => ("steer", json!({"text": text})),
             AgentEvent::Retry {
                 attempt,
                 wait,

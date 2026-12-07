@@ -152,6 +152,8 @@ pub enum AgentEvent<'a> {
     Request(usize),
     /// A received reply, before validation.
     Response(&'a Response),
+    /// A steering message joined the history mid-turn (#146).
+    Steered(&'a str),
     /// The request failed in a way worth trying again (#142): retry
     /// `attempt` of `api::RETRIES` goes out after `wait`.
     Retry {
@@ -188,7 +190,13 @@ pub struct Agent<C> {
     /// The user's goals as Mr. Pip last set them (#123). Outside history, so
     /// cancelling and compacting leave them alone.
     goals: Vec<Goal>,
+    /// Messages the user sent to steer the turn (#146): each joins the
+    /// history after the round of tool calls running when it came.
+    steering: Steering,
 }
+
+/// Where the terminal puts steering messages for the turn to pick up (#146).
+pub type Steering = Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
 
 impl<C: ModelClient> Agent<C> {
     /// Explicit opt-in with real handlers. Empty registries are rejected, not
@@ -227,6 +235,7 @@ impl<C: ModelClient> Agent<C> {
             crew: Vec::new(),
             kept: RefCell::default(),
             goals: Vec::new(),
+            steering: Steering::default(),
         }
     }
 
@@ -360,6 +369,12 @@ impl<C: ModelClient> Agent<C> {
         self.request.api
     }
 
+    /// The steering queue (#146): push to it while a turn runs. What the
+    /// turn hasn't taken when it ends is still there.
+    pub fn steering(&self) -> Steering {
+        self.steering.clone()
+    }
+
     /// Replace history with the model's summary of it (#46): one request with
     /// `prompt` appended, then history becomes `note` and the reply. The last
     /// `keep` user turns stay verbatim after it (#112), unless nothing older
@@ -455,7 +470,7 @@ impl<C: ModelClient> Agent<C> {
             tools,
             (&self.crew, &self.kept),
             usize::MAX,
-            &cancellation,
+            (&cancellation, Some(&self.steering)),
             &mut events,
         )
         .await
@@ -551,7 +566,7 @@ async fn rounds<C: ModelClient>(
     tools: Option<(&ToolRegistry, &ToolContext)>,
     (crew, kept): (&[Role], &RefCell<Kept>),
     cap: usize,
-    cancellation: &Cancellation,
+    (cancellation, steering): (&Cancellation, Option<&Steering>),
     events: &mut dyn FnMut(AgentEvent<'_>),
 ) -> Result<Response, ApiError> {
     if text.trim().is_empty() {
@@ -688,6 +703,15 @@ async fn rounds<C: ModelClient>(
         *request = pending.clone();
         if cancellation.is_cancelled() {
             return Err(ApiError::Cancelled);
+        }
+        // Steering (#146): after this round's results, before the next request.
+        let steered: Vec<String> = steering
+            .map(|queue| queue.lock().expect("steering lock").drain(..).collect())
+            .unwrap_or_default();
+        for text in steered {
+            events(AgentEvent::Steered(&text));
+            pending.input.push(user_message(text));
+            *request = pending.clone();
         }
     }
     unreachable!("the loop only ends by returning")
@@ -1058,7 +1082,7 @@ async fn delegate<C: ModelClient>(
         role.registry.as_ref().map(|registry| (registry, &context)),
         (&[], kept),
         MAX_CREW_ROUNDS,
-        &context.cancellation,
+        (&context.cancellation, None),
         &mut tagged,
     ))
     .await;
@@ -1448,6 +1472,63 @@ mod crew_tests {
         );
         assert_eq!(agent.goals()[0].status, crate::goals::Status::Done);
         assert_eq!(agent.goals()[0].goal, "Ship it");
+    }
+
+    /// #146: a steering message sent while a round runs joins the history
+    /// after that round's results, and the turn goes on; one the turn never
+    /// reaches a boundary for stays queued.
+    #[tokio::test]
+    async fn steering_joins_after_the_round_that_was_running() {
+        let client = Scripted(
+            |request: &Request| {
+                reply(match request.input.len() {
+                    1 => json!([call("a", "fake", json!({}))]),
+                    _ => text("going left"),
+                })
+            },
+            RefCell::new(Vec::new()),
+        );
+        let mut agent = Agent::new(client, "main", 256);
+        let steering = agent.steering();
+        let mut tools = ToolRegistry::default();
+        tools
+            .register("fake", "fake", move |_: Empty, _| {
+                steering.lock().unwrap().push_back("go left".into());
+                async {
+                    ToolOutcome::Success {
+                        output: Value::Null,
+                    }
+                }
+            })
+            .unwrap();
+        agent.tools = Some((
+            tools,
+            ToolContext {
+                workspace: "/unused".into(),
+                confirmation: None,
+                cancellation: Cancellation::default(),
+            },
+        ));
+        let mut steered = Vec::new();
+        agent
+            .send_message_with_events("go", Cancellation::default(), &mut |event| {
+                if let AgentEvent::Steered(text) = event {
+                    steered.push(text.to_owned());
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(steered, ["go left"]);
+        assert_eq!(agent.history()[2]["type"], "function_call_output");
+        assert_eq!(agent.history()[3], user_message("go left"));
+        assert_eq!(
+            output_text(&agent.history()[4..]).collect::<String>(),
+            "going left"
+        );
+        // No round to follow: it waits for the terminal to send it next.
+        agent.steering().lock().unwrap().push_back("later".into());
+        agent.send_message("hi").await.unwrap();
+        assert_eq!(agent.steering().lock().unwrap().len(), 1);
     }
 
     /// Records each approval prompt, with whose it is, and gives one answer.

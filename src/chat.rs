@@ -1569,7 +1569,8 @@ const HELP: &str = "\
 /compact           replace the history with a summary of it, to free context
 /exit              quit (alias /quit)
 Start a message with // to send one that begins with /.
-Keys: esc stops the work, ctrl+o shows or hides every tool call.";
+Keys: esc stops the work, ctrl+enter (or ctrl+g) steers it after the running tool calls,
+ctrl+o shows or hides every tool call.";
 
 /// Every command name, aliases too, in `/help` order.
 pub const COMMANDS: [&str; 18] = [

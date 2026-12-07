@@ -58,6 +58,9 @@ pub enum Key {
     Esc,
     /// Ctrl-O: show or hide every tool call (#119); the chat loop handles it.
     Detail,
+    /// Ctrl+Enter, or Ctrl-G where a terminal sends Ctrl+Enter as Enter: steer
+    /// Mr. Pip mid-turn (#146). Enter when no turn is running.
+    Steer,
 }
 
 /// Raw mode for stdin until dropped. Output processing (`\n` → `\r\n`) and
@@ -154,6 +157,7 @@ fn decode(
         0x15 => Key::Clear,
         0x04 => Key::Eof,
         0x0f => Key::Detail,
+        0x07 => Key::Steer,
         b'\t' => Key::Tab,
         0x1b if !pending() => Key::Esc,
         0x1b => {
@@ -182,12 +186,17 @@ fn decode(
                 b"3~" => Key::Delete,
                 b"5~" => Key::PageUp,
                 b"6~" => Key::PageDown,
-                // Enter with a modifier: xterm's `27;<mod>;13~` or the CSI u `13;<mod>u`.
-                sequence if is_modified_enter(sequence) => Key::Newline,
+                // Enter with a modifier: xterm's `27;<mod>;13~` or the CSI u
+                // `13;<mod>u`. Ctrl (5) steers (#146); Shift, Alt and the rest
+                // make a newline.
                 b"200~" => {
                     return paste(byte).map(|text| text.map(|text| Some(Input::Paste(text))));
                 }
-                _ => return Ok(Some(None)),
+                sequence => match enter_modifier(sequence) {
+                    Some(b"5") => Key::Steer,
+                    Some(modifier) if modifier != b"1" => Key::Newline,
+                    _ => return Ok(Some(None)),
+                },
             }
         }
         byte if byte < 0x20 => return Ok(Some(None)),
@@ -241,16 +250,17 @@ fn paste(byte: &impl Fn() -> io::Result<Option<u8>>) -> io::Result<Option<String
     ))
 }
 
-fn is_modified_enter(sequence: &[u8]) -> bool {
-    let modifier = sequence
+/// The modifier of an Enter with one, as its digits.
+fn enter_modifier(sequence: &[u8]) -> Option<&[u8]> {
+    sequence
         .strip_prefix(b"27;")
         .and_then(|rest| rest.strip_suffix(b";13~"))
         .or_else(|| {
             sequence
                 .strip_prefix(b"13;")
                 .and_then(|rest| rest.strip_suffix(b"u"))
-        });
-    modifier.is_some_and(|modifier| !modifier.is_empty() && modifier != b"1")
+        })
+        .filter(|modifier| !modifier.is_empty())
 }
 
 pub enum Edit {
@@ -355,7 +365,7 @@ impl Editor {
                     }
                 }
             }
-            Key::Enter => {
+            Key::Enter | Key::Steer => {
                 let line: String = self.line.drain(..).collect();
                 self.cursor = 0;
                 self.recall = None;
@@ -734,7 +744,7 @@ mod tests {
             ]
         );
         // Other control bytes, Alt+key and unknown sequences are dropped.
-        assert_eq!(keys(b"\x07\x1bx\x1b[99Zb"), [Key::Char('b')]);
+        assert_eq!(keys(b"\x0b\x1bx\x1b[99Zb"), [Key::Char('b')]);
     }
 
     fn typed(editor: &mut Editor, text: &str) {
@@ -879,5 +889,9 @@ mod tests {
             assert_eq!(keys(sequence), [Key::Newline]);
         }
         assert_eq!(keys(b"\x1b[13;1u"), []);
+        // #146: Ctrl+Enter (either encoding) and Ctrl-G steer.
+        for sequence in [&b"\x1b[13;5u"[..], b"\x1b[27;5;13~", b"\x07"] {
+            assert_eq!(keys(sequence), [Key::Steer]);
+        }
     }
 }

@@ -836,6 +836,7 @@ pub(crate) fn display_event(
             | AgentEvent::TextDelta(_)
             | AgentEvent::UnseenDelta(_) => None,
             AgentEvent::Request(items) => Some(format!("api request ({items} history items)")),
+            AgentEvent::Steered(_) => None,
             AgentEvent::Retry {
                 attempt,
                 wait,
@@ -920,6 +921,18 @@ pub(crate) fn display_event(
         AgentEvent::AssistantText(text) => {
             write!(output, "{}", reply_block(style, text))?;
             output.flush()
+        }
+        // A steering message (#146), as it joins the turn.
+        AgentEvent::Steered(text) => {
+            let indent = if style.tty { "  " } else { "" };
+            writeln!(
+                errors,
+                "{indent}{}steering: {}{}",
+                style.paint(USER),
+                display_text(&text.replace(char::is_control, " ")),
+                style.paint(RESET)
+            )?;
+            errors.flush()
         }
         AgentEvent::Compacted { reason, .. } => {
             writeln!(

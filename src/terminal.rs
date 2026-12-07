@@ -137,7 +137,7 @@ fn toggle_detail(
 /// Status bar hints (#53), by what keys do right now.
 const IDLE_HINT: &str = "/help for commands";
 const LEAVING_HINT: &str = "ctrl+c again to exit";
-const BUSY_HINT: &str = "enter to queue · ctrl+o for detail";
+const BUSY_HINT: &str = "enter to queue · ctrl+enter to steer · ctrl+o for detail";
 const APPROVAL_HINT: &str = "y/n · esc to cancel";
 
 /// The status bar's lines: where (model, workspace or tools off, session),
@@ -643,6 +643,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
             _ => None,
         };
         let cancellation = Cancellation::default();
+        // Ctrl+Enter mid-turn (#146): the turn takes these after a round.
+        let steering = agent.steering();
         let started = Instant::now();
         // (live region on screen, the spinner's label). The region is the
         // spinner row, the input box and the bar, so the next message can be
@@ -745,6 +747,7 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                         event,
                         AgentEvent::AssistantText(_)
                             | AgentEvent::Tool(_)
+                            | AgentEvent::Steered(_)
                             | AgentEvent::Compacted { .. }
                     )
                 };
@@ -819,7 +822,13 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                     );
                     let mut above = vec![line];
                     // What waits to be sent sits right above the box (#129).
-                    let waiting = queued_rows(queue, style, width(), view_limit());
+                    let steered: Vec<String> = steering
+                        .lock()
+                        .expect("steering lock")
+                        .iter()
+                        .cloned()
+                        .collect();
+                    let waiting = queued_rows((&steered, queue), style, width(), view_limit());
                     let room = view_limit() - waiting.len();
                     above.extend(view.borrow().rows(style, width(), room));
                     above.extend(waiting);
@@ -871,6 +880,16 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             release(&held, errors)?;
                             view.borrow_mut().forget_tools();
                             toggle_detail(&detail, &hidden, style, errors)?;
+                            draw_live(&mut editor, errors, frame, &queue)?;
+                        }
+                        // Ctrl+Enter steers this turn instead of waiting for it (#146).
+                        Some(Ok(Input::Key(Key::Steer))) => {
+                            if let Edit::Submit(line) = editor.key(Key::Steer)
+                                && !line.trim().is_empty()
+                            {
+                                steering.lock().expect("steering lock").push_back(line);
+                            }
+                            let (_, errors) = &mut *terminal.borrow_mut();
                             draw_live(&mut editor, errors, frame, &queue)?;
                         }
                         Some(Ok(Input::Key(key))) => {
@@ -1065,6 +1084,11 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 }
             }
         };
+        // Steering the turn ended before taking waits like a queued message.
+        let left: Vec<String> = steering.lock().expect("steering lock").drain(..).collect();
+        for line in left.into_iter().rev() {
+            queue.push_front(line);
+        }
         if ending == Ending::Cancelled {
             // Esc stops the work, so nothing queued behind it starts by itself:
             // it goes back in the input line, before anything typed since (#123).

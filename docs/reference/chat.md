@@ -65,7 +65,17 @@ What the terminal shows, the keys and slash commands, streaming, and the session
   the turn before it ends, failed turns included; its row goes and it becomes an
   ordinary `> message` line. On a short screen the last rows become
   `… N more queued`. Esc cancels the running turn and puts the rest of the
-  queue back in the input box, before anything typed since. Replies get markdown styling (#66): headings, bullets (nested ones
+  queue back in the input box, before anything typed since.
+  **Ctrl+Enter** during a turn steers it instead (#146): the message is pinned as
+  `steering: …` above the queued ones, and when the round of tool calls running
+  now finishes, it joins the history as a user message after that round's
+  results, and the turn carries on with it. It shows as `steering: …` in the
+  transcript and as a `steer` line in the session log. Crew runs keep going; Mr.
+  Pip can `continue` a crew member with the change. If the turn ends without
+  another round, the message is sent next, like a queued one; Esc puts it back in
+  the input box with the queue. Terminals that send Ctrl+Enter as a plain Enter
+  (no xterm `modifyOtherKeys` or CSI u) can use **Ctrl-G**. With no turn running,
+  both are Enter. Replies get markdown styling (#66): headings, bullets (nested ones
   keep their indent, with a marker per level), bold, inline code, fenced
   blocks, `>` quotes, `---` rules, `[text](url)` links (shown as underlined
   text followed by the URL, never hidden behind it) and GitHub tables. A table
@@ -347,6 +357,7 @@ Every line has `ts` (Unix milliseconds) and `type`:
 | `session_start`, `resume`, `switch` | `switch` is a change of [saved crew](setup.md#saved-crews-133) (#133). `version`, `crew` (the saved crew, `null` for the top of the file), `api`, `base_url`, `model`, `max_tokens`, `context_window`, `tools`, `web_search` (`off` when tools are off), `workspace`, `approve` (`ask`, `guarded` or `all`), `sources` (where each setting came from, #137) |
 | `user` | `text` |
 | `request` | `history_items` (pair with the next `response` for latency) |
+| `steer` | `text`: a steering message that joined the turn after a round of tool calls (#146) |
 | `retry` | `attempt` (1–4), `wait_ms`, `error`: the failed request is sent again after the wait (#142) |
 | `response` | `reply`: the full reply, with `id`, `model`, `status`, `usage` and `output` items; `cost`: `{"usd", "exact"}` for that request, or `null` when unknown |
 | `assistant_text` | `text` shown between tool rounds |
