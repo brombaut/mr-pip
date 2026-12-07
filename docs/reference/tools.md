@@ -498,9 +498,10 @@ You review SQL migrations. Look for table locks, data loss and missing indexes.
   reserved or invalid name, an unknown key, a blank `description` or `prompt`,
   another `tools` value). The rest of the file, and the other members, load.
   Members belong to the whole file, not to one [saved crew](setup.md#saved-crews-133).
-- **Where they show:** the start screen, `/crew` and `/crews` list them with
+- **Where they show:** the start screen and `/crew` list them with
   their model and tools; their job is the start of the `description` and the
   file it came from, e.g. `Reviews SQL migrations for locking and… (.mrpip/config)`.
+  `/crews` shows the same start of the `description`, without the file (#148).
 - **Editing the config** adds, changes or removes members from the next turn,
   `delegate` included (#87); no restart. The change is noted on screen and
   logged as a `config` line.

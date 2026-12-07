@@ -1262,7 +1262,8 @@ async fn saved_crews_switch_provider_and_models_and_resume_on_them() {
     for expected in [
         "* default  responses",
         "  hard     responses",
-        "    socks      s",
+        // Each member's job beside their model (#148).
+        "    socks      s            Explores the codebase\n",
         "    pip        big",
         "no saved crew `nope`",
         "switching to crew hard",

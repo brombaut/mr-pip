@@ -840,6 +840,15 @@ fn job(name: &str) -> &'static str {
     }
 }
 
+/// A user's own member's description, cut at 40 characters (#125, #148).
+fn short(description: &str) -> String {
+    let mut about: String = description.chars().take(40).collect();
+    if about.len() < description.len() {
+        about.push('…');
+    }
+    about
+}
+
 /// Pip, then the crew: name, model, what their tools can do, and their job.
 /// A user's own member's job is its description, cut short, and its file (#125).
 fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'static str, String)> {
@@ -859,13 +868,7 @@ fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'sta
     )];
     for role in agent.crew() {
         let job = match &role.custom {
-            Some(custom) => {
-                let mut about: String = custom.description.chars().take(40).collect();
-                if about.len() < custom.description.len() {
-                    about.push('…');
-                }
-                format!("{about} ({})", custom.source)
-            }
+            Some(custom) => format!("{} ({})", short(&custom.description), custom.source),
             None => job(role.name).to_owned(),
         };
         members.push((
@@ -1692,18 +1695,35 @@ pub fn crews(file: &ConfigFile, active: Option<&str>) -> String {
     for crew in lineups(file) {
         let mark = if crew.name == active { '*' } else { ' ' };
         lines.push(format!("{mark} {:<9}{}", crew.name, crew.provider));
-        for (member, model) in &crew.members {
-            lines.push(format!("    {member:<11}{model}"));
+        for row in crew.rows() {
+            lines.push(format!("    {row}"));
         }
     }
     lines.join("\n")
 }
 
-/// One saved crew (#133): `api  base_url`, and each member's model.
+/// One saved crew (#133): `api  base_url`, and each member's model and job.
 pub struct Lineup {
     pub name: String,
     pub provider: String,
-    pub members: Vec<(String, String)>,
+    /// Name, model, and what they do (#148).
+    pub members: Vec<(String, String, String)>,
+}
+
+impl Lineup {
+    /// A row per member: name, model, job, in columns.
+    pub fn rows(&self) -> Vec<String> {
+        let width = self.members.iter().map(|m| m.1.chars().count()).max();
+        self.members
+            .iter()
+            .map(|(member, model, about)| {
+                let width = width.unwrap_or(0);
+                format!("{member:<11}{model:<width$}  {about}")
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
 }
 
 /// The top of the file (`default`), then each saved crew, in file order.
@@ -1721,17 +1741,18 @@ pub fn lineups(file: &ConfigFile) -> Vec<Lineup> {
                 (
                     role.to_string(),
                     model.unwrap_or_else(|| "same as pip".into()),
+                    job(role).to_owned(),
                 )
             });
             // The user's own (#125), the same in every crew.
             let own = named.members().iter().map(|member| {
                 let model = member.model.clone().unwrap_or_else(|| "same as pip".into());
-                (member.name.clone(), model)
+                (member.name.clone(), model, short(&member.description))
             });
             Some(Lineup {
                 name: name.to_owned(),
                 provider: format!("{api}  {url}"),
-                members: std::iter::once(("pip".into(), pip))
+                members: std::iter::once(("pip".into(), pip, job("pip").into()))
                     .chain(roles)
                     .chain(own)
                     .collect(),

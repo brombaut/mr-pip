@@ -73,14 +73,9 @@ impl Explorer {
             .into_iter()
             .map(|crew| Entry {
                 tag: if crew.name == active { "in use" } else { "" },
+                body: crew.rows().join("\n"),
                 about: crew.provider,
                 path: String::new(),
-                body: crew
-                    .members
-                    .iter()
-                    .map(|(member, model)| format!("{member:<11}{model}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
                 skill: false,
                 name: crew.name,
             })
@@ -429,7 +424,7 @@ mod tests {
     #[test]
     fn crews_start_on_the_one_in_use_show_its_lineup_and_pick_with_enter() {
         let file = crate::config::ConfigFile::parse(
-            "base_url = 'u'\ndefault_model = 'a'\n[crews.hard]\ndefault_model = 'big'\n[crews.hard.models]\nsocks = 's'\n",
+            "base_url = 'u'\ndefault_model = 'a'\n[members.felix]\ndescription = 'Reviews SQL migrations against the schema rules'\nprompt = 'p'\n[crews.hard]\ndefault_model = 'big'\n[crews.hard.models]\nsocks = 's'\n",
         )
         .unwrap();
         let mut explorer = Explorer::crews(crate::chat::lineups(&file), "hard");
@@ -441,6 +436,13 @@ mod tests {
         );
         assert!(screen.contains("pip        big"), "{screen}");
         assert!(screen.contains("socks      s"), "{screen}");
+        // Who does what (#148): a built-in's job, a member's description cut short.
+        assert!(screen.contains("Explores the codebase"), "{screen}");
+        let wide = explorer.render(80, 20, false).join("\n");
+        assert!(
+            wide.contains("felix      same as pip  Reviews SQL migrations against the schem…"),
+            "{wide}"
+        );
         assert!(screen.contains("enter pick"), "{screen}");
         // The lineup follows the highlight.
         press(&mut explorer, &[Key::Up]);
