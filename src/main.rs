@@ -44,9 +44,9 @@ Settings are read from MRPIP_* env vars, then .mrpip/config at the repo's git ro
   api_key     MRPIP_API_KEY   credential sent only to base_url
   api_key_env MRPIP_API_KEY_ENV  instead of api_key: the env var holding the key, e.g. ANTHROPIC_API_KEY
   default_model  MRPIP_MODEL  starting model ID; /model doesn't save changes
-  [models] socks, mittens, garfield, cheshire, stan  (MRPIP_MODEL_SOCKS, ...)
+  [models] socks, mittens, garfield, cheshire, stan, chester  (MRPIP_MODEL_SOCKS, ...)
               the model for one crew member; unset uses the session's model
-  [apis] pip, socks, mittens, garfield, cheshire, stan  (MRPIP_API_PIP, ...)
+  [apis] pip, socks, mittens, garfield, cheshire, stan, chester  (MRPIP_API_PIP, ...)
               one member's protocol, so a crew can mix them; unset uses api
   max_tokens  MRPIP_MAX_TOKENS  output budget (default 4096)
   sessions    MRPIP_SESSIONS  true (default; on in the env) saves every session to ~/.mrpip/sessions/<id>.jsonl
@@ -501,10 +501,14 @@ async fn start(
                 let search = (chat.settings["web_search"] == "local").then_some("web_search");
                 let read_only = || READ_ONLY.iter().copied().chain(search);
                 let mut crew = Vec::new();
-                for name in ["socks", "mittens", "garfield", "cheshire", "stan"] {
+                for name in [
+                    "socks", "mittens", "garfield", "cheshire", "stan", "chester",
+                ] {
                     let registry = match name {
                         "socks" | "garfield" | "stan" => Some(registry(workspace, read_only())?),
                         "mittens" => Some(registry(workspace, read_only().chain(WRITERS))?),
+                        // Edits for the config, never bash (#140).
+                        "chester" => Some(registry(workspace, read_only().chain(["edit_file"]))?),
                         _ => None,
                     };
                     // The critic starts clean: no project instructions.

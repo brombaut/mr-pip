@@ -776,7 +776,8 @@ pub struct Custom {
 /// The most inference requests one delegation may make.
 pub const MAX_CREW_ROUNDS: usize = 40;
 
-/// Tools that change things. Only mittens has them, and runs alone (#116).
+/// Tools that change things. Only mittens has them all (chester has
+/// edit_file, #140); either runs alone (#116).
 pub const WRITERS: [&str; 2] = ["bash", "edit_file"];
 
 /// A `delegate` call to a crew member without `WRITERS`, which may run
@@ -916,16 +917,16 @@ struct Delegation {
     /// screen ("Finding where tool lines are printed"). They don't see it.
     #[serde(default)]
     task: String,
-    /// socks, mittens and the user's own members: what to find out or change.
+    /// A brief (everyone but garfield and cheshire): what to find out or change.
     #[serde(default)]
     goal: String,
-    /// socks, mittens: what they need to know that they can't cheaply discover.
+    /// A brief: what they need to know that they can't cheaply discover.
     #[serde(default)]
     context: String,
-    /// socks, mittens: what counts as finished.
+    /// A brief: what counts as finished.
     #[serde(default)]
     done: String,
-    /// socks, mittens: what to send back.
+    /// A brief: what to send back.
     #[serde(default)]
     report: String,
     /// garfield: the full text of the plan, spec or diff to review.
@@ -1120,7 +1121,7 @@ async fn delegate<C: ModelClient>(
         Err(ApiError::Cancelled) => ToolOutcome::Interrupted {
             output: Value::Null,
             reason: "cancelled".into(),
-            side_effects_uncertain: name == "mittens",
+            side_effects_uncertain: matches!(name, "mittens" | "chester"),
         },
         Err(error) => ToolOutcome::error(format!(
             "{id} stopped without a report: {error}. Its work so far is kept: continue {id} to pick it up"

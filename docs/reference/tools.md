@@ -432,8 +432,8 @@ names it; he never starts one unless you ask.
 
 Mr. Pip is the orchestrator: he talks to you and holds the plan. He can look
 things up but has no `bash` or `edit_file` (#116): every command and every file
-change, however small, goes to Mittens. His one way to write is `remember`. The `delegate`
-tool hands a task to one of five crew members, or to [one of your own](#your-own-crew-members-125),
+change, however small, goes to Mittens, except changes to his own config, which go to Chester (#140). His one way to write is `remember`. The `delegate`
+tool hands a task to one of six crew members, or to [one of your own](#your-own-crew-members-125),
 who works in a context of their own and sends back a report. What they read on the way never enters Mr. Pip's
 context; only the report does.
 
@@ -444,11 +444,12 @@ context; only the report does.
 | `garfield` | critic | only the plan, spec or diff sent to it | same as `socks` | no |
 | `cheshire` | advisor | a question and the conversation as a plain-text transcript | none | yes |
 | `stan` | plan observer: confirms a goal is done ([#127](#the-goals-goals-123)) | a brief: the goal's exact text, what done means, the evidence | same as `socks` | yes |
+| `chester` | config specialist: reads and changes `~/.mrpip/config` and the repo's `.mrpip/config` ([below](#chester-the-config-specialist-140)) | a brief | the scout's, plus `edit_file` | yes |
 
-- **A brief** for `socks`, `mittens` or `stan` has four fields, `goal`, `context`,
+- **A brief** for `socks`, `mittens`, `stan` or `chester` has four fields, `goal`, `context`,
   `done` and `report`. If any is empty the call is refused and nobody runs.
 - **Models:** each role uses the session's model unless it has an entry under `[models]`
-  (`socks`, `mittens`, `garfield`, `cheshire`, `stan`; env: `MRPIP_MODEL_SOCKS`, ...).
+  (`socks`, `mittens`, `garfield`, `cheshire`, `stan`, `chester`; env: `MRPIP_MODEL_SOCKS`, ...).
   Compaction isn't a role: it uses the session's model (#134).
 - **Rules in code:** a crew member cannot delegate. It gets at most 40 requests
   per delegation, then stops with "ran out of turns". Approvals, `--purr`,
@@ -460,7 +461,7 @@ context; only the report does.
   code; ask for a review, or to skip it, at any time. `/crew` warns when
   Garfield and Mittens are on the same model.
 - **At the same time (#116):** `delegate` calls in a row in one reply to
-  `socks`, `garfield`, `cheshire` or `stan` run at once. `mittens` always runs alone,
+  `socks`, `garfield`, `cheshire` or `stan` run at once. `mittens` and `chester` always run alone,
   so there is never more than one writer. Approvals from runs at once wait
   their turn, one prompt at a time.
 - **Ids and follow-ups (#116):** each run gets an id, numbered per crew member
@@ -510,6 +511,31 @@ context; only the report does.
   requests only.
 - The role prompts are `prompts/crew/<name>.md`, compiled in like the others.
 
+### Chester, the config specialist (#140)
+
+Chester works on Mr. Pip's own configuration: settings, models, protocols,
+prices, saved crews and your own crew members, in `~/.mrpip/config` and the
+repo's `.mrpip/config`. Ask Mr. Pip for something like "add a read-only
+member for docs to this repo" or "put Socks on a cheaper model" and he
+sends it to Chester; questions about the config go there too.
+
+- **Its reference is this build's docs.** Chester's prompt carries
+  [setup.md](setup.md) and the [members section](#your-own-crew-members-125)
+  below, compiled in, so it knows the keys and rules of the version that is
+  running. A test fails if a setting or a built-in name is missing from that
+  reference.
+- **Its edits are ordinary edits.** Chester has the read-only tools and
+  `edit_file`, no `bash`. Every edit shows you the file and the diff and waits
+  for `y`; under `--purr`, `~/.mrpip/config` still asks because it may hold
+  credentials ([#150](approvals.md#home-files-that-may-hold-credentials-150)).
+  Your key reads as `[api key hidden]` and can't be written back (#151).
+- **It never writes a key,** and keeps `api`, `base_url`, `api_key` and
+  `api_key_env` out of the repo file, which refuses them anyway (#137).
+- **It can't see your `/model` picks:** they live only in the session.
+  `/savecrew <name>` saves them (#139).
+- A change takes effect from the next turn, or after a restart for the ones
+  [that need one](setup.md#editing-the-config-mid-session-87), and Chester says which.
+
 ### Your own crew members (#125)
 
 The four above always ship with Mr. Pip. You can add your own beside them, in
@@ -537,7 +563,7 @@ You review SQL migrations. Look for table locks, data loss and missing indexes.
   with `continue`, the 40-request limit and approvals unchanged. Members never
   have `bash` or `edit_file`, so they run alongside `socks`, `garfield`, `cheshire` and `stan`.
 - **Names:** lowercase letters, digits, `-` and `_`, starting with a letter, at
-  most 24 characters. `pip`, `socks`, `mittens`, `garfield`, `cheshire` and `stan` are
+  most 24 characters. `pip`, `socks`, `mittens`, `garfield`, `cheshire`, `stan` and `chester` are
   taken: a member can only add to the crew. A repo member replaces a home one of
   the same name, whole.
 - **A bad member is left out,** with a warning naming the file and line (a

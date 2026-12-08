@@ -19,9 +19,11 @@ pub const REPO_CONFIG_PATH: &str = ".mrpip/config";
 /// (setting, env var) for every setting a config file may hold. Crew models
 /// are `[models]` in the file and `model.<role>` here; their protocols
 /// `[apis]` and `api.<role>` (#149).
-const SETTINGS: [(&str, &str); 20] = [
+const SETTINGS: [(&str, &str); 22] = [
     ("model.stan", "MRPIP_MODEL_STAN"),
     ("api.stan", "MRPIP_API_STAN"),
+    ("model.chester", "MRPIP_MODEL_CHESTER"),
+    ("api.chester", "MRPIP_API_CHESTER"),
     ("api.pip", "MRPIP_API_PIP"),
     ("api.socks", "MRPIP_API_SOCKS"),
     ("api.mittens", "MRPIP_API_MITTENS"),
@@ -79,7 +81,9 @@ pub struct Member {
 }
 
 /// Names a member can't take: the built-in crew and Mr. Pip.
-pub const RESERVED: [&str; 6] = ["pip", "socks", "mittens", "garfield", "cheshire", "stan"];
+pub const RESERVED: [&str; 7] = [
+    "pip", "socks", "mittens", "garfield", "cheshire", "stan", "chester",
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,6 +199,7 @@ struct Models {
     garfield: Option<String>,
     cheshire: Option<String>,
     stan: Option<String>,
+    chester: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -206,6 +211,7 @@ struct Apis {
     garfield: Option<String>,
     cheshire: Option<String>,
     stan: Option<String>,
+    chester: Option<String>,
 }
 
 /// `[input, output, cached input?, cache write?]`; the last two default to input.
@@ -266,12 +272,14 @@ impl Layer {
             ("model.garfield", models.garfield),
             ("model.cheshire", models.cheshire),
             ("model.stan", models.stan),
+            ("model.chester", models.chester),
             ("api.pip", apis.pip),
             ("api.socks", apis.socks),
             ("api.mittens", apis.mittens),
             ("api.garfield", apis.garfield),
             ("api.cheshire", apis.cheshire),
             ("api.stan", apis.stan),
+            ("api.chester", apis.chester),
         ] {
             settings.extend(value.map(|value| (key, value)));
         }
@@ -1367,5 +1375,22 @@ tools = "read-write"
     fn api_keys_are_found_anywhere_in_a_config() {
         let text = "api_key = \"sk-top\"\napi_key_env = \"OPENAI\"\n[crews.x]\nproviders = {api_key='sk-crew', x = 1}\n# api_key = broken";
         assert_eq!(keys_in(text), ["sk-top", "sk-crew"]);
+    }
+
+    /// #140: Chester's reference is this build's docs, and a setting or a
+    /// reserved name added without documenting it fails here, offline.
+    #[test]
+    fn chester_knows_every_setting_and_reserved_name() {
+        let prompt = crate::chat::chester_prompt();
+        for (key, env) in SETTINGS {
+            assert!(prompt.contains(env), "{key}: {env} is not in the reference");
+        }
+        for name in RESERVED {
+            assert!(prompt.contains(name), "{name} is not in the reference");
+        }
+        assert!(
+            prompt.contains("[members."),
+            "the members section is missing"
+        );
     }
 }

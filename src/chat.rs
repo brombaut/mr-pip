@@ -833,6 +833,7 @@ fn job(name: &str) -> &'static str {
         "garfield" => "Reviews plans and diffs",
         "cheshire" => "Advises on tough decisions",
         "stan" => "Checks goals are really done",
+        "chester" => "Changes Mr. Pip's own config",
         _ => "",
     }
 }
@@ -932,9 +933,27 @@ pub fn crew_prompt(name: &str, workspace: &Path, today: &str) -> String {
         "mittens" => include_str!("../prompts/crew/mittens.md"),
         "garfield" => include_str!("../prompts/crew/garfield.md"),
         "stan" => include_str!("../prompts/crew/stan.md"),
+        "chester" => return with_environment(&chester_prompt(), workspace, today),
         _ => include_str!("../prompts/crew/cheshire.md"),
     };
     with_environment(role, workspace, today)
+}
+
+/// Chester's prompt (#140): its role, then the config reference of this very
+/// build, so the keys and rules it knows are the ones the running version
+/// reads: docs/reference/setup.md and the members section of tools.md.
+pub(crate) fn chester_prompt() -> String {
+    let tools = include_str!("../docs/reference/tools.md");
+    let members = tools
+        .split_once("### Your own crew members")
+        .map(|(_, rest)| rest.split("\n## ").next().unwrap_or(rest))
+        .unwrap_or_default();
+    format!(
+        "{}\n\n# Config reference\n\n{}\n\n## Your own crew members{}",
+        include_str!("../prompts/crew/chester.md").trim_end(),
+        include_str!("../docs/reference/setup.md").trim_end(),
+        members.trim_end()
+    )
 }
 
 fn with_environment(role: &str, workspace: &Path, today: &str) -> String {
@@ -1898,8 +1917,9 @@ pub struct Reload {
 
 /// What a reload can change live: the models and prices. The rest is fixed
 /// for the run (the client, tools, sessions), so a change there is only noted.
-const RESTART_ONLY: [&str; 14] = [
+const RESTART_ONLY: [&str; 15] = [
     "api.stan",
+    "api.chester",
     "api",
     "api.pip",
     "api.socks",
@@ -1914,7 +1934,9 @@ const RESTART_ONLY: [&str; 14] = [
     "context_window",
     "web_search",
 ];
-const ROLES: [&str; 5] = ["socks", "mittens", "garfield", "cheshire", "stan"];
+const ROLES: [&str; 6] = [
+    "socks", "mittens", "garfield", "cheshire", "stan", "chester",
+];
 
 impl Reload {
     /// `file` is what the session started with, as config `name` sees it.

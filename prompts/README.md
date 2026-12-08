@@ -9,7 +9,7 @@ Static model-facing instructions compiled into the harness with `include_str!` (
 | `compact.md` | `/compact`: appended as the last user message to ask for a summary |
 | `compact-note.md` | After `/compact`: the note that replaces the old history, with the goals list if there is one, followed by the summary |
 | `stopped-note.md` | After Esc, when the turn stays in history: the note that ends it (#123) |
-| `crew/<name>.md` | A crew member's system prompt (`socks`, `mittens`, `garfield`, `cheshire`, `stan`), sent when Mr. Pip delegates to it (#76) |
+| `crew/<name>.md` | A crew member's system prompt (`socks`, `mittens`, `garfield`, `cheshire`, `stan`, `chester`; Chester's is followed by `docs/reference/setup.md` and the members section of `docs/reference/tools.md`, #140), sent when Mr. Pip delegates to it (#76) |
 | `tools/<name>.md` | Tool description, in every request while tools are on (`read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `remember`, `goals`, `delegate`, and `web_search` when it is `local`) |
 
 Tool *parameter* descriptions are `///` doc comments on each tool's `Input` struct in `src/` (schemars turns them into the JSON schema; it can't take them from a file).
