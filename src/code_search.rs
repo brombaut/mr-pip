@@ -132,7 +132,7 @@ async fn search(place: Place, input: Input, context: ToolContext) -> ToolOutcome
     let (Ok((stdout, truncated)), Ok((stderr, _))) = (stdout.await, stderr.await) else {
         return ToolOutcome::error("cannot read ripgrep output");
     };
-    let mut matches = String::from_utf8_lossy(&stdout).into_owned();
+    let mut matches = crate::config::hide_keys(&String::from_utf8_lossy(&stdout));
     if truncated && let Some(end) = matches.rfind('\n') {
         matches.truncate(end + 1); // drop the cut-off partial line
     }

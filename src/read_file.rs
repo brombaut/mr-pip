@@ -137,7 +137,11 @@ pub fn register_read_file(
                 }
                 blocking(&context, move || {
                     match read(&place.root, &place.relative, MAX_FILE_BYTES) {
-                        Ok(text) => section(&text, input.start_line, input.max_lines),
+                        Ok(text) => section(
+                            &crate::config::hide_keys(&text),
+                            input.start_line,
+                            input.max_lines,
+                        ),
                         Err(message) => ToolOutcome::error(message),
                     }
                 })

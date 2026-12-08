@@ -27,7 +27,7 @@ The first beta. Mr. Pip is a small terminal coding agent for Linux.
 - **Crew:** Mr. Pip coordinates and delegates scouting, commands and changes, plan reviews and second opinions to separate agents, each on its own model if you set one.
 - **Memory and skills:** notes saved to `AGENTS.md`, project instructions in the system prompt, and Agent Skills in `.agents/skills/`.
 - **Any provider:** the OpenAI Responses or Anthropic Messages protocol, both with tools, streaming and hosted web search, and a crew can mix them with `[apis]` (#149), `/model` to switch mid-chat, and cost in the status bar (with input and output priced apart from your `price.<model>` settings, #130).
-- **Your home directory:** the file tools take `~/…` paths, so dotfiles and `~/.mrpip/config` can be read and edited with a diff in the approval prompt. Reads outside the workspace ask unless `--purr`, and credential files such as `~/.ssh` always ask under `--purr` (#150).
+- **Your home directory:** the file tools take `~/…` paths, so dotfiles and `~/.mrpip/config` can be read and edited with a diff in the approval prompt. Reads outside the workspace ask unless `--purr`, and credential files such as `~/.ssh` always ask under `--purr` (#150). Your API key is shown to the model as `[api key hidden]` (#151).
 - **Steer mid-turn:** Ctrl+Enter (or Ctrl-G) sends a message that joins the turn after the running tool calls, without stopping it (#146).
 - **Questions when the goals aren't clear:** Mr. Pip asks a round or two of numbered questions, each with a recommended answer, before setting goals for a vague request (#131).
 - **Stan, the plan observer:** a goal is marked done only once Stan has checked the whole goal was met (#127).

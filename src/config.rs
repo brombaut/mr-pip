@@ -608,6 +608,47 @@ pub fn key_env_vars() -> impl Iterator<Item = &'static str> {
     std::iter::once("MRPIP_API_KEY").chain(KEY_ENV.get().into_iter().flatten().map(String::as_str))
 }
 
+/// What an API key is replaced with in file tool results (#151).
+pub const HIDDEN_KEY: &str = "[api key hidden]";
+
+/// The `api_key` values in a config file's text, wherever they are (top
+/// level, a saved crew, an inline table), read line by line so a file that
+/// doesn't parse yet is covered too.
+fn keys_in(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for line in text.lines() {
+        for (at, _) in line.match_indices("api_key") {
+            let rest = line[at + "api_key".len()..].trim_start();
+            let Some(rest) = rest.strip_prefix('=').map(str::trim_start) else {
+                continue;
+            };
+            let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
+                continue;
+            };
+            if let Some((key, _)) = rest[1..].split_once(quote) {
+                keys.push(key.to_owned());
+            }
+        }
+    }
+    keys
+}
+
+/// `text` with every API key Mr. Pip knows replaced by `HIDDEN_KEY` (#151):
+/// the `api_key` values in the home config, read on each call so an edit is
+/// covered at once, and the env vars that may hold the key.
+pub fn hide_keys(text: &str) -> String {
+    let mut keys = home_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|config| keys_in(&config))
+        .unwrap_or_default();
+    keys.extend(key_env_vars().filter_map(|name| env::var(name).ok()));
+    // Too short to be a key, and would hide ordinary text.
+    keys.retain(|key| key.trim().len() >= 8);
+    keys.iter().fold(text.to_owned(), |text, key| {
+        text.replace(key.as_str(), HIDDEN_KEY)
+    })
+}
+
 /// First non-blank value: env var, then the files.
 fn lookup(env: &impl Fn(&str) -> Option<String>, file: &ConfigFile, key: &str) -> Option<String> {
     let env_name = SETTINGS.iter().find(|(name, _)| *name == key).unwrap().1;
@@ -1318,5 +1359,13 @@ tools = "read-write"
                 "{bad}"
             );
         }
+    }
+
+    /// #151: keys are found wherever `api_key` is set, quoted either way;
+    /// `api_key_env` and an unquoted value are not keys.
+    #[test]
+    fn api_keys_are_found_anywhere_in_a_config() {
+        let text = "api_key = \"sk-top\"\napi_key_env = \"OPENAI\"\n[crews.x]\nproviders = {api_key='sk-crew', x = 1}\n# api_key = broken";
+        assert_eq!(keys_in(text), ["sk-top", "sk-crew"]);
     }
 }

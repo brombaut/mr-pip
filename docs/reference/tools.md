@@ -33,6 +33,16 @@ edit asks as it does in the workspace. `--purr` approves them, except for paths
 that may hold credentials; see
 [approvals](approvals.md#home-files-that-may-hold-credentials-150).
 
+**Your API key stays hidden (#151):** in `read_file` and `code_search`
+results, every `api_key` value in `~/.mrpip/config` (top level, saved crews,
+inline tables) and the value of each env var that may hold the key
+(`MRPIP_API_KEY` and the ones `api_key_env` names) is replaced with
+`[api key hidden]`, in any file. The config is read again on each call, so a
+new key is hidden at once. `edit_file` refuses a `new_str` that contains
+`[api key hidden]`, so a hidden value can't be written over the real key.
+Values under 8 characters aren't hidden. `bash` output isn't masked: an
+approved `cat ~/.mrpip/config` shows the key.
+
 **Project instructions (#57):** with tools on, startup reads `AGENTS.md` (or
 `CLAUDE.md` if a directory has none) from the workspace and each parent up to
 the git root, plus `~/.agents/AGENTS.md` (shared with other coding agents, #115) for rules across all projects, and adds

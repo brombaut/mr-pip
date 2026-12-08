@@ -152,6 +152,12 @@ fn prepare(root: &File, input: &Input) -> Result<Plan, &'static str> {
     if input.old_str == input.new_str {
         return Err("old_str and new_str are identical; nothing to change");
     }
+    // A hidden key read back (#151) must not be written over the real one.
+    if input.new_str.contains(crate::config::HIDDEN_KEY) {
+        return Err(
+            "new_str contains [api key hidden], which stands for a key the file tools don't show; leave that line out of the edit",
+        );
+    }
     match confined_open(root, Path::new(&input.path), false) {
         Err(NOT_FOUND) if input.old_str.is_empty() => {
             if input.new_str.len() > MAX_EDIT_BYTES {
