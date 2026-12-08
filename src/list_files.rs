@@ -3,7 +3,7 @@
 use crate::workspace::{confined_open, valid_relative};
 use crate::{
     tools::{Cancellation, ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{blocking, pin},
+    workspace::{Roots, approve_read, blocking},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -19,7 +19,7 @@ pub const MAX_LIST_OUTPUT_BYTES: usize = 65_536;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    /// Workspace-relative directory; omitted or '.' selects the workspace root.
+    /// Workspace-relative directory, or ~/… or an absolute path in the workspace or home directory; omitted or '.' selects the workspace root.
     #[serde(default = "default_path")]
     path: String,
 }
@@ -173,15 +173,36 @@ pub fn register_list_files(
     registry: &mut ToolRegistry,
     workspace: &Path,
 ) -> Result<(), &'static str> {
-    let root = pin(workspace)?;
+    let roots = Roots::pin(workspace)?;
     registry.register::<Input, _, _>(
         "list_files",
         include_str!("../prompts/tools/list_files.md").trim_end(),
         move |input, context: ToolContext| {
-            let root = root.clone();
+            let roots = roots.clone();
             async move {
+                let place = match roots.locate(&input.path, true) {
+                    Ok(place) => place,
+                    Err(message) => return ToolOutcome::error(message),
+                };
+                let action = format!("list_files {}", place.shown(&place.relative));
+                if let Some(refused) = approve_read(&place, &context, action).await {
+                    return refused;
+                }
                 let cancellation = context.cancellation.clone();
-                blocking(&context, move || list(&root, &input.path, &cancellation)).await
+                blocking(&context, move || {
+                    let mut outcome = list(&place.root, &place.relative, &cancellation);
+                    // Home entries are shown as ~/… (#150).
+                    if let ToolOutcome::Success { output } = &mut outcome
+                        && place.home
+                        && let Some(entries) = output["entries"].as_array_mut()
+                    {
+                        for entry in entries {
+                            *entry = place.shown(entry.as_str().unwrap_or_default()).into();
+                        }
+                    }
+                    outcome
+                })
+                .await
             }
         },
     )

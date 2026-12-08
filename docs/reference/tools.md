@@ -21,6 +21,18 @@ Choose a workspace whose contents you authorize sending, including hidden files
 such as `.env`, credentials, or keys. Reads need no per-call confirmation.
 The directory is a file-tool path boundary, **not a shell sandbox**.
 
+**Your home directory (#150):** `read_file`, `list_files`, `code_search` and
+`edit_file` also take `~/…` and absolute paths. A path in the workspace works
+as a workspace-relative one does. A path elsewhere in your home directory
+(`$HOME`) opens beneath the pinned home directory under the same rules (no
+symlinks, no `..`), and results show it as `~/…`. Anything outside both is
+refused (`/etc`), and so is every home path when `$HOME` is unset, relative or
+under a symlink. Outside the workspace a read asks first too, as
+`read_file ~/…`, `list_files ~/…` or `code_search ~/…` with the pattern, and an
+edit asks as it does in the workspace. `--purr` approves them, except for paths
+that may hold credentials; see
+[approvals](approvals.md#home-files-that-may-hold-credentials-150).
+
 **Project instructions (#57):** with tools on, startup reads `AGENTS.md` (or
 `CLAUDE.md` if a directory has none) from the workspace and each parent up to
 the git root, plus `~/.agents/AGENTS.md` (shared with other coding agents, #115) for rules across all projects, and adds

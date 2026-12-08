@@ -111,3 +111,263 @@ pub(crate) fn pin(workspace: &Path) -> Result<Arc<File>, &'static str> {
     Ok(Arc::new(confined_open(&filesystem_root, relative, true)
         .map_err(|_| "cannot open workspace: requires a directory without symlink components and Linux openat2 (kernel 5.6+)")?))
 }
+
+/// Where the file tools may go (#150): the workspace, as workspace-relative
+/// paths, and the user's home directory, as `~/…` or absolute paths. Each is
+/// pinned once, so every open stays beneath one of the two.
+pub(crate) struct Roots {
+    workspace: Arc<File>,
+    workspace_path: String,
+    home: Option<(String, Arc<File>)>,
+}
+
+/// A tool's path, resolved: the root it is beneath, the path relative to it
+/// (`.` for the root itself), and whether that root is the home directory.
+pub(crate) struct Place {
+    pub root: Arc<File>,
+    pub relative: String,
+    pub home: bool,
+}
+
+impl Place {
+    /// How a path beneath this place is shown: `~/…` for home.
+    pub fn shown(&self, relative: &str) -> String {
+        match (self.home, relative) {
+            (true, ".") => "~".into(),
+            (true, _) => format!("~/{relative}"),
+            (false, _) => relative.into(),
+        }
+    }
+}
+
+pub(crate) const BAD_PATH: &str = "path must be workspace-relative, or ~/… or an absolute path in the workspace or your home directory, without '.' or '..' segments or symlinks";
+
+impl Roots {
+    pub fn pin(workspace: &Path) -> Result<Arc<Self>, &'static str> {
+        Self::with_home(workspace, std::env::var("HOME").ok())
+    }
+
+    fn with_home(workspace: &Path, home: Option<String>) -> Result<Arc<Self>, &'static str> {
+        let root = pin(workspace)?;
+        let workspace_path = std::path::absolute(workspace)
+            .map_err(|_| "cannot resolve workspace")?
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_owned();
+        // No home (unset, relative or under a symlink) just means no home paths.
+        let home = home
+            .map(|home| home.trim_end_matches('/').to_owned())
+            .filter(|home| home.starts_with('/') && home.len() > 1)
+            .and_then(|home| pin(Path::new(&home)).ok().map(|file| (home, file)));
+        Ok(Arc::new(Self {
+            workspace: root,
+            workspace_path,
+            home,
+        }))
+    }
+
+    /// Resolves `path`; `.` (the root) only if `root_ok`.
+    pub fn locate(&self, path: &str, root_ok: bool) -> Result<Place, &'static str> {
+        let check = |relative: &str| {
+            if relative.is_empty() || relative == "." {
+                root_ok.then(|| ".".to_owned()).ok_or(BAD_PATH)
+            } else if valid_relative(relative) {
+                Ok(relative.to_owned())
+            } else {
+                Err(BAD_PATH)
+            }
+        };
+        let home = self.home.as_ref();
+        let absolute = if path == "~" || path.starts_with("~/") {
+            let (home, _) =
+                home.ok_or("path must be in the workspace: the home directory is unavailable")?;
+            format!("{home}{}", &path[1..])
+        } else if path.starts_with('/') {
+            path.to_owned()
+        } else {
+            if path.is_empty() {
+                return Err(BAD_PATH);
+            }
+            return Ok(Place {
+                root: self.workspace.clone(),
+                relative: check(path)?,
+                home: false,
+            });
+        };
+        let beneath = |base: &str| {
+            absolute
+                .strip_prefix(base)
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+                .map(|rest| rest.trim_start_matches('/').to_owned())
+        };
+        if let Some(relative) = beneath(&self.workspace_path) {
+            return Ok(Place {
+                root: self.workspace.clone(),
+                relative: check(&relative)?,
+                home: false,
+            });
+        }
+        match home.and_then(|(path, root)| beneath(path).map(|relative| (root, relative))) {
+            Some((root, relative)) => Ok(Place {
+                root: root.clone(),
+                relative: check(&relative)?,
+                home: true,
+            }),
+            None => Err("path must be in the workspace or your home directory"),
+        }
+    }
+}
+
+/// Outside the workspace, reading asks first (#150); `action` is what the
+/// user is shown. None when it may go ahead.
+pub(crate) async fn approve_read(
+    place: &Place,
+    context: &ToolContext,
+    action: String,
+) -> Option<ToolOutcome> {
+    if !place.home {
+        return None;
+    }
+    ToolOutcome::unless_approved(context.confirm(action).await, "read")
+}
+
+/// Home paths that hold credentials (#150): reading or editing them asks
+/// even under --purr. Relative to the home directory.
+const CREDENTIALS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker/config.json",
+    ".config/gh",
+    ".config/gcloud",
+    ".netrc",
+    ".git-credentials",
+    ".password-store",
+    ".local/share/keyrings",
+    ".mrpip/config",
+];
+
+/// Why a file tool's approval `action` asks even under --purr: its path is,
+/// is inside, or (for code_search, which reads everything beneath it) holds
+/// a credential path in the home directory.
+pub(crate) fn credentials(action: &str) -> Option<String> {
+    let first = action.lines().next()?;
+    let (tool, path) = first.split_once(' ')?;
+    let path = path.strip_prefix("create ").unwrap_or(path);
+    let path = path.strip_suffix(':').unwrap_or(path);
+    if !matches!(
+        tool,
+        "read_file" | "list_files" | "code_search" | "edit_file"
+    ) {
+        return None;
+    }
+    let relative = match path {
+        "~" => "",
+        _ => path.strip_prefix("~/")?,
+    };
+    let inside = |outer: &str, inner: &str| {
+        outer.is_empty() || inner == outer || inner.starts_with(&format!("{outer}/"))
+    };
+    CREDENTIALS
+        .iter()
+        .any(|secret| {
+            inside(secret, relative) || (tool == "code_search" && inside(relative, secret))
+        })
+        .then(|| format!("{path} may hold credentials"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::{Cancellation, ToolContext};
+
+    /// A home directory with a workspace inside it, and a file in each.
+    fn scratch() -> (String, String) {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home = std::env::temp_dir().join(format!("mrpip-home-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("repo")).unwrap();
+        std::fs::write(home.join("repo/a.txt"), "in").unwrap();
+        std::fs::write(home.join(".bashrc"), "out").unwrap();
+        let home = home.to_string_lossy().into_owned();
+        (format!("{home}/repo"), home)
+    }
+
+    /// #150: workspace paths in any form stay in the workspace; other home
+    /// paths go to the home root; anything else, or '..', is refused.
+    #[test]
+    fn paths_resolve_to_the_workspace_or_home() {
+        let (workspace, home) = scratch();
+        let roots = Roots::with_home(Path::new(&workspace), Some(home.clone())).unwrap();
+        let place = |path: &str| roots.locate(path, false).map(|p| (p.relative, p.home));
+        assert_eq!(place("a.txt"), Ok(("a.txt".into(), false)));
+        assert_eq!(
+            place(&format!("{workspace}/a.txt")),
+            Ok(("a.txt".into(), false))
+        );
+        assert_eq!(place("~/repo/a.txt"), Ok(("a.txt".into(), false)));
+        assert_eq!(place("~/.bashrc"), Ok((".bashrc".into(), true)));
+        assert_eq!(
+            place(&format!("{home}/.bashrc")),
+            Ok((".bashrc".into(), true))
+        );
+        assert!(place("~/../etc/passwd").is_err());
+        assert!(place("/etc/passwd").is_err());
+        assert!(
+            place(&format!("{home}x/y")).is_err(),
+            "a sibling that shares the prefix"
+        );
+        assert!(place("~").is_err(), "a file path, not the root");
+        let root = roots.locate("~/", true).unwrap();
+        assert_eq!((root.relative.as_str(), root.shown(".")), (".", "~".into()));
+        let no_home = Roots::with_home(Path::new(&workspace), None).unwrap();
+        assert!(no_home.locate("~/.bashrc", false).is_err());
+    }
+
+    /// #150: a home read is refused when nobody can approve it; a workspace
+    /// read never asks.
+    #[tokio::test]
+    async fn reading_outside_the_workspace_asks() {
+        let (workspace, home) = scratch();
+        let roots = Roots::with_home(Path::new(&workspace), Some(home)).unwrap();
+        let context = ToolContext {
+            workspace: workspace.into(),
+            confirmation: None,
+            cancellation: Cancellation::default(),
+        };
+        let inside = roots.locate("a.txt", false).unwrap();
+        assert!(
+            approve_read(&inside, &context, String::new())
+                .await
+                .is_none()
+        );
+        let outside = roots.locate("~/.bashrc", false).unwrap();
+        assert!(matches!(
+            approve_read(&outside, &context, String::new()).await,
+            Some(ToolOutcome::Rejected { .. })
+        ));
+    }
+
+    /// #150: credential paths ask under --purr; code_search also asks when
+    /// it would search one.
+    #[test]
+    fn credential_paths_are_flagged() {
+        assert!(credentials("read_file ~/.ssh/id_ed25519").is_some());
+        assert!(credentials("edit_file ~/.mrpip/config:\n- a\n+ b").is_some());
+        assert!(credentials("edit_file create ~/.aws/new:\n+ x").is_some());
+        assert!(credentials("list_files ~/.config/gh").is_some());
+        assert!(credentials("code_search ~/.config\npattern: token").is_some());
+        assert!(credentials("code_search ~\npattern: token").is_some());
+        assert!(credentials("list_files ~/.config").is_none());
+        assert!(credentials("read_file ~/.sshrc").is_none());
+        assert!(credentials("read_file ~/.bashrc").is_none());
+        assert!(
+            credentials("read_file .ssh/id_rsa").is_none(),
+            "in the workspace"
+        );
+        assert!(credentials("bash in /w:\ncat ~/.ssh/id_rsa").is_none());
+    }
+}

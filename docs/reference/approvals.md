@@ -39,10 +39,10 @@ prompt runs nothing, and a prompt the tool stopped waiting on can't be answered.
 By default every approval is asked. Two flags answer approvals for you, for
 one run; give one or the other, not both:
 
-| Flag | `web_fetch`, `edit_file`, `remember` | `bash` |
+| Flag | `web_fetch`, `edit_file`, `remember`, file reads outside the workspace (#150) | `bash` |
 |------|--------------------------------------|--------|
 | (none, the default) | ask | ask |
-| `--purr` | approved unasked | approved unasked, unless the guard flags the command; then it asks |
+| `--purr` | approved unasked, except home files that may hold credentials | approved unasked, unless the guard flags the command; then it asks |
 | `--dangerously-purr` | approved unasked | approved unasked, except a few catastrophic commands; those ask |
 
 `remember` asked under both flags until #96: either flag already lets
@@ -103,6 +103,18 @@ Anything else runs unasked, including commands the guard can't analyse. A force
 push that names no branch isn't caught, since the floor doesn't look up which
 branch you're on. This is a last line of defence against the worst mistakes,
 not a guard: `rm -rf ~/project` runs unasked.
+
+### Home files that may hold credentials (#150)
+
+Under `--purr`, reading, listing or editing one of these in your home
+directory asks first, with the reason `~/… may hold credentials`: `~/.ssh`,
+`~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker/config.json`,
+`~/.config/gh`, `~/.config/gcloud`, `~/.netrc`, `~/.git-credentials`,
+`~/.password-store`, `~/.local/share/keyrings` and `~/.mrpip/config`.
+A `code_search` asks too when its path holds one (`code_search ~/.config`).
+The list is `CREDENTIALS` in `src/workspace.rs`. `--dangerously-purr` doesn't
+ask. Like the guard, it is a short list, not a sandbox: `bash` can still `cat`
+any of them.
 
 ### A call made three times in a row (#141)
 

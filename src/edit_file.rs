@@ -4,7 +4,7 @@
 //! create), so the file is either fully old or fully new, never half written.
 use crate::{
     tools::{ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{confined_open, pin, reopen_readable, valid_relative},
+    workspace::{Roots, confined_open, reopen_readable},
 };
 use rustix::fs::{AtFlags, Mode, OFlags, fchmod, openat, renameat, unlinkat};
 use schemars::JsonSchema;
@@ -24,7 +24,7 @@ const NOT_FOUND: &str = "file not found in workspace";
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    /// Nonempty workspace-relative path. No absolute paths, '.', '..', or symlinks.
+    /// Workspace-relative path, or ~/… or an absolute path in the workspace or home directory. No '.', '..', or symlinks.
     path: String,
     /// Exact text to replace; it must occur exactly once. Empty creates a NEW file.
     old_str: String,
@@ -45,11 +45,23 @@ pub fn register_edit_file(
     registry: &mut ToolRegistry,
     workspace: &Path,
 ) -> Result<(), &'static str> {
-    let root = pin(workspace)?;
+    let roots = Roots::pin(workspace)?;
     registry.register::<Input, _, _>(
         "edit_file",
         include_str!("../prompts/tools/edit_file.md").trim_end(),
-        move |input: Input, context: ToolContext| edit(root.clone(), input, context),
+        move |mut input: Input, context: ToolContext| {
+            let place = roots.locate(&input.path, false);
+            async move {
+                let place = match place {
+                    Ok(place) => place,
+                    Err(message) => return ToolOutcome::error(message),
+                };
+                // Shown and reported as given, opened relative to its root.
+                let shown = place.shown(&place.relative);
+                input.path = place.relative.clone();
+                edit(place.root, shown, input, context).await
+            }
+        },
     )
 }
 
@@ -99,7 +111,7 @@ fn diff(old: &str, new: &str) -> String {
     lines.join("\n")
 }
 
-async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcome {
+async fn edit(root: Arc<File>, shown: String, input: Input, context: ToolContext) -> ToolOutcome {
     let input = Arc::new(input);
     let (r, i) = (root.clone(), input.clone());
     let plan = match tokio::task::spawn_blocking(move || prepare(&r, &i)).await {
@@ -108,14 +120,10 @@ async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcom
         Err(_) => return ToolOutcome::error("cannot read workspace file"),
     };
     let action = match plan {
-        Plan::Create => format!(
-            "edit_file create {}:\n{}",
-            input.path,
-            diff("", &input.new_str)
-        ),
+        Plan::Create => format!("edit_file create {}:\n{}", shown, diff("", &input.new_str)),
         Plan::Replace { .. } => format!(
             "edit_file {}:\n{}",
-            input.path,
+            shown,
             diff(&input.old_str, &input.new_str)
         ),
     };
@@ -125,7 +133,7 @@ async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcom
     // Always awaited: the result reports what actually happened on disk, even if
     // cancellation arrives while the (short, local) write runs.
     let created = matches!(plan, Plan::Create);
-    let path = input.path.clone();
+    let path = shown;
     match tokio::task::spawn_blocking(move || apply(&root, &input, plan)).await {
         Ok(Ok(())) => ToolOutcome::Success {
             output: json!({"path": path, "created": created}),
@@ -141,11 +149,6 @@ async fn edit(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcom
 
 /// Validate everything before asking, so the user only approves edits that apply.
 fn prepare(root: &File, input: &Input) -> Result<Plan, &'static str> {
-    if !valid_relative(&input.path) {
-        return Err(
-            "path must be a nonempty workspace-relative file path without '.' or '..' segments",
-        );
-    }
     if input.old_str == input.new_str {
         return Err("old_str and new_str are identical; nothing to change");
     }

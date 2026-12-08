@@ -1,7 +1,7 @@
 //! A single read-only capability, not a general filesystem abstraction.
 use crate::{
     tools::{ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{blocking, confined_open, pin, reopen_readable, valid_relative},
+    workspace::{Roots, approve_read, blocking, confined_open, reopen_readable, valid_relative},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -18,7 +18,7 @@ pub const MAX_FILE_BYTES: usize = 16 << 20;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    /// Nonempty workspace-relative path. No absolute paths, '..', or symlinks.
+    /// Workspace-relative path, or ~/… or an absolute path in the workspace or home directory. No '..' or symlinks.
     path: String,
     /// First line to return, counted from 1 as in code_search results. Omit to start at the top.
     #[serde(default)]
@@ -120,15 +120,23 @@ pub fn register_read_file(
     registry: &mut ToolRegistry,
     workspace: &Path,
 ) -> Result<(), &'static str> {
-    let root = pin(workspace)?;
+    let roots = Roots::pin(workspace)?;
     registry.register::<Input, _, _>(
         "read_file",
         include_str!("../prompts/tools/read_file.md").trim_end(),
         move |input, context: ToolContext| {
-            let root = root.clone();
+            let roots = roots.clone();
             async move {
+                let place = match roots.locate(&input.path, false) {
+                    Ok(place) => place,
+                    Err(message) => return ToolOutcome::error(message),
+                };
+                let action = format!("read_file {}", place.shown(&place.relative));
+                if let Some(refused) = approve_read(&place, &context, action).await {
+                    return refused;
+                }
                 blocking(&context, move || {
-                    match read(&root, &input.path, MAX_FILE_BYTES) {
+                    match read(&place.root, &place.relative, MAX_FILE_BYTES) {
                         Ok(text) => section(&text, input.start_line, input.max_lines),
                         Err(message) => ToolOutcome::error(message),
                     }

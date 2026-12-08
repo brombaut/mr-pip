@@ -3,12 +3,12 @@
 //! its cwd set to the pinned workspace descriptor, never the workspace pathname.
 use crate::{
     tools::{ToolContext, ToolOutcome, ToolRegistry},
-    workspace::{confined_open, pin, valid_relative},
+    workspace::{Place, Roots, approve_read, confined_open},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
-use std::{fs::File, os::fd::AsRawFd, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{os::fd::AsRawFd, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -23,7 +23,7 @@ pub(crate) const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 struct Input {
     /// Rust regex (ripgrep syntax). Escape regex metacharacters for literal text.
     pattern: String,
-    /// Workspace-relative file or directory to search; omitted or '.' is the whole workspace.
+    /// Workspace-relative file or directory, or ~/… or an absolute path in the workspace or home directory; omitted or '.' is the whole workspace.
     #[serde(default)]
     path: Option<String>,
     /// ripgrep file type such as rust, py, js, md (`rg --type-list`).
@@ -38,25 +38,37 @@ pub fn register_code_search(
     registry: &mut ToolRegistry,
     workspace: &Path,
 ) -> Result<(), &'static str> {
-    let root = pin(workspace)?;
+    let roots = Roots::pin(workspace)?;
     registry.register::<Input, _, _>(
         "code_search",
         include_str!("../prompts/tools/code_search.md").trim_end(),
-        move |input: Input, context: ToolContext| search(root.clone(), input, context),
+        move |input: Input, context: ToolContext| {
+            let roots = roots.clone();
+            async move {
+                let place = match roots.locate(input.path.as_deref().unwrap_or("."), true) {
+                    Ok(place) => place,
+                    Err(message) => return ToolOutcome::error(message),
+                };
+                let action = format!(
+                    "code_search {}\npattern: {}",
+                    place.shown(&place.relative),
+                    input.pattern
+                );
+                if let Some(refused) = approve_read(&place, &context, action).await {
+                    return refused;
+                }
+                search(place, input, context).await
+            }
+        },
     )
 }
 
-async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutcome {
-    let path = input.path.unwrap_or_else(|| ".".into());
-    if path != "." && !valid_relative(&path) {
-        return ToolOutcome::error(
-            "path must be '.' or a nonempty workspace-relative path without '.' or '..' segments",
-        );
-    }
+async fn search(place: Place, input: Input, context: ToolContext) -> ToolOutcome {
+    let (root, path) = (&place.root, &place.relative);
     // Fail closed on symlinks/escapes before rg sees the path.
     // ponytail: a component swapped for a symlink after this check is followed by
     // rg (explicit paths are); pass an inherited fd path if that threat matters.
-    if let Err(message) = confined_open(&root, Path::new(&path), false) {
+    if let Err(message) = confined_open(root, Path::new(path), false) {
         return ToolOutcome::error(message);
     }
     if input.pattern.is_empty() {
@@ -88,7 +100,7 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
     command.arg("--");
     if path != "." {
         // With no path rg walks its cwd and prints paths without a "./" prefix.
-        command.arg(&path);
+        command.arg(path);
     }
     command
         .current_dir(format!("/proc/self/fd/{}", root.as_raw_fd()))
@@ -123,6 +135,10 @@ async fn search(root: Arc<File>, input: Input, context: ToolContext) -> ToolOutc
     let mut matches = String::from_utf8_lossy(&stdout).into_owned();
     if truncated && let Some(end) = matches.rfind('\n') {
         matches.truncate(end + 1); // drop the cut-off partial line
+    }
+    // rg prints paths relative to its cwd; home ones are shown as ~/… (#150).
+    if place.home {
+        matches = matches.lines().map(|line| format!("~/{line}\n")).collect();
     }
     let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
     // rg exits 0 on matches, 1 on none, 2 on errors (possibly with partial matches).

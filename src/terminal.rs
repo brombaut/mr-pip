@@ -150,13 +150,15 @@ fn bash_command(action: &str) -> Option<&str> {
 
 /// Why `action` asks despite the flag `auto`, if it does. --purr (#69): the
 /// guard's reason to ask about a bash command; --dangerously-purr (#113): its
-/// short list of catastrophes. A repeated call (#141) asks whatever the flag.
+/// short list of catastrophes; a file in the home directory that may hold
+/// credentials asks under --purr (#150). A repeated call (#141) asks whatever the flag.
 fn asks_first(auto: Option<&str>, action: &str) -> Option<String> {
     match (auto, bash_command(action)) {
         _ if action.starts_with("repeat (") => {
             Some("the same tool call, again and again".to_owned())
         }
         (Some("--purr"), Some(command)) => guard::guard(command),
+        (Some("--purr"), None) => crate::workspace::credentials(action),
         (Some(_), Some(command)) => guard::floor(command),
         _ => None,
     }
@@ -1265,6 +1267,10 @@ mod tests {
             assert!(asks_first(flag, "bash in /w:\nls").is_none());
             assert!(asks_first(flag, "web_fetch:\nGET https://x").is_none());
         }
+        // #150: a credential file asks under --purr only.
+        assert!(asks_first(Some("--purr"), "read_file ~/.ssh/id_rsa").is_some());
+        assert!(asks_first(Some("--purr"), "read_file ~/.bashrc").is_none());
+        assert!(asks_first(Some("--dangerously-purr"), "read_file ~/.ssh/id_rsa").is_none());
     }
     use crate::api::{ApiError, Request, Response};
     use std::cell::{Cell, RefCell};
