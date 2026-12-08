@@ -1,8 +1,15 @@
 # Setup, flags and settings
 
-Building and installing Mr. Pip (or install a release: `npm i -g mr-pip`, see the [README](../../README.md#install)), the config file, and what is a flag versus a setting. [Reference index](../reference.md).
+Installing Mr. Pip, the config file, and what is a flag versus a setting. [Reference index](../reference.md).
 
-## Build and verify
+## Install
+
+A release is a static Linux binary (x86_64 or aarch64): `npm i -g mr-pip`, or the
+`curl | sh` installer. Both are in the [README](../../README.md#install). You also need
+kernel 5.6+ for the tools and [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`)
+on `PATH` for `code_search`. Then [create the config](#the-config-file).
+
+## Build from source
 
 1. Install the prerequisites:
    - The stable [Rust toolchain](https://rustup.rs/), with edition 2024 support.
@@ -20,7 +27,10 @@ Building and installing Mr. Pip (or install a release: `npm i -g mr-pip`, see th
    ```sh
    cargo install --locked --path .
    ```
-4. Create `~/.mrpip/config`. It holds your API key, so mrpip refuses to start if
+
+## The config file
+
+1. Create `~/.mrpip/config`. It holds your API key, so mrpip refuses to start if
    other users can read or write it (like ssh):
    ```sh
    mkdir -m 700 -p ~/.mrpip
@@ -53,7 +63,7 @@ Building and installing Mr. Pip (or install a release: `npm i -g mr-pip`, see th
    `base_url`, `api_key` (or `api_key_env`) and `default_model` are required.
    A missing or blank required setting is named in the startup error. For OpenCode Zen, set
    `base_url = "https://opencode.ai/zen/v1"` and a Zen model ID such as `default_model = "gpt-5.5"`.
-5. Run `mrpip` from any directory.
+2. Run `mrpip` from any directory.
 
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
@@ -238,9 +248,9 @@ The rule for which a choice is:
   ever a flag: it is never read from the environment,
   the config file or a saved session, so that authority is always granted for
   one run by the person starting it.
-- A **setting** is a durable preference: `api`, `base_url`, `api_key`,
-  `default_model` (and `[models]`), `max_tokens`, `sessions`, `context_window`,
-  `web_search`, `[prices]`. Settings
+- A **setting** is a durable preference: `api` (and `[apis]`), `base_url`,
+  `api_key` or `api_key_env`, `default_model` (and `[models]`), `max_tokens`,
+  `sessions`, `context_window`, `web_search`, `[prices]`, `[members]` and `[crews]`. Settings
   come from `MRPIP_*` environment variables, then the repo's `.mrpip/config`, then
   `~/.mrpip/config` (#137).
 - The **workspace** is neither: it is the directory mrpip is started in.

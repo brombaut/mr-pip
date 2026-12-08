@@ -179,7 +179,7 @@ read.
 
 ## Safety at this milestone
 
-Tools are on by default (`--no-tools` turns them off). File reads, listings and searches run without confirmation. Reads and listings are workspace-confined; searches precheck paths but have a [concurrent symlink-swap caveat](tools.md#code_search-18).
+Tools are on by default (`--no-tools` turns them off). File reads, listings and searches in the workspace run without confirmation; elsewhere in your home directory they ask first ([above](#home-files-that-may-hold-credentials-150)), and anything outside it is refused. searches precheck paths but have a [concurrent symlink-swap caveat](tools.md#code_search-18).
 By default every `bash` command, `edit_file` change, `web_fetch` and `remember` note needs your explicit `y`.
 `--purr` and `--dangerously-purr` answer those for one run
 ([above](#--purr-and---dangerously-purr-68-69)); see the [tool reference](tools.md)

@@ -26,7 +26,7 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 
 ## What he can do
 
-- 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep in the directory you start him in. File reads and listings are confined there; search paths are checked before ripgrep runs, with a [concurrent symlink-swap caveat](docs/reference/tools.md#code_search-18).
+- 🐾 **Read and explore your code.** He lists files, reads them and searches with ripgrep in the directory you start him in, without asking. Files elsewhere in your home directory (`~/…`) he reads only after asking (#150); anything outside it is refused. Search paths are checked before ripgrep runs, with a [concurrent symlink-swap caveat](docs/reference/tools.md#code_search-18).
 - 🛠️ **Run commands and edit files.** Mr. Pip plans and checks; Mittens, the worker on his crew, has `bash` and `edit_file`, and uses them only with your permission. Every `bash` command, file edit, web fetch and note to memory is shown to you first (edits as a coloured diff), and nothing happens until you type `y` (unless you start him with `--purr` or `--dangerously-purr`).
 - 🎯 **Keep your goals in sight.** For bigger jobs he works out what you're after and keeps the list on screen, checking goals off as he goes, with what each of his crew is working on. If he has it wrong, press Esc and tell him.
 - 🐈 **Delegate to his crew.** He coordinates and leaves the work to them: Socks scouts, Mittens runs the commands and makes the changes, Garfield picks holes in a plan, Cheshire gives a second opinion, Stan checks each goal is really done before Mr. Pip ticks it off, and Chester knows Mr. Pip's own config: ask him to add a crew member or move a setting and Chester makes the edit. Each works in a separate context, on its own model if you set one, so Mr. Pip's stays small.
@@ -46,6 +46,8 @@ Prebuilt static binaries for x86_64 and aarch64 Linux, from npm:
 ```sh
 npm i -g mr-pip        # update: npm update -g mr-pip
 ```
+
+npm 11 may warn that `mr-pip`'s install script isn't covered by `allowScripts`. The install still works: the script only downloads the binary, and `mrpip` fetches it on its first run if it was skipped.
 
 or with the installer script, which puts `mrpip` in `~/.cargo/bin`:
 

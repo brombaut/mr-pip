@@ -59,7 +59,7 @@ configuration and a cancellable confirmation interface are provided, not a sandb
 or terminal permission UI. Input structs should deny unknown fields; handlers must
 validate semantic constraints.
 
-`Agent::with_tools(ResponsesClient, model, max_tokens, registry, context)` explicitly
+`Agent::with_tools(client, model, max_tokens, registry, context)` explicitly
 connects a nonempty registry to the native loop. `Agent::new` stays text-only.
 The Anthropic client declares the tools as Anthropic `tools` and translates
 `function_call`/`function_call_output` items to `tool_use`/`tool_result` blocks
@@ -82,7 +82,7 @@ These library events contain private data: consumers must filter before displayi
 or storing them. The terminal cancels on event-output failure and awaits tool/history
 finalization before returning the IO error.
 
-The binary gives Mr. Pip `read_file`, `list_files`, `code_search`, `web_fetch`, `remember`, `goals` and `delegate` (and `web_search` when it is `local`, and `skill` when there is one) unless tools are off (`--no-tools`). Only Mittens gets `bash` and `edit_file` ([the crew](#the-crew-delegate-76), #116).
+The binary gives Mr. Pip `read_file`, `list_files`, `code_search`, `web_fetch`, `remember`, `goals` and `delegate` (and `web_search` when it is `local`, and `skill` when there is one) unless tools are off (`--no-tools`). Only Mittens gets `bash`, and only Mittens and Chester get `edit_file` ([the crew](#the-crew-delegate-76), #116, #140).
 
 ## `read_file` boundary
 
@@ -90,8 +90,9 @@ The binary gives Mr. Pip `read_file`, `list_files`, `code_search`, `web_fetch`, 
 at registration. On Linux (kernel 5.6+), `rustix` exposes `openat2` so each lookup
 is resolved beneath that directory with **all symlinks forbidden**, including
 symlinks in the workspace path or its ancestors. Unsupported/blocked `openat2`
-fails closed; there is no canonicalize-then-open fallback. Only nonempty relative
-paths without `.`/`..` segments are accepted. Errors contain no requested or
+fails closed; there is no canonicalize-then-open fallback. Only nonempty paths
+without `.`/`..` segments are accepted: relative to the workspace, or `~/…` and
+absolute ones under [the home directory rules](#tools-and-the-workspace) (#150). Errors contain no requested or
 resolved filenames. No confirmation is required for this read-only capability.
 
 **How much is returned (#122):** whole lines from the top, up to **16 KiB**.
@@ -124,7 +125,8 @@ that contains only files you authorize sending to the inference endpoint.
 pinned Linux `openat2` policy in `src/workspace.rs`, including ancestor-symlink
 rejection and fail-closed behavior. Listing is read-only and needs no confirmation.
 The optional `path` defaults to `.` (workspace root). Other paths follow the same
-strict relative-path rules as `read_file`: no absolute paths, empty paths,
+strict path rules as `read_file` (workspace-relative, or `~/…` and absolute
+ones in your home directory, #150): no empty paths,
 `.`/`..` segments, doubled separators, or trailing separators. The selected path
 must be an accessible directory, never a symlink.
 
@@ -158,7 +160,7 @@ and the existing mount/hard-link caveats remain unchanged.
 
 `code_search(pattern, path?, file_type?, case_sensitive?)` runs ripgrep (`rg`,
 which must be on `PATH`) over the workspace and returns `path:line:text` lines,
-with paths relative to the workspace. It's read-only and isn't confirmed, like
+with paths relative to the workspace (or `~/…` for a search in your home directory, #150). It's read-only and isn't confirmed, like
 `read_file`. It's case-sensitive unless `case_sensitive` is `false`, and
 `file_type` is an rg type such as `rust` or `py`.
 - There's no shell. Each input is its own argument, and the pattern is passed as
@@ -210,8 +212,8 @@ each command.
 **exactly once** in a UTF-8 file of up to 1 MiB. Zero or multiple matches, or
 identical strings, are errors and change nothing. An empty `old_str` creates a
 missing file only. It never overwrites an existing one, and the parent directory
-must already exist. Paths use the same pinned, symlink-free workspace rules as
-`read_file`.
+must already exist. Paths use the same pinned, symlink-free rules as `read_file`,
+home directory included (#150).
 
 The checks run before approval is requested, so only applicable edits reach approval.
 By default you are asked; `--purr` and `--dangerously-purr` approve unasked.
@@ -538,7 +540,7 @@ sends it to Chester; questions about the config go there too.
 
 ### Your own crew members (#125)
 
-The four above always ship with Mr. Pip. You can add your own beside them, in
+The six above always ship with Mr. Pip. You can add your own beside them, in
 either config file: `~/.mrpip/config` for every project, or the repo's
 [`.mrpip/config`](setup.md#the-repos-mrpipconfig-137) to share one with the repository.
 
