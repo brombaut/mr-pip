@@ -807,7 +807,7 @@ pub struct Kept {
 
 /// The plan observer (#127): with it on the crew, a goal is marked done only
 /// once it has confirmed that goal, word for word.
-pub const OBSERVER: &str = "salem";
+pub const OBSERVER: &str = "stan";
 
 fn done_goals(goals: &[Goal]) -> HashSet<String> {
     goals
@@ -1394,10 +1394,10 @@ mod crew_tests {
         assert!(!description.contains("felix"));
     }
 
-    /// #127: with salem on the crew, a goal is marked done only once salem
+    /// #127: with stan on the crew, a goal is marked done only once stan
     /// confirms that exact goal. Not done, or reworded since: refused.
     #[tokio::test]
-    async fn a_goal_is_done_only_once_salem_confirms_it() {
+    async fn a_goal_is_done_only_once_stan_confirms_it() {
         let set = |id: &str, goal: &str, status: &str| {
             json!([call(
                 id,
@@ -1409,7 +1409,7 @@ mod crew_tests {
             json!([call(
                 id,
                 "delegate",
-                json!({"agent": "salem", "goal": "Ship it",
+                json!({"agent": "stan", "goal": "Ship it",
                 "context": "tests pass", "done": "released", "report": "verdict"})
             )])
         };
@@ -1417,7 +1417,7 @@ mod crew_tests {
         let client = Scripted(
             move |request: &Request| {
                 reply(match (request.model.as_str(), request.input.len()) {
-                    ("salem-model", _) => {
+                    ("stan-model", _) => {
                         reviews.set(reviews.get() + 1);
                         text(if reviews.get() == 1 {
                             "NOT DONE\nno release"
@@ -1450,8 +1450,8 @@ mod crew_tests {
         ));
         agent.set_crew(vec![Role {
             name: OBSERVER,
-            instructions: "salem rules".into(),
-            model: Some("salem-model".into()),
+            instructions: "stan rules".into(),
+            model: Some("stan-model".into()),
             api: None,
             registry: None,
             custom: None,

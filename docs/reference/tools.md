@@ -389,19 +389,19 @@ compaction leave it alone: after a compaction the model gets it word for word
 next to the summary. `/resume` and `--resume` restore it from the log's `goals`
 calls. `/new` clears it.
 
-**Done means Salem agreed (#127).** Before he marks a goal done, Mr. Pip sends it
-to Salem, the plan observer, with the goal's exact text, what finishing it
-means, and his evidence. Salem checks the whole goal was met, reading files
+**Done means Stan agreed (#127).** Before he marks a goal done, Mr. Pip sends it
+to Stan, the plan observer, with the goal's exact text, what finishing it
+means, and his evidence. Stan checks the whole goal was met, reading files
 where it can (it can't run commands, so a check counts only if the evidence
 says it ran and passed), and answers `CONFIRMED` or `NOT DONE` with what is
-missing. This is enforced in code: with Salem on the crew, a `goals` call that
-marks a goal done Salem hasn't confirmed is refused and the list stays as it was.
+missing. This is enforced in code: with Stan on the crew, a `goals` call that
+marks a goal done Stan hasn't confirmed is refused and the list stays as it was.
 A confirmation is for the goal's text: reword the goal and it needs another.
 A review that was stopped, failed, or didn't open with `CONFIRMED` confirms
 nothing. Goals already done stay done, also after `/resume` (but a confirmation
 not yet used doesn't survive it). A goal you drop isn't done: Mr. Pip takes it out
 of the list. If you keep a planning doc for the work, Mr. Pip has Mittens keep it
-in step with the goals (you're asked first), and Salem checks it when the brief
+in step with the goals (you're asked first), and Stan checks it when the brief
 names it; he never starts one unless you ask.
 
 ## The crew: `delegate` (#76)
@@ -419,12 +419,12 @@ context; only the report does.
 | `mittens` | worker | a brief | the scout's, plus `bash` and `edit_file` | yes |
 | `garfield` | critic | only the plan, spec or diff sent to it | same as `socks` | no |
 | `cheshire` | advisor | a question and the conversation as a plain-text transcript | none | yes |
-| `salem` | plan observer: confirms a goal is done ([#127](#the-goals-goals-123)) | a brief: the goal's exact text, what done means, the evidence | same as `socks` | yes |
+| `stan` | plan observer: confirms a goal is done ([#127](#the-goals-goals-123)) | a brief: the goal's exact text, what done means, the evidence | same as `socks` | yes |
 
-- **A brief** for `socks`, `mittens` or `salem` has four fields, `goal`, `context`,
+- **A brief** for `socks`, `mittens` or `stan` has four fields, `goal`, `context`,
   `done` and `report`. If any is empty the call is refused and nobody runs.
 - **Models:** each role uses the session's model unless it has an entry under `[models]`
-  (`socks`, `mittens`, `garfield`, `cheshire`, `salem`; env: `MRPIP_MODEL_SOCKS`, ...).
+  (`socks`, `mittens`, `garfield`, `cheshire`, `stan`; env: `MRPIP_MODEL_SOCKS`, ...).
   Compaction isn't a role: it uses the session's model (#134).
 - **Rules in code:** a crew member cannot delegate. It gets at most 40 requests
   per delegation, then stops with "ran out of turns". Approvals, `--purr`,
@@ -436,7 +436,7 @@ context; only the report does.
   code; ask for a review, or to skip it, at any time. `/crew` warns when
   Garfield and Mittens are on the same model.
 - **At the same time (#116):** `delegate` calls in a row in one reply to
-  `socks`, `garfield`, `cheshire` or `salem` run at once. `mittens` always runs alone,
+  `socks`, `garfield`, `cheshire` or `stan` run at once. `mittens` always runs alone,
   so there is never more than one writer. Approvals from runs at once wait
   their turn, one prompt at a time.
 - **Ids and follow-ups (#116):** each run gets an id, numbered per crew member
@@ -511,9 +511,9 @@ You review SQL migrations. Look for table locks, data loss and missing indexes.
 - **A brief:** a member takes the same four fields as `socks` (`goal`, `context`,
   `done`, `report`) and reports the same way, with ids (`felix#1`), follow-ups
   with `continue`, the 40-request limit and approvals unchanged. Members never
-  have `bash` or `edit_file`, so they run alongside `socks`, `garfield`, `cheshire` and `salem`.
+  have `bash` or `edit_file`, so they run alongside `socks`, `garfield`, `cheshire` and `stan`.
 - **Names:** lowercase letters, digits, `-` and `_`, starting with a letter, at
-  most 24 characters. `pip`, `socks`, `mittens`, `garfield`, `cheshire` and `salem` are
+  most 24 characters. `pip`, `socks`, `mittens`, `garfield`, `cheshire` and `stan` are
   taken: a member can only add to the crew. A repo member replaces a home one of
   the same name, whole.
 - **A bad member is left out,** with a warning naming the file and line (a

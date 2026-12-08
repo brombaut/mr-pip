@@ -58,8 +58,8 @@ Building and installing Mr. Pip, the config file, and what is a flag versus a se
 Each setting can also come from an env var, which wins over the file:
 `MRPIP_API`, `MRPIP_BASE_URL`, `MRPIP_API_KEY`, `MRPIP_API_KEY_ENV`, `MRPIP_MODEL`, `MRPIP_MAX_TOKENS`,
 `MRPIP_SESSIONS`, `MRPIP_CONTEXT_WINDOW`, `MRPIP_WEB_SEARCH`, `MRPIP_MODEL_SOCKS`, `MRPIP_MODEL_MITTENS`, `MRPIP_MODEL_GARFIELD`,
-`MRPIP_MODEL_CHESHIRE`, `MRPIP_MODEL_SALEM`, `MRPIP_API_PIP`, `MRPIP_API_SOCKS`,
-`MRPIP_API_MITTENS`, `MRPIP_API_GARFIELD`, `MRPIP_API_CHESHIRE`, `MRPIP_API_SALEM`.
+`MRPIP_MODEL_CHESHIRE`, `MRPIP_MODEL_STAN`, `MRPIP_API_PIP`, `MRPIP_API_SOCKS`,
+`MRPIP_API_MITTENS`, `MRPIP_API_GARFIELD`, `MRPIP_API_CHESHIRE`, `MRPIP_API_STAN`.
 `MRPIP_MODEL` overrides `default_model`, and `MRPIP_MODEL_SOCKS` etc. the
 `[models]` entries. `MRPIP_SESSIONS` takes `on` or `off`. `/model` switches models
 for the current run without editing the file.
@@ -193,7 +193,7 @@ default_model = "gpt-5.5"
   file can't hold (#137), and says which it left out. A name already in use is
   refused unless you add `overwrite`, which replaces that crew's tables in the
   file you save to. `default` and the built-in names (`pip`, `socks`, `mittens`,
-  `garfield`, `cheshire`, `salem`) are refused. The block it wrote and the file are
+  `garfield`, `cheshire`, `stan`) are refused. The block it wrote and the file are
   printed; `/crews` lists it at once and `/crew <name>` picks it.
 - `--crew <name>` starts with a crew. `--resume` (and `/resume`) come back with
   the crew the session last used, unless `--crew` names another.
