@@ -1,6 +1,6 @@
 # Setup, flags and settings
 
-Building and installing Mr. Pip, the config file, and what is a flag versus a setting. [Reference index](../reference.md).
+Building and installing Mr. Pip (or install a release: `npm i -g mr-pip`, see the [README](../../README.md#install)), the config file, and what is a flag versus a setting. [Reference index](../reference.md).
 
 ## Build and verify
 

@@ -41,7 +41,24 @@ The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md)
 
 ## Install
 
-There are no prebuilt releases yet ([#52](https://github.com/brombaut/mr-pip/issues/52)), so build from a checkout:
+Prebuilt static binaries for x86_64 and aarch64 Linux, from npm:
+
+```sh
+npm i -g mr-pip        # update: npm update -g mr-pip
+```
+
+or with the installer script, which puts `mrpip` in `~/.cargo/bin`:
+
+```sh
+curl -LsSf https://github.com/brombaut/mr-pip/releases/latest/download/mr-pip-installer.sh | sh
+```
+
+You need:
+
+- **Linux, kernel 5.6+** for the tools. On macOS, chat works text-only with `--no-tools` (build from source).
+- [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on your `PATH` for code search.
+
+To build from a checkout instead (`cargo install` puts `mrpip` in `~/.cargo/bin`):
 
 ```sh
 git clone https://github.com/brombaut/mr-pip
@@ -49,11 +66,7 @@ cd mr-pip
 cargo install --locked --path .
 ```
 
-That puts `mrpip` in `~/.cargo/bin`; the checkout isn't needed afterwards. You need:
-
-- The stable [Rust toolchain](https://rustup.rs/) (edition 2024).
-- **Linux, kernel 5.6+** for the tools. On macOS, chat works text-only with `--no-tools`.
-- [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on your `PATH` for code search.
+That needs the stable [Rust toolchain](https://rustup.rs/) (edition 2024).
 
 ## Configure
 
