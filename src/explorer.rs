@@ -34,7 +34,7 @@ pub enum Step {
 }
 
 pub struct Explorer {
-    title: &'static str,
+    title: String,
     entries: Vec<Entry>,
     empty: &'static str,
     /// `/memory`'s notes filter: the notes alone, and whether it is on.
@@ -49,12 +49,17 @@ pub struct Explorer {
     page: usize,
     /// `/crews` (#133): Enter picks the row, whose body shows below the list.
     pick: bool,
+    /// What a pick list calls its rows: `crews`, `models`.
+    what: &'static str,
+    /// Typing filters the list (`/model`'s, which can be long): what is
+    /// typed, and every row, of which `entries` holds the matches.
+    search: Option<(String, Vec<Entry>)>,
 }
 
 impl Explorer {
     fn new(title: &'static str, entries: Vec<Entry>, empty: &'static str) -> Self {
         Self {
-            title,
+            title: title.into(),
             entries,
             empty,
             notes: None,
@@ -64,6 +69,74 @@ impl Explorer {
             reading: None,
             page: 10,
             pick: false,
+            what: "crews",
+            search: None,
+        }
+    }
+
+    /// A list to pick one row from, starting on the row named `current`.
+    fn picker(title: &'static str, what: &'static str, entries: Vec<Entry>, current: &str) -> Self {
+        let mut explorer = Self::new(title, entries, "Nothing to pick.");
+        (explorer.pick, explorer.what) = (true, what);
+        explorer.selected = explorer
+            .entries
+            .iter()
+            .position(|entry| entry.name == current)
+            .unwrap_or(0);
+        explorer
+    }
+
+    fn row(name: &str, tag: &'static str, about: String) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            tag,
+            about,
+            path: String::new(),
+            body: String::new(),
+            skill: false,
+        }
+    }
+
+    /// `/model` on a terminal: the provider's models, the one in use tagged;
+    /// typing filters them. Enter picks one for the next step.
+    pub fn models(models: Vec<String>, current: &str) -> Self {
+        let entries = models
+            .iter()
+            .map(|model| {
+                Self::row(
+                    model,
+                    if model == current { "in use" } else { "" },
+                    String::new(),
+                )
+            })
+            .collect();
+        let mut explorer = Self::picker("Models", "models", entries, current);
+        explorer.search = Some((String::new(), explorer.entries.clone()));
+        explorer
+    }
+
+    /// Who gets `model`: Mr. Pip first, then the crew, each with the model
+    /// they are on (`members`: name and model).
+    pub fn members(model: &str, members: Vec<(String, String)>) -> Self {
+        let entries = members
+            .into_iter()
+            .map(|(name, on)| Self::row(&name, "", format!("now {on}")))
+            .collect();
+        let mut explorer = Self::picker("", "crew members", entries, "pip");
+        explorer.title = format!("Give {model} to");
+        explorer
+    }
+
+    /// Narrows the list to rows containing what is typed.
+    fn refilter(&mut self) {
+        if let Some((typed, all)) = &self.search {
+            let typed = typed.to_lowercase();
+            self.entries = all
+                .iter()
+                .filter(|entry| entry.name.to_lowercase().contains(&typed))
+                .cloned()
+                .collect();
+            (self.selected, self.top) = (0, 0);
         }
     }
 
@@ -184,6 +257,22 @@ impl Explorer {
     }
 
     pub fn key(&mut self, key: Key) -> Step {
+        // In a filtered list, letters are the filter, not shortcuts.
+        if let Some((typed, _)) = &mut self.search {
+            match key {
+                Key::Char(c) => {
+                    typed.push(c);
+                    self.refilter();
+                    return Step::Stay;
+                }
+                Key::Backspace => {
+                    typed.pop();
+                    self.refilter();
+                    return Step::Stay;
+                }
+                _ => {}
+            }
+        }
         let count = self.shown().len();
         let page = self.page.max(1);
         match (self.reading, key) {
@@ -272,19 +361,29 @@ impl Explorer {
                 let what = match (&self.notes, filtered) {
                     (_, true) => "notes",
                     (Some(_), false) => "files",
-                    (None, _) if self.pick => "crews",
+                    (None, _) if self.pick => self.what,
                     (None, _) => "skills",
                 };
                 // The highlighted crew's lineup, under the list (#133).
                 let lineup: Vec<String> = match entries.get(self.selected) {
-                    Some(entry) if self.pick => std::iter::once(rule.clone())
-                        .chain(entry.body.lines().map(|l| fit(&display_text(l), width)))
-                        .collect(),
+                    Some(entry) if self.pick && !entry.body.is_empty() => {
+                        std::iter::once(rule.clone())
+                            .chain(entry.body.lines().map(|l| fit(&display_text(l), width)))
+                            .collect()
+                    }
                     _ => Vec::new(),
+                };
+                let typed = match &self.search {
+                    Some((typed, _)) if !typed.is_empty() => format!(" · {typed}"),
+                    Some(_) => " · type to filter".into(),
+                    None => String::new(),
                 };
                 out.push(paint(
                     ACCENT,
-                    &fit(&format!("{} · {} {what}", self.title, entries.len()), width),
+                    &fit(
+                        &format!("{} · {} {what}{typed}", self.title, entries.len()),
+                        width,
+                    ),
                 ));
                 out.push(rule.clone());
                 let room = rows.saturating_sub(4 + lineup.len());
@@ -457,6 +556,44 @@ mod tests {
             Step::Pick("default".into())
         );
         assert_eq!(press(&mut explorer, &[Key::Esc]), Step::Close);
+    }
+
+    /// `/model` (#139): typing filters the models, Enter picks one; then
+    /// Mr. Pip is first among who gets it.
+    #[test]
+    fn models_filter_as_you_type_and_members_start_on_pip() {
+        let models = ["gpt-6-luna", "gpt-6.2-sol", "claude-sonnet-5-5"].map(String::from);
+        let mut explorer = Explorer::models(models.into(), "gpt-6.2-sol");
+        let screen = explorer.render(60, 12, false).join("\n");
+        assert!(
+            screen.contains("Models · 3 models · type to filter"),
+            "{screen}"
+        );
+        assert!(screen.contains("› gpt-6.2-sol        in use"), "{screen}");
+        // `q` and `g` are letters here, not shortcuts.
+        press(&mut explorer, &[Key::Char('c'), Key::Char('l')]);
+        let screen = explorer.render(60, 12, false).join("\n");
+        assert!(screen.contains("Models · 1 models · cl"), "{screen}");
+        assert_eq!(
+            press(&mut explorer, &[Key::Enter]),
+            Step::Pick("claude-sonnet-5-5".into())
+        );
+        press(&mut explorer, &[Key::Backspace, Key::Backspace]);
+        assert_eq!(press(&mut explorer, &[Key::Esc]), Step::Close);
+        let members = [("pip", "gpt-6.2-sol"), ("socks", "same as Pip")]
+            .map(|(name, on)| (name.to_owned(), on.to_owned()));
+        let mut who = Explorer::members("claude-sonnet-5-5", members.into());
+        let screen = who.render(60, 12, false).join("\n");
+        assert!(
+            screen.contains("Give claude-sonnet-5-5 to · 2 crew members"),
+            "{screen}"
+        );
+        assert!(screen.contains("now same as Pip"), "{screen}");
+        assert_eq!(press(&mut who, &[Key::Enter]), Step::Pick("pip".into()));
+        assert_eq!(
+            press(&mut who, &[Key::Down, Key::Enter]),
+            Step::Pick("socks".into())
+        );
     }
 
     #[test]

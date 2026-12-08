@@ -183,9 +183,10 @@ default_model = "gpt-5.5"
   settings are broken or use the other `api`, since history belongs to one API: start
   that one with `mrpip --crew <name>` instead. `sessions` is fixed for the run.
 - `/savecrew <name>` saves the crew in use as `[crews.<name>]` (#139), so you
-  don't copy settings by hand: start from a crew, `/model` to what you want, then
-  save. It writes `default_model` (the model in use now, a `/model` choice
-  included), `models` and `apis` as the crew has them, and `api`, `base_url` and
+  don't copy settings by hand: start from a crew, try models with `/model` (for
+  Mr. Pip or any crew member), then save the combination that works. It writes
+  `default_model` and `models` as they are in use now, `/model` picks included,
+  `apis` as the crew has them, and `api`, `base_url` and
   `api_key_env` where they differ from the top of the file. Never a key: a crew's
   own `api_key` is left out, with a note to use `api_key_env`. It goes in
   `~/.mrpip/config` (created 0600 if missing); `/savecrew <name> repo` writes the

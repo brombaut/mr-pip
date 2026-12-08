@@ -30,7 +30,7 @@ The first beta. Mr. Pip is a small terminal coding agent for Linux.
 - **Steer mid-turn:** Ctrl+Enter (or Ctrl-G) sends a message that joins the turn after the running tool calls, without stopping it (#146).
 - **Questions when the goals aren't clear:** Mr. Pip asks a round or two of numbered questions, each with a recommended answer, before setting goals for a vague request (#131).
 - **Stan, the plan observer:** a goal is marked done only once Stan has checked the whole goal was met (#127).
-- **`/savecrew`:** save the crew in use as a saved crew without editing the config by hand (#139).
+- **`/model` picker and `/savecrew`:** pick a model, then who gets it (Mr. Pip or any crew member), for the session; `/savecrew` saves the combination as a saved crew (#139).
 - **`/crews` shows who does what:** each member's job (or your own member's description) beside their model (#148).
 - **Long output:** when `bash` cuts a stream, the whole of it is saved under `.mrpip/output/` for the model to search or read (#143).
 - **Loop guard:** the same tool call three times in a row asks you before it runs again, even under `--purr` (#141).

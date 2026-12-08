@@ -855,7 +855,9 @@ fn short(description: &str) -> String {
 
 /// Pip, then the crew: name, model, what their tools can do, and their job.
 /// A user's own member's job is its description, cut short, and its file (#125).
-fn members<C: ModelClient>(agent: &Agent<C>) -> Vec<(&'static str, String, &'static str, String)> {
+pub(crate) fn members<C: ModelClient>(
+    agent: &Agent<C>,
+) -> Vec<(&'static str, String, &'static str, String)> {
     fn reach<'a>(tools: impl Iterator<Item = &'a ToolDefinition>) -> &'static str {
         let names: Vec<&str> = tools.map(|tool| tool.name.as_str()).collect();
         match names {
@@ -1527,6 +1529,8 @@ pub enum Command<'a> {
     Resume(&'a str),
     Sessions,
     Model(Option<&'a str>),
+    /// `/model <member> <id>`: a crew member's model for this session.
+    MemberModel(&'a str, &'a str),
     Config,
     Usage,
     /// `/context` (#110): what fills the context window, by source.
@@ -1553,7 +1557,8 @@ const HELP: &str = "\
 /new               start a fresh session (alias /clear)
 /resume [id|last]  switch to a saved session (default: last)
 /sessions          list recent saved sessions
-/model [id]        show the model and the provider's list, or switch from the next turn on
+/model [member] [id]  pick a model from the provider's list, then who gets it (Mr. Pip by
+                   default, or anyone on the crew); with an id, set it. This session only.
 /config            show the active settings (never the key)
 /usage             show this session's token use and cost
 /context           show what fills the context window, by source (estimated)
@@ -1673,6 +1678,9 @@ pub fn parse<'a>(line: &'a str, skills: &[String]) -> Line<'a> {
     }
     let (arg, extra) = (words.next(), words.next());
     let command = match (name, arg) {
+        ("model", Some(member)) if extra.is_some() && words.next().is_none() => {
+            Some(Command::MemberModel(member, extra.unwrap_or_default()))
+        }
         _ if extra.is_some() => None,
         ("help", None) => Some(Command::Help),
         ("new" | "clear", None) => Some(Command::New),
@@ -1764,11 +1772,16 @@ fn save_crew<C: ModelClient>(
         notes.push("api_key left out: a saved crew never copies a key; give it api_key_env".into());
     }
     written.push(("default_model", agent.model().to_owned()));
-    // The members' models and protocols are the config's: only Mr. Pip's
-    // model changes with `/model`.
+    // The models in use, `/model` picks included; without a crew, the config's.
     let models: Vec<(&str, String)> = ROLES
         .iter()
-        .filter_map(|role| Some((*role, config::role_model(&active, role)?)))
+        .filter_map(|role| {
+            let model = match agent.crew().iter().find(|r| r.name == *role) {
+                Some(live) => live.model.clone(),
+                None => config::role_model(&active, role),
+            };
+            Some((*role, model?))
+        })
         .collect();
     let apis: Vec<(&str, String)> = std::iter::once("pip")
         .chain(ROLES)
@@ -2193,6 +2206,27 @@ pub async fn command<C: ModelClient>(
             settings["model"] = model.into();
             Ok(format!("model is now {model}"))
         }
+        // For this session only, from the next delegation; `/savecrew` keeps it.
+        Command::MemberModel("pip", model) => {
+            agent.set_model(model);
+            settings["model"] = model.into();
+            Ok(format!("model is now {model}"))
+        }
+        Command::MemberModel(member, model) => {
+            if agent.crew().iter().any(|role| role.name == member) {
+                agent.set_role_model(member, Some(model.to_owned()));
+                Ok(format!("{member}'s model is now {model}"))
+            } else {
+                let names: Vec<&str> = agent.crew().iter().map(|role| role.name).collect();
+                Err(match names.is_empty() {
+                    true => "there is no crew without tools".into(),
+                    false => format!(
+                        "no crew member named {member}; the crew is pip, {}",
+                        names.join(", ")
+                    ),
+                })
+            }
+        }
         Command::Crew(Some(name)) => switchable(Some(name), settings).map(|_| {
             *switch = Some(
                 Some(name)
@@ -2497,6 +2531,11 @@ mod tests {
             parse("/model m2", &[]),
             Line::Command(Command::Model(Some("m2")))
         );
+        assert_eq!(
+            parse("/model socks m2", &[]),
+            Line::Command(Command::MemberModel("socks", "m2"))
+        );
+        assert!(matches!(parse("/model a b c", &[]), Line::Invalid(_)));
         assert_eq!(parse("/usage", &[]), Line::Command(Command::Usage));
         assert_eq!(parse("/tools", &[]), Line::Command(Command::Tools));
         assert_eq!(parse("/compact", &[]), Line::Compact);
@@ -2521,7 +2560,7 @@ mod tests {
         );
         for (line, start) in [
             ("/help me", "wrong arguments for /help"),
-            ("/model a b", "wrong arguments for /model"),
+            ("/model a b c", "wrong arguments for /model"),
             ("/etc/hosts what is this", "unknown command /etc/hosts"),
             ("/", "unknown command /;"),
             ("/memory now", "wrong arguments for /memory"),
@@ -2817,8 +2856,8 @@ mod tests {
         assert!(text.contains("instruction files"));
     }
 
-    #[test]
-    fn crew_rows_split_requests_cost_and_delegations_by_member() {
+    #[tokio::test]
+    async fn crew_rows_split_requests_cost_and_delegations_by_member() {
         use crate::agent::Role;
         use crate::tools::ToolRegistry;
         #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -2949,6 +2988,41 @@ mod tests {
                 "cheshire  same as Pip  none        Advises on tough decisions",
             ]
         );
+        // `/model <member> <id>` (#139): this session's model for one of them.
+        let (mut session, mut settings, mut switch) = (None, json!({}), None);
+        let mut run = async |agent: &mut Agent<_>, line: &str| {
+            let Line::Command(parsed) = parse(line, &[]) else {
+                panic!("{line}")
+            };
+            command(
+                agent,
+                &mut session,
+                &mut stats.fresh(),
+                &mut settings,
+                line,
+                parsed,
+                &mut switch,
+            )
+            .await
+            .unwrap()
+        };
+        assert_eq!(
+            run(&mut agent, "/model mittens strong-1").await.unwrap(),
+            "mittens's model is now strong-1"
+        );
+        assert_eq!(agent.crew()[1].model.as_deref(), Some("strong-1"));
+        assert_eq!(
+            run(&mut agent, "/model pip big-2").await.unwrap(),
+            "model is now big-2"
+        );
+        assert_eq!(agent.model(), "big-2");
+        let refused = run(&mut agent, "/model tom x").await.unwrap_err();
+        assert!(
+            refused.contains("the crew is pip, socks, mittens, cheshire"),
+            "{refused}"
+        );
+        agent.set_model("big");
+        agent.set_role_model("mittens", None);
         agent.set_crew(Vec::new());
         assert!(roster(&agent).is_empty());
         // The critic on the worker's model is flagged, however it got there (#114).

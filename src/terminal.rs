@@ -547,6 +547,67 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                 }
                 continue;
             }
+            // `/model` on a terminal: pick a model, then who gets it; the picks
+            // run as `/model [member] <id>`, typed. Elsewhere it prints.
+            Line::Command(chat::Command::Model(None)) if style.tty => {
+                let models = match agent.models().await {
+                    Ok(models) => models,
+                    Err(error) => {
+                        writeln!(
+                            errors,
+                            "couldn't list models: {error}; /model <id> still works"
+                        )?;
+                        errors.flush()?;
+                        continue;
+                    }
+                };
+                let mut pick_model = Explorer::models(models, agent.model());
+                loop {
+                    let signals = (&mut interrupts, &mut winch);
+                    let model = match explore(
+                        &mut pick_model,
+                        input,
+                        errors,
+                        style.color,
+                        signals,
+                        shutdown.as_mut(),
+                    )
+                    .await?
+                    {
+                        Some(Step::Pick(model)) => model,
+                        Some(_) => break,
+                        None => return Ok(()),
+                    };
+                    let members = chat::members(agent)
+                        .into_iter()
+                        .map(|(name, on, ..)| (name.to_owned(), on))
+                        .collect();
+                    let mut pick_member = Explorer::members(&model, members);
+                    let signals = (&mut interrupts, &mut winch);
+                    match explore(
+                        &mut pick_member,
+                        input,
+                        errors,
+                        style.color,
+                        signals,
+                        shutdown.as_mut(),
+                    )
+                    .await?
+                    {
+                        Some(Step::Pick(member)) => {
+                            queue.push_front(match member.as_str() {
+                                "pip" => format!("/model {model}"),
+                                member => format!("/model {member} {model}"),
+                            });
+                            break;
+                        }
+                        // Esc goes back to the models.
+                        Some(_) => continue,
+                        None => return Ok(()),
+                    }
+                }
+                continue;
+            }
             // On a terminal, a list to pick from (#133); the pick runs as
             // `/crew <name>`, typed. Elsewhere it prints.
             Line::Command(chat::Command::Crews) if style.tty => {
@@ -1486,7 +1547,7 @@ mod tests {
             &mut agent,
             &mut input(&[
                 "/nope",
-                "/model a b",
+                "/model a b c",
                 "//etc is a path",
                 "/model",
                 "/model m2",
