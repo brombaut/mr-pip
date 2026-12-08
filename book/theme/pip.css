@@ -1,0 +1,93 @@
+/* Mr. Pip theme for mdBook (#117). Colours come from the mascot:
+   navy backdrop (#2f3443) for chrome, pale ginger as the accent.
+   Only the light theme is styled for now: dark mode is undecided. */
+
+:root {
+  --pip-navy: #2f3443;
+  --pip-ginger: #e8b07a;     /* accent on navy */
+  --pip-ginger-ink: #9a4f12; /* accent on the light page: AA on #fbf7f1 */
+  --pip-cream: #fbf7f1;
+}
+
+.light {
+  --bg: var(--pip-cream);
+  --fg: #2a2723;
+  --links: var(--pip-ginger-ink);
+  --inline-code-color: #6b3a10;
+  --quote-bg: #f3ece2;
+  --quote-border: var(--pip-ginger);
+  --table-alternate-bg: #f3ece2;
+
+  --sidebar-bg: var(--pip-navy);
+  --sidebar-fg: #e6e8ee;
+  --sidebar-non-existant: #a3a8b6;
+  --sidebar-active: var(--pip-ginger);
+  --sidebar-spacer: #454b5d;
+
+  --scrollbar: #8b90a0;
+  --icons: #6c6760;
+  --icons-hover: #2a2723;
+  --theme-popup-bg: var(--pip-cream);
+  --theme-hover: #efe6da;
+  --searchbar-bg: #fff;
+  --searchresults-header-fg: #6c6760;
+  --searchresults-border-color: #e4d9cb;
+  --searchresults-li-bg: #f3ece2;
+  --search-mark-bg: #f6d3ae;
+}
+
+/* Terminal motif: a >_ prompt before chapter titles, monospace headings. */
+.content main h1::before {
+  content: ">_ ";
+  color: var(--pip-ginger-ink);
+}
+.content main h1,
+.content main h2 {
+  font-family: var(--mono-font);
+  letter-spacing: -0.01em;
+}
+
+/* Code blocks look like Mr. Pip's own terminal. */
+.light pre,
+.light pre > code.hljs {
+  background: var(--pip-navy);
+  color: #e6e8ee;
+}
+
+.epigraph {
+  font-style: italic;
+  opacity: 0.8;
+  border-left: 3px solid var(--pip-ginger);
+  padding-left: 0.8em;
+}
+
+/* Cover page. */
+.cover {
+  text-align: center;
+  padding-top: 2em;
+}
+.cover-mascot {
+  width: min(320px, 70%);
+}
+.content main h1.cover-title::before {
+  content: none;
+}
+.cover-subtitle {
+  font-size: 1.2em;
+  font-style: italic;
+}
+.cover-hook {
+  max-width: 34em;
+  margin: 1.5em auto;
+  text-align: left;
+}
+.cover-start a {
+  display: inline-block;
+  font-family: var(--mono-font);
+  font-size: 1.1em;
+  padding: 0.5em 1.2em;
+  border-radius: 6px;
+  background: var(--pip-navy);
+  color: var(--pip-ginger) !important;
+  text-decoration: none;
+}
