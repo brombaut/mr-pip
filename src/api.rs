@@ -1,5 +1,4 @@
 use reqwest::{Client, StatusCode, Url, header};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize, de};
 use serde_json::{Map, Value, json};
 use std::{fmt, time::Duration};
@@ -149,17 +148,8 @@ impl Endpoint {
         Ok(Self { http, url })
     }
 
-    /// Exactly one POST; the agent decides on retries (#142). A non-success status becomes `ApiError::Http`.
-    pub(crate) async fn post<T: DeserializeOwned>(
-        &self,
-        body: &impl Serialize,
-    ) -> Result<T, ApiError> {
-        let body = self.send(body).await?.bytes().await;
-        serde_json::from_slice(&body.map_err(ApiError::Transport)?)
-            .map_err(ApiError::MalformedResponse)
-    }
-
-    /// `post`, with the successful body left unread for the caller (#62).
+    /// Exactly one POST; the agent decides on retries (#142). A non-success
+    /// status becomes `ApiError::Http`; the body is left for the caller (#62).
     pub(crate) async fn send(&self, body: &impl Serialize) -> Result<reqwest::Response, ApiError> {
         let response = self
             .http
@@ -260,7 +250,10 @@ pub(crate) fn require_key(api_key: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub struct AnthropicClient(Endpoint);
+pub struct AnthropicClient {
+    endpoint: Endpoint,
+    web_search: bool,
+}
 
 impl AnthropicClient {
     /// Any Anthropic Messages-compatible server; `base_url` is its API root.
@@ -271,7 +264,31 @@ impl AnthropicClient {
             "anthropic-version",
             header::HeaderValue::from_static(API_VERSION),
         );
-        Endpoint::new(base_url, "messages", ("x-api-key", api_key.into()), headers).map(Self)
+        let endpoint = Endpoint::new(base_url, "messages", ("x-api-key", api_key.into()), headers)?;
+        Ok(Self {
+            endpoint,
+            web_search: false,
+        })
+    }
+
+    /// Also declare Anthropic's server-side `web_search` tool in tool rounds
+    /// (#54, #149). The server runs it; its blocks stay in the reply's content.
+    pub fn with_web_search(mut self, on: bool) -> Self {
+        self.web_search = on;
+        self
+    }
+
+    /// The tools to declare: the registry's, and hosted search if on.
+    pub(crate) fn tools<'a>(
+        &self,
+        tools: impl IntoIterator<Item = &'a crate::tools::ToolDefinition>,
+    ) -> Vec<Value> {
+        let mut tools = anthropic_tools(tools);
+        if self.web_search {
+            // The basic version: every model that has the tool runs it.
+            tools.push(json!({"type": "web_search_20250305", "name": "web_search"}));
+        }
+        tools
     }
 
     /// A single request, without automatic retries or conversation mutation.
@@ -291,16 +308,159 @@ impl AnthropicClient {
     }
 
     async fn send(&self, request: &Request, tools: &[Value]) -> Result<Response, ApiError> {
+        self.stream(request, tools, &mut |_| {}).await
+    }
+
+    /// One streamed request (#149), like the Responses client's: `delta` gets
+    /// the first text block as it arrives, and of the rest only how much
+    /// (#62, #120). The reply is put together from the events and checked
+    /// as a whole when the message stops. A server that answers with plain
+    /// JSON works the same, without deltas.
+    pub(crate) async fn stream(
+        &self,
+        request: &Request,
+        tools: &[Value],
+        delta: &mut dyn FnMut(crate::agent::Delta<'_>),
+    ) -> Result<Response, ApiError> {
+        use crate::agent::Delta;
         let mut body = anthropic_body(request)?;
         if !tools.is_empty() {
             body["tools"] = json!(tools);
         }
-        let reply: AnthropicReply = self.0.post(&body).await?;
-        reply.into_response(!tools.is_empty())
+        body["stream"] = json!(true);
+        let mut response = self.endpoint.send(&body).await?;
+        let streamed = response
+            .headers()
+            .get("content-type")
+            .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+        if !streamed {
+            let body = response.bytes().await.map_err(ApiError::Transport)?;
+            let reply: AnthropicReply =
+                serde_json::from_slice(&body).map_err(ApiError::MalformedResponse)?;
+            return reply.into_response(!tools.is_empty());
+        }
+        let mut message = Value::Null;
+        // Each block as it builds up, and a tool input's JSON so far.
+        let (mut blocks, mut inputs): (Vec<Value>, Vec<String>) = (Vec::new(), Vec::new());
+        let mut shown = None;
+        let mut buffer = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(ApiError::Transport)? {
+            buffer.extend_from_slice(&chunk);
+            while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = buffer.drain(..=end).collect();
+                // Each event's JSON names its own type, so `event:` lines add nothing.
+                let Some(data) = line.strip_prefix(b"data:") else {
+                    continue;
+                };
+                let Ok(mut event) = serde_json::from_slice::<Value>(data) else {
+                    continue;
+                };
+                let index = event["index"].as_u64().unwrap_or(0) as usize;
+                match event["type"].as_str() {
+                    Some("message_start") => message = event["message"].take(),
+                    Some("content_block_start") => {
+                        if blocks.len() <= index {
+                            blocks.resize(index + 1, Value::Null);
+                            inputs.resize(index + 1, String::new());
+                        }
+                        blocks[index] = event["content_block"].take();
+                    }
+                    Some("content_block_delta") => {
+                        let Some(block) = blocks.get_mut(index) else {
+                            continue;
+                        };
+                        let change = &event["delta"];
+                        let text = |key: &str| change[key].as_str().unwrap_or_default();
+                        let append = |block: &mut Value, key: &str, more: &str| {
+                            let had = block[key].as_str().unwrap_or_default();
+                            block[key] = json!(format!("{had}{more}"));
+                        };
+                        match change["type"].as_str() {
+                            Some("text_delta") => {
+                                append(block, "text", text("text"));
+                                match *shown.get_or_insert(index) == index {
+                                    true => delta(Delta::Text(text("text"))),
+                                    false => delta(Delta::Unseen(text("text").chars().count())),
+                                }
+                            }
+                            Some("input_json_delta") => {
+                                inputs[index] += text("partial_json");
+                                delta(Delta::Unseen(text("partial_json").chars().count()));
+                            }
+                            Some("thinking_delta") => {
+                                append(block, "thinking", text("thinking"));
+                                delta(Delta::Unseen(text("thinking").chars().count()));
+                            }
+                            Some("signature_delta") => {
+                                append(block, "signature", text("signature"))
+                            }
+                            Some("citations_delta") => {
+                                if !block["citations"].is_array() {
+                                    block["citations"] = json!([]);
+                                }
+                                if let Some(list) = block["citations"].as_array_mut() {
+                                    list.push(change["citation"].clone());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some("content_block_stop") => {
+                        if let Some(json) = inputs.get(index).filter(|json| !json.is_empty()) {
+                            blocks[index]["input"] = serde_json::from_str(json).map_err(|_| {
+                                ApiError::InvalidResponse("tool input did not stream as JSON")
+                            })?;
+                        }
+                    }
+                    Some("message_delta") => {
+                        if let Some(stop) = event["delta"]["stop_reason"].as_str() {
+                            message["stop_reason"] = json!(stop);
+                        }
+                        if let Some(usage) = event["usage"].as_object() {
+                            for (key, value) in usage {
+                                message["usage"][key] = value.clone();
+                            }
+                        }
+                    }
+                    Some("message_stop") => {
+                        message["content"] = json!(blocks);
+                        let reply: AnthropicReply =
+                            serde_json::from_value(message).map_err(ApiError::MalformedResponse)?;
+                        return reply.into_response(!tools.is_empty());
+                    }
+                    Some("error") => {
+                        let error = &event["error"];
+                        let kind = error["type"].as_str().unwrap_or("error");
+                        // Overloaded (529) and API errors mid-stream count as
+                        // server errors, so an unanswered request is retried (#142).
+                        let status = match kind {
+                            "overloaded_error" => 529,
+                            "rate_limit_error" => 429,
+                            "invalid_request_error" => 400,
+                            _ => 500,
+                        };
+                        return Err(ApiError::Http {
+                            status: StatusCode::from_u16(status).expect("a valid status"),
+                            request_id: None,
+                            error_type: Some(kind.to_owned()),
+                            message: error["message"]
+                                .as_str()
+                                .unwrap_or("Anthropic stream reported an error")
+                                .to_owned(),
+                            retry_after: None,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Err(ApiError::InvalidResponse(
+            "Anthropic stream ended before the message stopped",
+        ))
     }
 
     pub async fn models(&self) -> Result<Vec<String>, ApiError> {
-        self.0.models().await
+        self.endpoint.models().await
     }
 }
 

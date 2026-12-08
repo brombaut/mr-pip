@@ -79,8 +79,18 @@ impl ModelClient for AnthropicClient {
         request: &Request,
         registry: &ToolRegistry,
     ) -> Result<Response, ApiError> {
-        let tools = crate::api::anthropic_tools(registry.definitions());
+        let tools = self.tools(registry.definitions());
         AnthropicClient::create_with_tools(self, request, &tools).await
+    }
+
+    async fn stream(
+        &self,
+        request: &Request,
+        registry: Option<&ToolRegistry>,
+        delta: &mut dyn FnMut(Delta<'_>),
+    ) -> Result<Response, ApiError> {
+        let tools = registry.map_or(Vec::new(), |registry| self.tools(registry.definitions()));
+        AnthropicClient::stream(self, request, &tools, delta).await
     }
 
     async fn models(&self) -> Result<Vec<String>, ApiError> {
@@ -89,7 +99,7 @@ impl ModelClient for AnthropicClient {
 }
 
 /// Both protocols at one `base_url` with one key (#149): each request goes
-/// over its own `api`, else `default`, the crew's. Only Responses streams.
+/// over its own `api`, else `default`, the crew's.
 pub struct Wire {
     pub responses: ResponsesClient,
     pub anthropic: AnthropicClient,
@@ -125,7 +135,7 @@ impl ModelClient for Wire {
     ) -> Result<Response, ApiError> {
         match request.api.unwrap_or(self.default) {
             Api::Responses => self.responses.stream(request, registry, delta).await,
-            Api::Anthropic => self.anthropic.stream(request, registry, delta).await,
+            Api::Anthropic => ModelClient::stream(&self.anthropic, request, registry, delta).await,
         }
     }
 
@@ -1122,6 +1132,24 @@ async fn delegate<C: ModelClient>(
 /// `web_search_call` is reported as a `web_search` tool call that already
 /// finished: displayed, counted and logged like the local tools.
 fn web_search_events(output: &[Item], events: &mut dyn FnMut(AgentEvent<'_>)) {
+    // Anthropic's are `server_tool_use` blocks in the message (#149).
+    for block in output
+        .iter()
+        .filter_map(|item| item["content"].as_array())
+        .flatten()
+        .filter(|block| block["type"] == "server_tool_use" && block["name"] == "web_search")
+    {
+        let call = ToolCall {
+            call_id: block["id"].as_str().unwrap_or_default().into(),
+            name: "web_search".into(),
+            arguments: block["input"].to_string(),
+        };
+        let outcome = ToolOutcome::Success {
+            output: Value::Null,
+        };
+        events(AgentEvent::Tool(ToolEvent::Requested(&call)));
+        events(AgentEvent::Tool(ToolEvent::Finished(&call, &outcome)));
+    }
     for item in output
         .iter()
         .filter(|item| item["type"] == "web_search_call")

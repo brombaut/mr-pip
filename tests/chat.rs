@@ -45,7 +45,7 @@ async fn terminal_agent_and_http_client_complete_two_turns_after_a_failed_reques
             .and(path("/v1/messages"))
             .and(header("x-api-key", "offline-test-key"))
             .and(body_json(
-                json!({"model": "chat-test", "max_tokens": 256, "messages": messages}),
+                json!({"model": "chat-test", "max_tokens": 256, "stream": true, "messages": messages}),
             ))
             .respond_with(ResponseTemplate::new(status).set_body_json(response))
             .expect(1)

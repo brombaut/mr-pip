@@ -118,7 +118,7 @@ Tools work over both. Mr. Pip's history is in his protocol, so `--resume` and
 `/crew` only carry a session on to a crew where Mr. Pip uses the same one.
 `/crew` and `/crews` show a member's protocol beside its model when it has its
 own. `[apis]` can be in a repo's `.mrpip/config` and in a saved crew; changing it
-needs a restart. Hosted `web_search` is only sent on Responses requests.
+needs a restart. Tools, streaming and hosted `web_search` work the same over both.
 
 ### Model IDs are checked at startup (#111)
 

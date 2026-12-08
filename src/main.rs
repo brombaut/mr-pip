@@ -467,7 +467,8 @@ async fn start(
             let client = Wire {
                 responses: ResponsesClient::new(&config.api_key, &config.base_url)?
                     .with_web_search(chat.settings["web_search"] == "hosted"),
-                anthropic: AnthropicClient::new(&config.api_key, &config.base_url)?,
+                anthropic: AnthropicClient::new(&config.api_key, &config.base_url)?
+                    .with_web_search(chat.settings["web_search"] == "hosted"),
                 default: config.api,
             };
             let workspace = tools

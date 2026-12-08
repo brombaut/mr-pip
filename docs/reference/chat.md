@@ -202,6 +202,13 @@ Reply text is shown while the model writes it, not after the request ends.
   `response.output_text.delta` events are passed on for display; the reply
   itself is the full response inside the final `response.completed` (or
   `response.incomplete`) event, validated exactly as before.
+- The Anthropic client streams too (#149): it sends `"stream": true` and builds
+  the reply from the events (`message_start`, each block's
+  `content_block_start`/`_delta`/`_stop`, `message_delta`), so text arrives as
+  it is written, thinking keeps its signature, and a tool call's input is
+  parsed once its last JSON piece is in. The whole reply is checked when
+  `message_stop` arrives. An `error` event mid-stream (`overloaded_error`, say)
+  is an HTTP error for that request, retried like any other (#142).
 - Tool calls never stream. They are read only from the completed response, so
   a call is never shown as text, parsed or run in pieces. Of their deltas, and
   of reasoning, only the length is used, for the crew's live token estimate (#120).
@@ -214,9 +221,9 @@ Reply text is shown while the model writes it, not after the request ends.
 - A stream that ends early, or carries `response.failed` or `error`, is an
   error for that turn and nothing from it is run or kept.
 - A server that ignores `stream` and answers with plain JSON still works; the
-  reply then appears all at once. The Anthropic client does not stream.
-- Only a reply's first text part streams; any further part appears when the
-  response completes.
+  reply then appears all at once.
+- Only a reply's first text part (or block) streams; any further one appears
+  when the response completes.
 
 ## Tool activity on screen (#70)
 

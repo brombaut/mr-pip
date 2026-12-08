@@ -47,6 +47,7 @@ async fn sends_headers_and_body_and_replays_all_content_without_metadata_loss() 
     let initial_body = json!({
         "model": "claude-test-model",
         "max_tokens": 256,
+        "stream": true,
         "system": "You are a test.",
         "messages": [{
             "role": "user",
@@ -211,6 +212,7 @@ async fn tool_rounds_translate_both_ways() {
         .and(body_json(json!({
             "model": "claude-test-model",
             "max_tokens": 256,
+            "stream": true,
             "tools": tools,
             "messages": [
                 {"role": "user", "content": [{"type": "text", "text": "Weather in London?"}]},
@@ -374,4 +376,116 @@ async fn connection_failure_is_a_transport_error() {
         matches!(&error, ApiError::Transport(source) if source.is_connect()),
         "{error:?}"
     );
+}
+
+/// #149: a streamed reply is put together from its events: thinking with its
+/// signature, text shown as it arrives, a tool call's input from its JSON
+/// pieces, usage from start and delta. Only text is shown; the rest is counted.
+#[tokio::test]
+async fn a_streamed_reply_is_assembled_from_its_events() {
+    use mr_pip::agent::{Delta, ModelClient};
+    use mr_pip::tools::ToolRegistry;
+    let events = [
+        json!({"type": "message_start", "message": {"id": "msg_s", "type": "message", "role": "assistant",
+            "model": "claude-test-model", "content": [], "stop_reason": null,
+            "usage": {"input_tokens": 7, "output_tokens": 1, "cache_read_input_tokens": 3}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm"}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Let me "}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "look."}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"path\":"}}),
+        json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "\"a.rs\"}"}}),
+        json!({"type": "content_block_stop", "index": 2}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 30}}),
+        json!({"type": "message_stop"}),
+    ];
+    let body: String = events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect();
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .mount(&server)
+        .await;
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    struct Path {
+        #[allow(dead_code)]
+        path: String,
+    }
+    let mut registry = ToolRegistry::default();
+    registry
+        .register("read_file", "read", |_: Path, _| async {
+            mr_pip::tools::ToolOutcome::Success {
+                output: Value::Null,
+            }
+        })
+        .unwrap();
+    let (mut shown, mut unseen) = (String::new(), 0);
+    let reply = ModelClient::stream(
+        &client(&server),
+        &request(),
+        Some(&registry),
+        &mut |delta| match delta {
+            Delta::Text(text) => shown += text,
+            Delta::Unseen(chars) => unseen += chars,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(shown, "Let me look.");
+    assert_eq!(unseen, "hmm".len() + "{\"path\":\"a.rs\"}".len());
+    assert_eq!(reply.id, "msg_s");
+    assert_eq!(reply.status, "completed");
+    assert_eq!(
+        (reply.usage.input_tokens, reply.usage.output_tokens),
+        (7, 30)
+    );
+    assert_eq!(reply.usage.extra["cache_read_input_tokens"], 3);
+    let content = &reply.output[0]["content"];
+    assert_eq!(
+        content[0],
+        json!({"type": "thinking", "thinking": "hmm", "signature": "sig"})
+    );
+    assert_eq!(
+        content[1],
+        json!({"type": "output_text", "text": "Let me look."})
+    );
+    assert_eq!(
+        reply.output[1],
+        json!({"type": "function_call", "id": "fc_toolu_1", "call_id": "toolu_1",
+            "name": "read_file", "arguments": "{\"path\":\"a.rs\"}"})
+    );
+    // The request asked for a stream and declared the tool.
+    let sent: Value =
+        serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+    assert_eq!(sent["stream"], true);
+    assert_eq!(sent["tools"][0]["name"], "read_file");
+}
+
+/// #149, #142: an overloaded error mid-stream is a server error, so the agent
+/// retries a request that showed nothing yet.
+#[tokio::test]
+async fn a_stream_error_event_is_an_http_error() {
+    let body = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\n\
+        event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n";
+    let error =
+        respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")).await;
+    assert!(
+        matches!(&error, ApiError::Http { status, error_type: Some(kind), .. }
+            if status.as_u16() == 529 && kind == "overloaded_error"),
+        "{error:?}"
+    );
+    assert!(error.retry_wait(1).is_some());
 }

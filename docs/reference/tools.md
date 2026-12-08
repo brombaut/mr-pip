@@ -235,7 +235,7 @@ search: the model must know the URL, or find it with `web_search` (below).
 ## `web_search` (#54, #59)
 
 `web_search` (or `MRPIP_WEB_SEARCH`) is `off` (default), `local` or `hosted`.
-Either way it needs tools on (it follows `--no-tools`); `hosted` is only sent on Responses requests,
+Either way it needs tools on (it follows `--no-tools`),
 needs no approval since it only reads, and **queries leave your machine**: the
 model writes them, possibly from workspace content.
 
@@ -246,7 +246,9 @@ model writes them, possibly from workspace content.
   timeout, and can read a full page with `web_fetch`.
 - **`hosted`** declares the provider's hosted `web_search` tool instead. The
   provider runs the search; mrpip only replays the `web_search_call` items it
-  returns. Only some Responses servers run it. OpenAI's does; a server without
+  returns. Over Anthropic Messages it declares `web_search_20250305`, and the
+  `server_tool_use` and `web_search_tool_result` blocks stay in the reply's
+  content, replayed as they came (#149). Only some Responses servers run it. OpenAI's does; a server without
   it may return an HTTP error, or may drop the tool silently (the OpenCode
   router does), so the model answers without searching.
 

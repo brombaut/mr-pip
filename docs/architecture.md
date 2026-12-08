@@ -134,7 +134,7 @@ The pieces of that, in order:
 
 Three details behind that table:
 
-- **Streaming is for display only.** The Responses client asks for a stream (#62) and passes text on as it arrives. The reply is the complete response the stream ends with, so tool calls are never seen in pieces.
+- **Streaming is for display only.** Both clients ask for a stream (#62, #149) and pass text on as it arrives. The reply is the complete response the stream ends with, so tool calls are never seen in pieces.
 - **Shape is checked at the boundary.** The client checks the history before sending (every tool call answered, in order, no reused IDs) and the reply after receiving it. A malformed exchange is an error there, not corrupt history later.
 - **A bad call is not a failed turn.** For each call the registry finds the handler by name, parses the arguments, and validates them against the tool's declared input shape. Unknown tool, bad JSON and wrong types all produce an ordinary result that goes back to the model, which can then correct itself.
 
