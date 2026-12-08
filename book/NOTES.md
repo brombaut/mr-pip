@@ -1,0 +1,24 @@
+# Writer's notes (not published)
+
+This file sits outside `src/`, so mdBook never builds it. It maps each chapter to the
+issues to research. The book text itself must never mention issue numbers, repo files,
+docs pages or commits (#117).
+
+Build locally with `mdbook build book` (output in `book/book/`, ignored by git).
+
+| Chapter | Research |
+|---|---|
+| 1. Concept | #29, #42, roadmap "Project direction", Huntley's workshop |
+| 2. The API client and the chat loop | #1–#7, #24, #40, #62 |
+| 3. Tools and approvals | #8–#16, #36, #70 |
+| 4. Search, diagnostics and first release checks | #17–#20, #23, #54, #59 |
+| 5. The system prompt | #51, #55, #57, #58, #71, #147 |
+| 6. The TUI | #39, #53, #66, #82, #94, #103, #119, #129, #144 |
+| 7. Memory and context | #41, #46, #60, #83, #96, #97, #112, #115, #121, #122, #134, #143 |
+| 8. Safety under autonomy | #68, #69, #113, #141, #150, #151 |
+| 9. From agent to orchestrator | #31, #49, #61, #75, #76, #93, #99, #114, #136 |
+| 10. Running a crew | #105, #116, #118, #120, #123, #125, #127, #128, #131, #140, #145, #146, #148 |
+| 11. Models and providers | #34, #49, #84, #85, #126, #130, #133, #135, #137, #138, #139, #142, #149 |
+| 12. Working with coding agents on a coding agent | #104, #107, #108, #109, full commit history |
+| 13. Reaching beta | #38, #52, #98, CHANGELOG |
+| 14. Lessons learned | all of the above |

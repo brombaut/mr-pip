@@ -1,0 +1,14 @@
+[book]
+title = "Building Mr. Pip"
+authors = ["Ben Rombaut"]
+language = "en"
+src = "src"
+
+[output.html]
+additional-css = ["theme/pip.css"]
+# Dark mode is undecided (#117): mdBook's own dark themes stay available until it is.
+default-theme = "light"
+no-section-label = true
+
+[output.html.search]
+enable = true
