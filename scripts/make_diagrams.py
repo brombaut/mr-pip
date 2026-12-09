@@ -513,8 +513,8 @@ def crew(active=(), token=None, caption=None, goals=None,
     d.text(card_cx(3), WS_Y - 18, "works from the chat", "s m")
     # workspace
     d.add(f'<rect x="32" y="{WS_Y}" width="816" height="44" rx="10" class="panel"/>')
-    d.icon("folder", 312, WS_Y + 14)
-    d.text(336, WS_Y + 27, "Your workspace, and ~/ after a yes", "t")
+    d.icon("folder", 373, WS_Y + 14)
+    d.text(397, WS_Y + 27, "Your workspace", "t")
     if "workspace" in active:
         ring(32, WS_Y, 816, 44)
     if caption is None:
