@@ -446,6 +446,7 @@ GOALS = ["Find the cause", "Fix the flaky test", "Review the fix", "Confirm it p
 def crew(active=(), token=None, caption=None, goals=None,
          sub="You set the goals. Mr. Pip coordinates. The crew does the work, each in a context of its own."):
     """active: names to ring ("you", "pip", "goals", "workspace" or a crew name).
+    token: one point, or a list of them for crew members working at once.
     goals: one mark per goal, "done", "active" or "open"; None hides the list's marks."""
     d = D(CREW_H, "Mr. Pip and his crew", sub,
           "Mr. Pip and his crew. You talk only to Mr. Pip, the lead, who holds the goals. He delegates with a brief "
@@ -525,8 +526,8 @@ def crew(active=(), token=None, caption=None, goals=None,
     else:
         d.add('<rect x="32" y="464" width="816" height="40" rx="10" class="panel"/>')
         d.text(W / 2, 489, caption, "m")
-    if token:
-        d.add(f'<circle cx="{token[0]:.1f}" cy="{token[1]:.1f}" r="8" class="tok"/>')
+    for t in ([token] if token and isinstance(token[0], (int, float)) else token or []):
+        d.add(f'<circle cx="{t[0]:.1f}" cy="{t[1]:.1f}" r="8" class="tok"/>')
     return d
 
 

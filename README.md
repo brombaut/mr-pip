@@ -19,10 +19,10 @@ You shouldn't have to read or write code to develop software with Mr. Pip. You s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/crew-dark.gif">
-  <img src="docs/img/crew.gif" width="880" alt="Animated: you ask Mr. Pip to fix a flaky test. He sets four goals, sends Socks to scout the code, Mittens to make the fix (asking you before each command and edit), Garfield to review it and Stan to confirm the goal is met, ticking each goal off, then reports back to you">
+  <img src="docs/img/crew.gif" width="880" alt="Animated: you ask Mr. Pip to fix a flaky test. He sets four goals, sends Socks to scout the code and Cheshire for a second opinion at the same time, then Mittens alone to make the fix (asking you before each command and edit), Garfield to review it and Stan to confirm the goal is met, ticking each goal off, then reports back to you">
 </picture>
 
-You talk to Mr. Pip; he holds the goals and hands the work to his crew. Each crew member works in a context of its own, on its own model if you set one, and sends back only a report, so his context stays small. The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md).
+You talk to Mr. Pip; he holds the goals and hands the work to his crew. Each crew member works in a context of its own, on its own model if you set one, and sends back only a report, so his context stays small. Crew members who only read work at the same time; Mittens, who runs commands and edits files, works alone. The full tour, with diagrams, is in [docs/architecture.md](docs/architecture.md).
 
 ## What he can do
 

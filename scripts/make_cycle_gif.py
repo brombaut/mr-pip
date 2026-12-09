@@ -96,11 +96,12 @@ D_, A_, O_ = "done", "active", "open"
 CREW_STEPS = [
     (("you",), "You: \u201cThe login test is flaky. Fix it.\u201d", HOLD_MS, None, None),
     (("pip", "goals"), "Mr. Pip works out the goals and keeps them on screen.", 2000, YOU_PATH, [A_, O_, O_, O_]),
-    (("socks",), "He sends Socks to scout. Socks reads the code in a context of his own.", 2200,
-     join(crew_path(0), ws_path(0), ws_path(0, up=True)), [A_, O_, O_, O_]),
-    (("pip",), "Only Socks\u2019 report comes back, so Mr. Pip\u2019s context stays small.", 2200,
-     crew_path(0, up=True), [D_, A_, O_, O_]),
-    (("mittens", "you"), "Mittens makes the fix. Each command and edit asks you first.", 2400,
+    # Read-only crew members run at the same time (#116): a tuple of paths moves together.
+    (("socks", "cheshire"), "At the same time: Socks scouts the code, Cheshire gives a second opinion.", 2400,
+     (join(crew_path(0), ws_path(0), ws_path(0, up=True)), crew_path(3)), [A_, O_, O_, O_]),
+    (("pip",), "Only their reports come back, so Mr. Pip\u2019s context stays small.", 2200,
+     (crew_path(0, up=True), crew_path(3, up=True)), [D_, A_, O_, O_]),
+    (("mittens", "you"), "Mittens works alone, as the one writer. Each command and edit asks you first.", 2400,
      join(crew_path(1), ws_path(1), ws_path(1, up=True)), [D_, A_, O_, O_]),
     (("garfield",), "Garfield picks holes in the diff. Mittens takes one more pass.", 2200,
      join(crew_path(1, up=True), crew_path(2)), [D_, D_, A_, O_]),
@@ -116,9 +117,10 @@ def build_crew(theme, name, bg):
     svgs, durs, shown, marks = [], [], None, None
     for active, caption, hold, path, goals in CREW_STEPS:
         if path:
-            n = max(10, round(sum(math.dist(a, b) for a, b in zip(path, path[1:])) / 14))
+            paths = path if isinstance(path, tuple) else (path,)
+            n = max(10, max(round(sum(math.dist(a, b) for a, b in zip(p, p[1:])) / 14) for p in paths))
             for t in range(n):
-                svgs.append(crew((), along(path, t / (n - 1)), shown, marks, CREW_SUB).svg(theme))
+                svgs.append(crew((), [along(p, t / (n - 1)) for p in paths], shown, marks, CREW_SUB).svg(theme))
                 durs.append(MOVE_MS)
         shown, marks = caption, goals
         svgs.append(crew(active, None, caption, goals, CREW_SUB).svg(theme))
