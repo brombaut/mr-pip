@@ -58,7 +58,8 @@ formatting rules and their own tools.
   1-second timeout per command.
 - With tools on, two more Environment lines come before the git facts (#71).
   `chat::approvals` states this run's approval level (which of bash,
-  edit_file, web_fetch and remember ask the user first), so the model knows whether a
+  edit_file, web_fetch, remember and reads outside the workspace ask the user
+  first), so the model knows whether a
   person sees a call before it runs. `chat::cli_tools` lists which of about 80
   known binaries (`gh`, `rg`, `jq`, language toolchains, container and cloud
   CLIs, and so on) are executable files on `PATH`. It only looks names up and

@@ -1013,15 +1013,18 @@ pub fn system_prompt(workspace: Option<&Path>, today: &str) -> String {
 
 /// Line for the Environment section (#71): this run's approval level, so
 /// the model knows which calls a person sees before they run.
+// Reads outside the workspace ask too (#150).
 pub fn approvals(approve: &str) -> &'static str {
     match approve {
         "all" => {
-            "\n- Approvals: off (`--dangerously-purr`). bash, edit_file, web_fetch and remember run without asking and nothing checks them, except that a few catastrophic bash commands still ask the user, so take extra care with anything that changes or deletes."
+            "\n- Approvals: off (`--dangerously-purr`). bash, edit_file, web_fetch, remember and file reads outside the workspace run without asking and nothing checks them, except that a few catastrophic bash commands still ask the user, so take extra care with anything that changes or deletes."
         }
         "guarded" => {
-            "\n- Approvals: automatic (`--purr`). edit_file, web_fetch and remember run without asking; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
+            "\n- Approvals: automatic (`--purr`). edit_file, web_fetch, remember and file reads outside the workspace run without asking, except home files that may hold credentials; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
         }
-        _ => "\n- Approvals: the user approves each bash, edit_file, web_fetch and remember call.",
+        _ => {
+            "\n- Approvals: the user approves each bash, edit_file, web_fetch and remember call, and each file read outside the workspace."
+        }
     }
 }
 
@@ -2357,7 +2360,7 @@ mod tests {
 
     #[test]
     fn approvals_line_names_what_runs_unasked_at_each_level() {
-        assert!(approvals("ask").ends_with("each bash, edit_file, web_fetch and remember call."));
+        assert!(approvals("ask").ends_with("and each file read outside the workspace."));
         assert!(approvals("guarded").contains("unless a denylist flags the command"));
         assert!(approvals("all").contains("nothing checks them"));
         for level in ["ask", "guarded", "all"] {
