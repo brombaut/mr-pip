@@ -78,6 +78,11 @@ ICONS = {
     "flag": '<path d="M4 14.5v-12M4 3h8.5l-2 3 2 3H4"/>',
     "list": '<path d="M2.5 4h11M2.5 8h11M2.5 12h7"/>',
     "wire": '<path d="M2 8h3.5M10.5 8H14M5.5 5v6M10.5 5v6M5.5 6.5h5M5.5 9.5h5"/>',
+    "cat": '<path d="M2.5 7V1.75l3.25 2.75h4.5l3.25-2.75V7c0 3.9-2.5 6.75-5.5 6.75S2.5 10.9 2.5 7z"/><path d="M5.75 8h.01M10.25 8h.01M7 10.5h2"/>',
+    "search": '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3.5 3.5"/>',
+    "wrench": '<path d="M10.5 1.75a3.75 3.75 0 0 0-3.4 5.3L2 12.15 3.85 14l5.1-5.1a3.75 3.75 0 0 0 5.3-3.4l-2.1 2.1-2.15-.6-.6-2.15z"/>',
+    "gear": '<circle cx="8" cy="8" r="2.25"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
+    "plus": '<path d="M8 2.5v11M2.5 8h11"/>',
 }
 
 
@@ -236,7 +241,7 @@ def layers():
                                   ("Display rules", "sanitize, redact"), ("Command guard", "denylist for --purr")]):
         d.node(48 + i * 186, 158, 170, 50, t, sub)
     d.panel(32, 254, 760, 64, "CHAT RULES", "Starts and settles each turn, logs it, carries approvals, runs slash commands, counts usage.", "chat")
-    d.node(32, 350, 392, 72, "Agent", "history, system prompt, the inference and tool loop", "loop")
+    d.node(32, 350, 392, 72, "Agent", "history, the inference and tool loop, the crew", "loop")
     d.node(472, 350, 320, 72, "Session log", "append-only JSON lines, ~/.mrpip/sessions", "file", panel=True)
     d.node(32, 462, 180, 72, "Model client", "one HTTP call", "wire")
     d.node(244, 462, 180, 72, "Tool registry", "validate, dispatch", "bolt")
@@ -269,8 +274,8 @@ def layers():
 # ---------------------------------------------------------------- 3. approvals
 def approvals():
     d = D(656, "When the model calls a tool", "Read-only tools just run. Everything else needs a yes for that exact action.",
-          "Tool-call approval. Read-only tools (read_file, list_files, code_search) run without a question, confined "
-          "to the workspace. bash, edit_file, web_fetch and remember ask first: by default you answer, and only y or "
+          "Tool-call approval. Read-only tools (read_file, list_files, code_search) run without a question in the "
+          "workspace; elsewhere in your home directory they ask first. bash, edit_file, web_fetch and remember ask first: by default you answer, and only y or "
           "yes approves. With --purr, edits, fetches and notes are approved automatically, and bash too unless the "
           "command guard objects, in which case you are asked. With --dangerously-purr everything is approved except "
           "a few catastrophic bash commands, which still ask. Anything not approved does not run and the "
@@ -279,7 +284,7 @@ def approvals():
     d.edge([(440, 144), (440, 164), (270, 164), (270, 184)])
     d.edge([(440, 144), (440, 164), (718, 164), (718, 184)])
     d.node(140, 184, 260, 72, "Asks first", "bash, edit_file, web_fetch, remember", "shield", "amber")
-    d.node(588, 184, 260, 72, "Read-only", "read_file, list_files, code_search", "eye", "green")
+    d.node(588, 184, 260, 72, "Read-only", ["read_file, list_files, code_search", "in the workspace (~/ asks first)"], "eye", "green")
     d.edge([(270, 256), (270, 296)])
     d.panel(32, 296, 720, 164, "WHO ANSWERS", "The exact command, diff or URL is shown and the answer is logged, whoever gives it.")
     d.node(48, 360, 200, 88, "You", ["asked by default,", "or when a flag asks"], "user", "blue")
@@ -395,9 +400,140 @@ def history():
     return d
 
 
+# ---------------------------------------------------------------- 6. the crew
+# Geometry is shared with scripts/make_cycle_gif.py (crew.gif).
+CREW_H = 520
+LEAD = (248, 96, 384, 80)  # Mr. Pip: x, y, w, h
+YOU = (32, 96, 160, 80)
+GOALS_X = 680
+BUS_Y, CARD_Y, CARD_W, CARD_H = 216, 248, 108, 104
+WS_Y = 400
+CREW = [  # name, job, icon, tools, tools role (green reads, amber asks you first), reaches the workspace
+    ("Socks", "scout", "search", "read-only", "green", True),
+    ("Mittens", "worker", "wrench", "bash + edit", "amber", True),
+    ("Garfield", "critic", "eye", "read-only", "green", True),
+    ("Cheshire", "advisor", "chat", "no tools", "n", False),
+    ("Stan", "observer", "check", "read-only", "green", True),
+    ("Chester", "config", "gear", "edits config", "amber", True),
+    ("Yours", "[members]", "plus", "read or none", "n", True),
+]
+
+
+def card_x(i):
+    return 32 + i * (CARD_W + 10)
+
+
+def card_cx(i):
+    return card_x(i) + CARD_W / 2
+
+
+def crew_path(i, up=False):
+    """Mr. Pip down the delegate line to crew member i (or back up)."""
+    pts = [(440, LEAD[1] + LEAD[3]), (440, BUS_Y), (card_cx(i), BUS_Y), (card_cx(i), CARD_Y)]
+    return pts[::-1] if up else pts
+
+
+def ws_path(i, up=False):
+    pts = [(card_cx(i), CARD_Y + CARD_H), (card_cx(i), WS_Y)]
+    return pts[::-1] if up else pts
+
+
+YOU_PATH = [(YOU[0] + YOU[2], 124), (LEAD[0], 124)]
+LEAD_PATH = [(LEAD[0], 148), (YOU[0] + YOU[2], 148)]
+GOALS = ["Find the cause", "Fix the flaky test", "Review the fix", "Confirm it passes"]
+
+
+def crew(active=(), token=None, caption=None, goals=None,
+         sub="You set the goals. Mr. Pip coordinates. The crew does the work, each in a context of its own."):
+    """active: names to ring ("you", "pip", "goals", "workspace" or a crew name).
+    goals: one mark per goal, "done", "active" or "open"; None hides the list's marks."""
+    d = D(CREW_H, "Mr. Pip and his crew", sub,
+          "Mr. Pip and his crew. You talk only to Mr. Pip, the lead, who holds the goals. He delegates with a brief "
+          "to six crew members, or to your own: Socks scouts, Mittens runs commands and edits files, Garfield "
+          "critiques, Cheshire advises, Stan confirms each goal is done and Chester changes the config. Each works "
+          "in its own context, on its own model if you set one, and only its report comes back. Mittens' and "
+          "Chester's commands and edits ask you first. Everyone but Cheshire reads the workspace.")
+    ring = lambda x, y, w, h: d.add(f'<rect x="{x-4}" y="{y-4}" width="{w+8}" height="{h+8}" rx="13" class="ring"/>')
+    # you and the lead
+    x, y, w, h = YOU
+    d.node(x, y, w, h, "You", ["goals, decisions,", "y/n on each action"], "user", "blue")
+    if "you" in active:
+        ring(*YOU)
+    x, y, w, h = LEAD
+    d.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" class="n-n" style="stroke:var(--ink);stroke-width:2"/>')
+    d.icon("cat", x + 16, y + 18)
+    d.text(x + 40, y + 31, "Mr. Pip", "t")
+    d.text(x + 104, y + 31, "the lead", "s")
+    d.text(x + 16, y + 52, "talks to you, holds the goals, sends")
+    d.text(x + 16, y + 68, "the work to his crew and checks it")
+    if "pip" in active:
+        ring(*LEAD)
+    d.edge(YOU_PATH)
+    d.edge(LEAD_PATH)
+    # goals
+    gh = 24 + 18 * len(GOALS) + 12
+    d.add(f'<rect x="{GOALS_X}" y="96" width="168" height="{gh}" rx="10" class="panel"/>')
+    d.text(GOALS_X + 14, 116, "GOALS", "cap")
+    marks = goals or ["open"] * len(GOALS)
+    for i, (g, m) in enumerate(zip(GOALS, marks)):
+        gy = 138 + 18 * i
+        glyph, cls = {"done": ("✓", "c-green"), "active": ("●", "c-amber"), "open": ("○", "c-n")}[m]
+        d.text(GOALS_X + 14, gy, glyph, cls)
+        d.text(GOALS_X + 32, gy, g, "si" if m != "open" else "s")
+    d.add(f'<path d="M{LEAD[0]+LEAD[2]} 136H{GOALS_X}" class="ed s-n dash"/>')
+    if "goals" in active:
+        ring(GOALS_X, 96, 168, gh)
+    # the delegate line
+    d.add(f'<path d="M440 {LEAD[1]+LEAD[3]}V{BUS_Y}M{card_cx(0)} {BUS_Y}H{card_cx(len(CREW)-1)}" class="ed s-n"/>')
+    for i in range(len(CREW)):
+        d.edge([(card_cx(i), BUS_Y), (card_cx(i), CARD_Y)])
+    d.label(500, BUS_Y - 18, "delegate", "si", on="lbl", pad=4)
+    # the crew
+    for i, (name, job, icon, tools, trole, reads) in enumerate(CREW):
+        x = card_x(i)
+        mine = name == "Yours"
+        d.add(f'<rect x="{x}" y="{CARD_Y}" width="{CARD_W}" height="{CARD_H}" rx="10" class="{"staged" if mine else "n-n"}"/>')
+        tw = width(name, 14, True) + 22
+        assert tw <= CARD_W - 16, name
+        x0 = x + (CARD_W - tw) / 2
+        d.icon(icon, x0, CARD_Y + 18)
+        d.text(x0 + 22, CARD_Y + 31, name, "t")
+        d.text(x + CARD_W / 2, CARD_Y + 52, job, "mono s m" if mine else "s m")
+        pw = width(tools, 12) + 16
+        assert pw <= CARD_W - 12, tools
+        cls = "panel" if trole == "n" else f"n-{trole}"
+        d.add(f'<rect x="{x + (CARD_W - pw) / 2:.1f}" y="{CARD_Y + 66}" width="{pw:.1f}" height="22" rx="11" class="{cls}"/>')
+        d.text(x + CARD_W / 2, CARD_Y + 81, tools, f"si m c-{trole}" if trole != "n" else "si m")
+        if reads:
+            role = "amber" if trole == "amber" else "green" if trole == "green" else "n"
+            d.edge(ws_path(i), role, dash=mine)
+        if name.lower() in active:
+            ring(x, CARD_Y, CARD_W, CARD_H)
+    d.text(card_cx(3), WS_Y - 18, "works from the chat", "s m")
+    # workspace
+    d.add(f'<rect x="32" y="{WS_Y}" width="816" height="44" rx="10" class="panel"/>')
+    d.icon("folder", 312, WS_Y + 14)
+    d.text(336, WS_Y + 27, "Your workspace, and ~/ after a yes", "t")
+    if "workspace" in active:
+        ring(32, WS_Y, 816, 44)
+    if caption is None:
+        d.add('<rect x="32" y="470" width="22" height="14" rx="7" class="n-amber"/>')
+        d.text(62, 481, "asks you first")
+        d.add('<rect x="170" y="470" width="22" height="14" rx="7" class="n-green"/>')
+        d.text(200, 481, "reads without asking")
+        d.text(848, 481, "Each works in its own context, on its own model if you set one; only its report comes back.", "s e")
+    else:
+        d.add('<rect x="32" y="464" width="816" height="40" rx="10" class="panel"/>')
+        d.text(W / 2, 489, caption, "m")
+    if token:
+        d.add(f'<circle cx="{token[0]:.1f}" cy="{token[1]:.1f}" r="8" class="tok"/>')
+    return d
+
+
 if __name__ == "__main__":
     turn_cycle().save("agent-loop.svg")
     layers().save("layers.svg")
     approvals().save("approvals.svg")
     prompt().save("prompt.svg")
     history().save("history.svg")
+    crew().save("crew.svg")

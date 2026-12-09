@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" width="880" height="520" role="img" aria-label="Mr. Pip and his crew. You talk only to Mr. Pip, the lead, who holds the goals. He delegates with a brief to six crew members, or to your own: Socks scouts, Mittens runs commands and edits files, Garfield critiques, Cheshire advises, Stan confirms each goal is done and Chester changes the config. Each works in its own context, on its own model if you set one, and only its report comes back. Mittens' and Chester's commands and edits ask you first. Everyone but Cheshire reads the workspace.">
+<title>Mr. Pip and his crew. You talk only to Mr. Pip, the lead, who holds the goals. He delegates with a brief to six crew members, or to your own: Socks scouts, Mittens runs commands and edits files, Garfield critiques, Cheshire advises, Stan confirms each goal is done and Chester changes the config. Each works in its own context, on its own model if you set one, and only its report comes back. Mittens' and Chester's commands and edits ask you first. Everyone but Cheshire reads the workspace.</title>
+<style>:root{--bg:#ffffff;--panel:#f6f8fa;--bd:#d1d9e0;--line:#818b98;--ink:#1f2328;--muted:#59636e;--blue:#0969da;--blue-t:#ddf4ff;--purple:#8250df;--purple-t:#fbefff;--green:#1a7f37;--green-t:#dafbe1;--amber:#9a6700;--amber-t:#fff8c5;--red:#cf222e;--red-t:#ffebe9}@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--panel:#151b23;--bd:#3d444d;--line:#7d8590;--ink:#f0f6fc;--muted:#9198a1;--blue:#4493f8;--blue-t:#0f2a4d;--purple:#ab7df8;--purple-t:#2a1d4a;--green:#3fb950;--green-t:#0f2e1a;--amber:#d29922;--amber-t:#3a2d0a;--red:#f85149;--red-t:#3d1316}}
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;font-size:14px;fill:var(--ink)}
+.ti{font-size:18px;font-weight:700}.su{font-size:13px;fill:var(--muted)}
+.t{font-weight:600}.s{font-size:12px;fill:var(--muted)}.si{font-size:12px}
+.cap{font-size:11px;font-weight:700;letter-spacing:.08em;fill:var(--muted)}
+.mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;font-size:13px}.m{text-anchor:middle}.e{text-anchor:end}
+.bn{font-size:11px;font-weight:700;fill:var(--bg);text-anchor:middle}
+.card{fill:var(--bg);stroke:var(--bd)}.panel{fill:var(--panel);stroke:var(--bd)}
+.hair{stroke:var(--bd);fill:none}.lbl{fill:var(--bg)}.lblp{fill:var(--panel)}
+.ic{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ed{fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.strong{stroke-width:2.25}.dash{stroke-dasharray:5 5}
+.staged{fill:var(--bg);stroke:var(--line);stroke-dasharray:4 3}
+.ring{fill:none;stroke:var(--ink);stroke-width:2.5}
+.tok{fill:var(--ink);stroke:var(--bg);stroke-width:3}
+.s-n{stroke:var(--line)}.f-n{fill:var(--line)}.c-n{fill:var(--muted)}.n-n{fill:var(--bg);stroke:var(--bd);stroke-width:1.25}
+.s-blue{stroke:var(--blue)}.f-blue{fill:var(--blue)}.c-blue{fill:var(--blue)}.n-blue{fill:var(--blue-t);stroke:var(--blue);stroke-width:1.25}
+.s-purple{stroke:var(--purple)}.f-purple{fill:var(--purple)}.c-purple{fill:var(--purple)}.n-purple{fill:var(--purple-t);stroke:var(--purple);stroke-width:1.25}
+.s-green{stroke:var(--green)}.f-green{fill:var(--green)}.c-green{fill:var(--green)}.n-green{fill:var(--green-t);stroke:var(--green);stroke-width:1.25}
+.s-amber{stroke:var(--amber)}.f-amber{fill:var(--amber)}.c-amber{fill:var(--amber)}.n-amber{fill:var(--amber-t);stroke:var(--amber);stroke-width:1.25}
+.s-red{stroke:var(--red)}.f-red{fill:var(--red)}.c-red{fill:var(--red)}.n-red{fill:var(--red-t);stroke:var(--red);stroke-width:1.25}
+.s-ink{stroke:var(--ink)}.f-ink{fill:var(--ink)}
+</style>
+<rect x=".5" y=".5" width="879" height="519" rx="16" class="card"/>
+<text x="32" y="46" class="ti">Mr. Pip and his crew</text><text x="32" y="68" class="su">You set the goals. Mr. Pip coordinates. The crew does the work, each in a context of its own.</text>
+<rect x="32" y="96" width="160" height="80" rx="10" class="n-blue"/>
+<g transform="translate(46 110.5)" class="ic s-blue"><circle cx="8" cy="5.25" r="2.75"/><path d="M2.5 14c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/></g>
+<text x="70" y="123.0" class="t">You</text>
+<text x="46" y="143.0" class="s">goals, decisions,</text>
+<text x="46" y="161.0" class="s">y/n on each action</text>
+<rect x="248" y="96" width="384" height="80" rx="10" class="n-n" style="stroke:var(--ink);stroke-width:2"/>
+<g transform="translate(264 114)" class="ic s-n"><path d="M2.5 7V1.75l3.25 2.75h4.5l3.25-2.75V7c0 3.9-2.5 6.75-5.5 6.75S2.5 10.9 2.5 7z"/><path d="M5.75 8h.01M10.25 8h.01M7 10.5h2"/></g>
+<text x="288" y="127" class="t">Mr. Pip</text>
+<text x="352" y="127" class="s">the lead</text>
+<text x="264" y="148" class="s">talks to you, holds the goals, sends</text>
+<text x="264" y="164" class="s">the work to his crew and checks it</text>
+<path d="M192 124 L240.0 124.0" class="ed s-n"/>
+<path d="M248 124 L240.0 128.0 L240.0 120.0 Z" class="f-n"/>
+<path d="M248 148 L200.0 148.0" class="ed s-n"/>
+<path d="M192 148 L200.0 144.0 L200.0 152.0 Z" class="f-n"/>
+<rect x="680" y="96" width="168" height="108" rx="10" class="panel"/>
+<text x="694" y="116" class="cap">GOALS</text>
+<text x="694" y="138" class="c-n">○</text>
+<text x="712" y="138" class="s">Find the cause</text>
+<text x="694" y="156" class="c-n">○</text>
+<text x="712" y="156" class="s">Fix the flaky test</text>
+<text x="694" y="174" class="c-n">○</text>
+<text x="712" y="174" class="s">Review the fix</text>
+<text x="694" y="192" class="c-n">○</text>
+<text x="712" y="192" class="s">Confirm it passes</text>
+<path d="M632 136H680" class="ed s-n dash"/>
+<path d="M440 176V216M86.0 216H794.0" class="ed s-n"/>
+<path d="M86.0 216 L86.0 240.0" class="ed s-n"/>
+<path d="M86.0 248 L82.0 240.0 L90.0 240.0 Z" class="f-n"/>
+<path d="M204.0 216 L204.0 240.0" class="ed s-n"/>
+<path d="M204.0 248 L200.0 240.0 L208.0 240.0 Z" class="f-n"/>
+<path d="M322.0 216 L322.0 240.0" class="ed s-n"/>
+<path d="M322.0 248 L318.0 240.0 L326.0 240.0 Z" class="f-n"/>
+<path d="M440.0 216 L440.0 240.0" class="ed s-n"/>
+<path d="M440.0 248 L436.0 240.0 L444.0 240.0 Z" class="f-n"/>
+<path d="M558.0 216 L558.0 240.0" class="ed s-n"/>
+<path d="M558.0 248 L554.0 240.0 L562.0 240.0 Z" class="f-n"/>
+<path d="M676.0 216 L676.0 240.0" class="ed s-n"/>
+<path d="M676.0 248 L672.0 240.0 L680.0 240.0 Z" class="f-n"/>
+<path d="M794.0 216 L794.0 240.0" class="ed s-n"/>
+<path d="M794.0 248 L790.0 240.0 L798.0 240.0 Z" class="f-n"/>
+<rect x="470.3" y="188" width="59.4" height="20" rx="4" class="lbl"/><text x="500" y="202" class="si m">delegate</text>
+<rect x="32" y="248" width="108" height="104" rx="10" class="n-n"/>
+<g transform="translate(55.4 266)" class="ic s-n"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3.5 3.5"/></g>
+<text x="77.4" y="279" class="t">Socks</text>
+<text x="86.0" y="300" class="s m">scout</text>
+<rect x="49.1" y="314" width="73.8" height="22" rx="11" class="n-green"/>
+<text x="86.0" y="329" class="si m c-green">read-only</text>
+<path d="M86.0 352 L86.0 392.0" class="ed s-green"/>
+<path d="M86.0 400 L82.0 392.0 L90.0 392.0 Z" class="f-green"/>
+<rect x="150" y="248" width="108" height="104" rx="10" class="n-n"/>
+<g transform="translate(165.56 266)" class="ic s-n"><path d="M10.5 1.75a3.75 3.75 0 0 0-3.4 5.3L2 12.15 3.85 14l5.1-5.1a3.75 3.75 0 0 0 5.3-3.4l-2.1 2.1-2.15-.6-.6-2.15z"/></g>
+<text x="187.56" y="279" class="t">Mittens</text>
+<text x="204.0" y="300" class="s m">worker</text>
+<rect x="160.7" y="314" width="86.6" height="22" rx="11" class="n-amber"/>
+<text x="204.0" y="329" class="si m c-amber">bash + edit</text>
+<path d="M204.0 352 L204.0 392.0" class="ed s-amber"/>
+<path d="M204.0 400 L200.0 392.0 L208.0 392.0 Z" class="f-amber"/>
+<rect x="268" y="248" width="108" height="104" rx="10" class="n-n"/>
+<g transform="translate(279.64 266)" class="ic s-n"><path d="M1.5 8S3.9 3.5 8 3.5 14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></g>
+<text x="301.64" y="279" class="t">Garfield</text>
+<text x="322.0" y="300" class="s m">critic</text>
+<rect x="285.1" y="314" width="73.8" height="22" rx="11" class="n-green"/>
+<text x="322.0" y="329" class="si m c-green">read-only</text>
+<path d="M322.0 352 L322.0 392.0" class="ed s-green"/>
+<path d="M322.0 400 L318.0 392.0 L326.0 392.0 Z" class="f-green"/>
+<rect x="386" y="248" width="108" height="104" rx="10" class="n-n"/>
+<g transform="translate(397.64 266)" class="ic s-n"><path d="M2.5 3h11v8H8l-3 2.5V11H2.5z"/></g>
+<text x="419.64" y="279" class="t">Cheshire</text>
+<text x="440.0" y="300" class="s m">advisor</text>
+<rect x="406.3" y="314" width="67.4" height="22" rx="11" class="panel"/>
+<text x="440.0" y="329" class="si m">no tools</text>
+<rect x="504" y="248" width="108" height="104" rx="10" class="n-n"/>
+<g transform="translate(531.32 266)" class="ic s-n"><path d="M3 8.5l3.2 3.2L13 4.8"/></g>
+<text x="553.32" y="279" class="t">Stan</text>
+<text x="558.0" y="300" class="s m">observer</text>
+<rect x="521.1" y="314" width="73.8" height="22" rx="11" class="n-green"/>
+<text x="558.0" y="329" class="si m c-green">read-only</text>
+<path d="M558.0 352 L558.0 392.0" class="ed s-green"/>
+<path d="M558.0 400 L554.0 392.0 L562.0 392.0 Z" class="f-green"/>
+<rect x="622" y="248" width="108" height="104" rx="10" class="n-n"/>
+<g transform="translate(637.56 266)" class="ic s-n"><circle cx="8" cy="8" r="2.25"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></g>
+<text x="659.56" y="279" class="t">Chester</text>
+<text x="676.0" y="300" class="s m">config</text>
+<rect x="629.5" y="314" width="93.0" height="22" rx="11" class="n-amber"/>
+<text x="676.0" y="329" class="si m c-amber">edits config</text>
+<path d="M676.0 352 L676.0 392.0" class="ed s-amber"/>
+<path d="M676.0 400 L672.0 392.0 L680.0 392.0 Z" class="f-amber"/>
+<rect x="740" y="248" width="108" height="104" rx="10" class="staged"/>
+<g transform="translate(763.4 266)" class="ic s-n"><path d="M8 2.5v11M2.5 8h11"/></g>
+<text x="785.4" y="279" class="t">Yours</text>
+<text x="794.0" y="300" class="mono s m">[members]</text>
+<rect x="747.5" y="314" width="93.0" height="22" rx="11" class="panel"/>
+<text x="794.0" y="329" class="si m">read or none</text>
+<path d="M794.0 352 L794.0 392.0" class="ed s-n dash"/>
+<path d="M794.0 400 L790.0 392.0 L798.0 392.0 Z" class="f-n"/>
+<text x="440.0" y="382" class="s m">works from the chat</text>
+<rect x="32" y="400" width="816" height="44" rx="10" class="panel"/>
+<g transform="translate(312 414)" class="ic s-n"><path d="M1.5 4v9h13V5.5H8L6.5 3.5h-5z"/></g>
+<text x="336" y="427" class="t">Your workspace, and ~/ after a yes</text>
+<rect x="32" y="470" width="22" height="14" rx="7" class="n-amber"/>
+<text x="62" y="481" class="s">asks you first</text>
+<rect x="170" y="470" width="22" height="14" rx="7" class="n-green"/>
+<text x="200" y="481" class="s">reads without asking</text>
+<text x="848" y="481" class="s e">Each works in its own context, on its own model if you set one; only its report comes back.</text>
+</svg>
