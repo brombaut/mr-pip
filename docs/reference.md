@@ -16,6 +16,5 @@ Every session is saved and can be resumed (see [Saved sessions](reference/chat.m
 | [Tools](reference/tools.md) | The workspace boundary, tool plumbing, and each tool: `read_file`, `list_files`, `code_search`, `bash`, `edit_file`, `web_fetch`, `web_search`, `remember`, `skill` and skills, `goals`, and the crew's `delegate`. |
 | [Approvals](reference/approvals.md) | The approval prompt, `--purr` and `--dangerously-purr`, and exactly what the `--purr` guard asks about. |
 | [Chat, display and sessions](reference/chat.md) | Terminal behavior, keys, slash commands, `/compact`, streamed replies, tool lines and credential redaction, the session log format and resume. |
-| [How things were verified](reference/verification.md) | Offline tests and the live smoke scripts. |
 
 Plans and background reading are in [roadmap.md](roadmap.md).

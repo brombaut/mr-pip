@@ -13,7 +13,7 @@ cargo test --locked
 python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
-Offline tests are the default. The live smoke scripts in `scripts/` spend provider quota; see [docs/reference/verification.md](docs/reference/verification.md) before running one.
+Offline tests are the default. The live smoke scripts (`scripts/smoke_chat.py`, `smoke_read_file.py`, `smoke_list_files.py`) spend provider quota and only run with `--live`.
 
 ## Where things live
 

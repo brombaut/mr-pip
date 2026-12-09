@@ -2,7 +2,7 @@
 
 Iterating on a cartoon mascot of Pip (the real cat) for the mr-pip README (README is being made more fun / cat-themed). Generation is done in ChatGPT image gen, not by Claude.
 
-**Files** (as of 2026-11-07): reference photo `~/Downloads/pip.jpeg`; current best render `~/Downloads/Pirate Cat Developer Mascot.png` (1254x1254 RGB, 1.7MB, white corners outside a navy circle, so not transparent).
+**Files** (as of 2026-11-07): a reference photo of Pip, and the current best render (1254x1254 RGB, white corners outside a navy circle, so not transparent), both kept outside the repo. The README uses `assets/mr-pip.png`, cut from that render.
 
 **Real Pip:** one eye (green-gold), with the other socket sewn shut on the viewer's left. Pale ginger/cream coat, white chest bib, white blaze by the nose, white paws, chunky and round-faced, deadpan/unimpressed stare.
 
