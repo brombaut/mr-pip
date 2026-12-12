@@ -526,9 +526,11 @@ sends it to Chester; questions about the config go there too.
   below, compiled in, so it knows the keys and rules of the version that is
   running. A test fails if a setting or a built-in name is missing from that
   reference.
-- **Its edits are ordinary edits.** Chester has the read-only tools and
-  `edit_file`, no `bash`. Every edit shows you the file and the diff and waits
-  for `y`, or runs unasked under `--purr`.
+- **Its config edits don't ask.** Chester has the read-only tools and
+  `edit_file`, no `bash`. An edit to Mr. Pip's own config runs unasked, unless
+  it changes `api`, `base_url`, `api_key` or `api_key_env`; then, like any other
+  edit, it shows you the diff and waits for `y`
+  ([approvals](approvals.md#mr-pips-own-config)).
   Your key reads as `[api key hidden]` and can't be written back (#151).
 - **It never writes a key,** and keeps `api`, `base_url`, `api_key` and
   `api_key_env` out of the repo file, which refuses them anyway (#137).

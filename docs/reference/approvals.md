@@ -71,7 +71,8 @@ slowed down notes made in the open.
 - The banner and `/tools` show the flag. The session log's `session_start`
   (and `resume`) settings carry `"approve"`: `"ask"`, `"guarded"` (`--purr`)
   or `"all"` (`--dangerously-purr`). Every `approval` line has `"by"`:
-  `"user"`, `"--purr"` or `"--dangerously-purr"`.
+  `"user"`, `"--purr"`, `"--dangerously-purr"` or
+  [`"own config"`](#mr-pips-own-config).
 
 **`--purr` is a guardrail, not a sandbox and not a promise of safety.** The
 guard is a short denylist. It cannot see what a script, a build tool
@@ -103,6 +104,15 @@ Anything else runs unasked, including commands the guard can't analyse. A force
 push that names no branch isn't caught, since the floor doesn't look up which
 branch you're on. This is a last line of defence against the worst mistakes,
 not a guard: `rm -rf ~/project` runs unasked.
+
+### Mr. Pip's own config
+
+Reading or editing `~/.mrpip/config` or the repo's `.mrpip/config` never asks,
+with or without a flag: the edit shows as `auto-approved (own config):`, and
+its `approval` line has `"by": "own config"`. Your key is hidden from the model
+and can't be written back (#151). An edit that changes `api`, `base_url`,
+`api_key` or `api_key_env` still asks, since it could send your key somewhere
+else. The rule is `own_config` in `src/workspace.rs`.
 
 ### Home files that may hold credentials (#150)
 
@@ -181,7 +191,7 @@ read.
 ## Safety at this milestone
 
 Tools are on by default (`--no-tools` turns them off). File reads, listings and searches in the workspace run without confirmation; elsewhere in your home directory they ask first ([above](#home-files-that-may-hold-credentials-150)), and anything outside it is refused. searches precheck paths but have a [concurrent symlink-swap caveat](tools.md#code_search-18).
-By default every `bash` command, `edit_file` change, `web_fetch` and `remember` note needs your explicit `y`.
+By default every `bash` command, `edit_file` change, `web_fetch` and `remember` note needs your explicit `y`, except [Mr. Pip's own config](#mr-pips-own-config).
 `--purr` and `--dangerously-purr` answer those for one run
 ([above](#--purr-and---dangerously-purr-68-69)); see the [tool reference](tools.md)
 for each tool's behavior and safety boundary. `bash` is **not
