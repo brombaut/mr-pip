@@ -528,8 +528,7 @@ sends it to Chester; questions about the config go there too.
   reference.
 - **Its edits are ordinary edits.** Chester has the read-only tools and
   `edit_file`, no `bash`. Every edit shows you the file and the diff and waits
-  for `y`; under `--purr`, `~/.mrpip/config` still asks because it may hold
-  credentials ([#150](approvals.md#home-files-that-may-hold-credentials-150)).
+  for `y`, or runs unasked under `--purr`.
   Your key reads as `[api key hidden]` and can't be written back (#151).
 - **It never writes a key,** and keeps `api`, `base_url`, `api_key` and
   `api_key_env` out of the repo file, which refuses them anyway (#137).

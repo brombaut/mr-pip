@@ -232,7 +232,8 @@ pub(crate) async fn approve_read(
 }
 
 /// Home paths that hold credentials (#150): reading or editing them asks
-/// even under --purr. Relative to the home directory.
+/// even under --purr. Relative to the home directory. Not `~/.mrpip/config`:
+/// its key is hidden from file results and can't be written back (#151).
 const CREDENTIALS: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -246,7 +247,6 @@ const CREDENTIALS: &[&str] = &[
     ".git-credentials",
     ".password-store",
     ".local/share/keyrings",
-    ".mrpip/config",
 ];
 
 /// Why a file tool's approval `action` asks even under --purr: its path is,
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn credential_paths_are_flagged() {
         assert!(credentials("read_file ~/.ssh/id_ed25519").is_some());
-        assert!(credentials("edit_file ~/.mrpip/config:\n- a\n+ b").is_some());
+        assert!(credentials("edit_file ~/.mrpip/config:\n- a\n+ b").is_none());
         assert!(credentials("edit_file create ~/.aws/new:\n+ x").is_some());
         assert!(credentials("list_files ~/.config/gh").is_some());
         assert!(credentials("code_search ~/.config\npattern: token").is_some());

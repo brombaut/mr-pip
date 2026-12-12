@@ -110,7 +110,8 @@ Under `--purr`, reading, listing or editing one of these in your home
 directory asks first, with the reason `~/… may hold credentials`: `~/.ssh`,
 `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`, `~/.docker/config.json`,
 `~/.config/gh`, `~/.config/gcloud`, `~/.netrc`, `~/.git-credentials`,
-`~/.password-store`, `~/.local/share/keyrings` and `~/.mrpip/config`.
+`~/.password-store` and `~/.local/share/keyrings`. Not `~/.mrpip/config`:
+its key is already hidden from the model and can't be written back (#151).
 A `code_search` asks too when its path holds one (`code_search ~/.config`).
 The list is `CREDENTIALS` in `src/workspace.rs`. `--dangerously-purr` doesn't
 ask. Like the guard, it is a short list, not a sandbox: `bash` can still `cat`
