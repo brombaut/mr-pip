@@ -1000,8 +1000,8 @@ pub async fn run_chat_with_prompts<C: ModelClient, W: Write, E: Write>(
                             (true, None) => ("  ⎿ ", "  "),
                             (false, None) => ("", ""),
                         };
-                        // Mr. Pip's own config asks nothing, with or without a flag.
-                        let auto = auto.or(crate::workspace::own_config(&prompt.action).then_some("own config"));
+                        // Mr. Pip's own notes and config ask nothing, with or without a flag.
+                        let auto = auto.or(crate::workspace::own_files(&prompt.action).then_some("own files"));
                         let flagged = asks_first(auto, &prompt.action);
                         let quiet = style.tty && !detail.get();
                         if quiet {

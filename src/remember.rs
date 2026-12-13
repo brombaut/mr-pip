@@ -1,8 +1,8 @@
 //! `remember(note, scope)`: memory is the instruction files mrpip already
 //! loads (#60). A note is appended under `## Notes` in the repo's `AGENTS.md`
 //! (`project`) or `~/.agents/AGENTS.md` (`user`, shared with other coding
-//! agents, #115), after an approval prompt that names the file; `--purr`
-//! answers it like any edit (#96). It can only append, and refuses a note
+//! agents, #115), without asking: the note shows in full with its file
+//! (`workspace::own_files`). It can only append, and refuses a note
 //! that would not fit under the instruction files' 32 KiB cap.
 use crate::tools::{ToolContext, ToolOutcome, ToolRegistry};
 use schemars::JsonSchema;

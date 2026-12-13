@@ -1023,7 +1023,7 @@ pub fn approvals(approve: &str) -> &'static str {
             "\n- Approvals: automatic (`--purr`). edit_file, web_fetch, remember and file reads outside the workspace run without asking, except home files that may hold credentials; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
         }
         _ => {
-            "\n- Approvals: the user approves each bash, edit_file, web_fetch and remember call, and each file read outside the workspace."
+            "\n- Approvals: the user approves each bash, edit_file and web_fetch call, and each file read outside the workspace; remember notes and your own config run without asking."
         }
     }
 }
@@ -2360,7 +2360,7 @@ mod tests {
 
     #[test]
     fn approvals_line_names_what_runs_unasked_at_each_level() {
-        assert!(approvals("ask").ends_with("and each file read outside the workspace."));
+        assert!(approvals("ask").ends_with("and your own config run without asking."));
         assert!(approvals("guarded").contains("unless a denylist flags the command"));
         assert!(approvals("all").contains("nothing checks them"));
         for level in ["ask", "guarded", "all"] {

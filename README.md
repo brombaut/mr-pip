@@ -152,9 +152,9 @@ mrpip --dangerously-purr               # almost no approval prompts (read the wa
 mrpip --no-tools                       # just chat
 ```
 
-By default he asks before every `bash` command, file edit, web fetch and note to memory. Two flags skip the asking. What runs unasked is summed up on screen (Ctrl-O shows every command and edit in full), and each flag trades safety for convenience:
+By default he asks before every `bash` command, file edit and web fetch. Notes to memory and edits to his own config [don't ask](docs/reference/approvals.md#mr-pips-own-notes-and-config). Two flags skip the asking. What runs unasked is summed up on screen (Ctrl-O shows every command and edit in full), and each flag trades safety for convenience:
 
-| Flag | `web_fetch` | `edit_file`, `remember` | `bash` |
+| Flag | `web_fetch` | `edit_file` | `bash` |
 |---|---|---|---|
 | (none, the default) | asks | asks | asks |
 | `--purr` | runs unasked | runs unasked | runs unasked, unless the guard flags the command |

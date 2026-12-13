@@ -290,10 +290,9 @@ There is no separate memory store: memory is the [project instruction files](#to
 | `project` | `AGENTS.md` at the git root, or `CLAUDE.md` if that is the one the repo uses. Created as `AGENTS.md` if neither exists. Commit it like any other change. |
 | `user` | `~/.agents/AGENTS.md`, loaded in every project and shared with other coding agents that read it (#115). Created, with its directory, if missing. An old `~/.mrpip/AGENTS.md` is no longer read or written. |
 
-- It asks first, like `edit_file`, and `--purr` or `--dangerously-purr`
-  approves it unasked (#96). The prompt, or the `auto-approved` block, names
-  the scope and the file, so a note headed for the wrong place can be refused
-  or spotted.
+- It never asks ([approvals](approvals.md#mr-pips-own-notes-and-config)).
+  The `auto-approved` block always shows the note in full and names the
+  scope and the file, so a note headed for the wrong place can be spotted.
 - It can only append. To fix or remove a note, edit the file.
 - It refuses, before asking, a note that would not fit under the 32 KiB cap on
   all instruction files together, or any note once they are already cut: past
@@ -301,8 +300,8 @@ There is no separate memory store: memory is the [project instruction files](#to
   model can tell you to trim the notes.
 - It refuses a note with control characters or invisible and
   direction-changing ones (zero-width, bidi, format), the same set the
-  approval prompt shows as `�` (#36). A note never needs them, and under
-  `--purr` nobody has to read it before it is saved (#96).
+  approval prompt shows as `�` (#36). A note never needs them, and nobody
+  reads it before it is saved.
 - A saved note is loaded from the file from the next session on.
 - `/memory` lists each loaded instruction file with its path, scope and
   contents, read fresh from disk. On a terminal it opens in the
@@ -530,7 +529,7 @@ sends it to Chester; questions about the config go there too.
   `edit_file`, no `bash`. An edit to Mr. Pip's own config runs unasked, unless
   it changes `api`, `base_url`, `api_key` or `api_key_env`; then, like any other
   edit, it shows you the diff and waits for `y`
-  ([approvals](approvals.md#mr-pips-own-config)).
+  ([approvals](approvals.md#mr-pips-own-notes-and-config)).
   Your key reads as `[api key hidden]` and can't be written back (#151).
 - **It never writes a key,** and keeps `api`, `base_url`, `api_key` and
   `api_key_env` out of the repo file, which refuses them anyway (#137).

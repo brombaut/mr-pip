@@ -282,11 +282,15 @@ pub(crate) fn credentials(action: &str) -> Option<String> {
 /// that changes one still asks.
 const CONNECTION: &[&str] = &["api", "base_url", "api_key", "api_key_env"];
 
-/// A read or edit of Mr. Pip's own config (`~/.mrpip/config` or the repo's
-/// `.mrpip/config`), which runs without asking: its key is hidden and can't
-/// be written back (#151). Not an edit that changes a `CONNECTION` key, which
-/// could send the key somewhere else.
-pub(crate) fn own_config(action: &str) -> bool {
+/// Mr. Pip's own files, which run without asking: a `remember` note (#60),
+/// a read or edit of his notes in `~/.agents/AGENTS.md` (#115), or of his
+/// config (`~/.mrpip/config` or the repo's `.mrpip/config`), whose key is
+/// hidden and can't be written back (#151). Not a config edit that changes a
+/// `CONNECTION` key, which could send the key somewhere else.
+pub(crate) fn own_files(action: &str) -> bool {
+    if action.starts_with("remember (") {
+        return true;
+    }
     let (first, diff) = action.split_once('\n').unwrap_or((action, ""));
     let Some((tool, path)) = first.split_once(' ') else {
         return false;
@@ -306,8 +310,11 @@ pub(crate) fn own_config(action: &str) -> bool {
         CONNECTION.contains(&key)
     });
     matches!(tool, "read_file" | "edit_file")
-        && matches!(path, "~/.mrpip/config" | ".mrpip/config")
-        && !moves_key
+        && match path {
+            "~/.agents/AGENTS.md" => true,
+            "~/.mrpip/config" | ".mrpip/config" => !moves_key,
+            _ => false,
+        }
 }
 
 #[cfg(test)]
@@ -397,27 +404,28 @@ mod tests {
         assert!(credentials("read_file ~/.sshrc").is_none());
     }
 
-    /// Mr. Pip's own config asks nothing, unless an edit moves the key.
+    /// Mr. Pip's own files ask nothing, unless a config edit moves the key.
     #[test]
-    fn own_config_runs_unasked() {
-        assert!(own_config("read_file ~/.mrpip/config"));
-        assert!(own_config(
+    fn own_files_run_unasked() {
+        assert!(own_files("read_file ~/.mrpip/config"));
+        assert!(own_files(
             "edit_file ~/.mrpip/config:\n  [models]\n- socks = \"a\"\n+ socks = \"b\""
         ));
-        assert!(own_config(
+        assert!(own_files(
             "edit_file create .mrpip/config:\n+ default_model = \"x\""
         ));
-        assert!(!own_config(
+        assert!(!own_files(
             "edit_file ~/.mrpip/config:\n- base_url = \"a\"\n+ base_url = \"b\""
         ));
-        assert!(!own_config(
+        assert!(!own_files(
             "edit_file ~/.mrpip/config:\n+ apis.evil.\"api_key\" = \"k\""
         ));
-        assert!(!own_config(
-            "edit_file ~/.mrpip/config:\n+ api = \"openai\""
-        ));
-        assert!(!own_config("read_file ~/.mrpip/AGENTS.md"));
-        assert!(!own_config("bash in /w:\ncat ~/.mrpip/config"));
+        assert!(!own_files("edit_file ~/.mrpip/config:\n+ api = \"openai\""));
+        assert!(own_files("remember (user → /h/.agents/AGENTS.md):\nnote"));
+        assert!(own_files("edit_file ~/.agents/AGENTS.md:\n+ base_url = x"));
+        assert!(!own_files("edit_file AGENTS.md:\n+ x"));
+        assert!(!own_files("read_file ~/.mrpip/AGENTS.md"));
+        assert!(!own_files("bash in /w:\ncat ~/.mrpip/config"));
         assert!(credentials("read_file ~/.bashrc").is_none());
         assert!(
             credentials("read_file .ssh/id_rsa").is_none(),
