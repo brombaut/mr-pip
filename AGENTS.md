@@ -20,11 +20,12 @@ Offline tests are the default. The live smoke scripts (`scripts/smoke_chat.py`, 
 - [docs/architecture.md](docs/architecture.md#where-to-look-in-the-code): the code map, by entry point. Start there instead of reading whole modules.
 - [docs/reference.md](docs/reference.md): exact behavior (flags, limits, formats, each tool).
 - `prompts/`: the system prompt, tool descriptions (`prompts/tools/`) and crew prompts (`prompts/crew/`), compiled in with `include_str!`.
+- `book/`: the book (#117), built with `mdbook build book` into `book/book/` (ignored by git).
 - `tests/`: integration tests; `tests/binary.rs` drives the built binary against a loopback mock.
 
 ## Conventions
 
-- Commit straight to `main`. Other sessions share this checkout, so stage explicit paths; never `git add -A` or `commit -a`.
+- Commit straight to `main`: never open a branch or a pull request. Other sessions share this checkout, so stage explicit paths; never `git add -A` or `commit -a`.
 - Cite the issue in doc comments and docs where behavior comes from one: `(#NN)`.
 - No backward compatibility before beta: change session, config and log formats freely.
 - Versions and releases: [CHANGELOG.md](CHANGELOG.md) has the scheme and the steps. Never bump the version or push a tag unless asked.
