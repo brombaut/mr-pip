@@ -23,6 +23,7 @@
   --sidebar-non-existant: #a3a8b6;
   --sidebar-active: var(--pip-ginger);
   --sidebar-spacer: #454b5d;
+  --sidebar-header-border-color: var(--pip-ginger);
 
   --scrollbar: #8b90a0;
   --icons: #6c6760;
@@ -34,6 +35,12 @@
   --searchresults-border-color: #e4d9cb;
   --searchresults-li-bg: #f3ece2;
   --search-mark-bg: #f6d3ae;
+}
+
+/* Chapter arrows sit on navy buttons on narrow pages: ginger, as in the sidebar. */
+.light a.mobile-nav-chapters:link,
+.light a.mobile-nav-chapters:visited {
+  color: var(--pip-ginger);
 }
 
 /* Terminal motif: a >_ prompt before chapter titles, monospace headings. */
