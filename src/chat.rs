@@ -1023,7 +1023,7 @@ pub fn approvals(approve: &str) -> &'static str {
             "\n- Approvals: automatic (`--purr`). edit_file, web_fetch, remember and file reads outside the workspace run without asking, except home files that may hold credentials; so does bash, unless a denylist flags the command, and then the user is asked. Most calls run unseen, so take care."
         }
         _ => {
-            "\n- Approvals: the user approves each bash, edit_file and web_fetch call, and each file read outside the workspace; remember notes and your own config run without asking."
+            "\n- Approvals: the user approves each bash, edit_file and web_fetch call, and each file read outside the workspace; remember notes, edits to AGENTS.md or CLAUDE.md and your own config run without asking."
         }
     }
 }

@@ -283,7 +283,8 @@ pub(crate) fn credentials(action: &str) -> Option<String> {
 const CONNECTION: &[&str] = &["api", "base_url", "api_key", "api_key_env"];
 
 /// Mr. Pip's own files, which run without asking: a `remember` note (#60),
-/// a read or edit of his notes in `~/.agents/AGENTS.md` (#115), or of his
+/// a read or edit of his notes in `~/.agents/AGENTS.md` (#115) or the
+/// workspace's `AGENTS.md` or `CLAUDE.md` (at any depth), or of his
 /// config (`~/.mrpip/config` or the repo's `.mrpip/config`), whose key is
 /// hidden and can't be written back (#151). Not a config edit that changes a
 /// `CONNECTION` key, which could send the key somewhere else.
@@ -312,6 +313,11 @@ pub(crate) fn own_files(action: &str) -> bool {
     matches!(tool, "read_file" | "edit_file")
         && match path {
             "~/.agents/AGENTS.md" => true,
+            _ if !path.starts_with("~/")
+                && matches!(path.rsplit('/').next(), Some("AGENTS.md" | "CLAUDE.md")) =>
+            {
+                true
+            }
             "~/.mrpip/config" | ".mrpip/config" => !moves_key,
             _ => false,
         }
@@ -423,7 +429,10 @@ mod tests {
         assert!(!own_files("edit_file ~/.mrpip/config:\n+ api = \"openai\""));
         assert!(own_files("remember (user → /h/.agents/AGENTS.md):\nnote"));
         assert!(own_files("edit_file ~/.agents/AGENTS.md:\n+ base_url = x"));
-        assert!(!own_files("edit_file AGENTS.md:\n+ x"));
+        assert!(own_files("edit_file AGENTS.md:\n+ x"));
+        assert!(own_files("edit_file create docs/CLAUDE.md:\n+ x"));
+        assert!(!own_files("edit_file ~/other/AGENTS.md:\n+ x"));
+        assert!(!own_files("edit_file NOTAGENTS.md:\n+ x"));
         assert!(!own_files("read_file ~/.mrpip/AGENTS.md"));
         assert!(!own_files("bash in /w:\ncat ~/.mrpip/config"));
         assert!(credentials("read_file ~/.bashrc").is_none());

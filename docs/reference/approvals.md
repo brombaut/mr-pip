@@ -109,15 +109,15 @@ These never ask, with or without a flag:
 
 - a [`remember`](tools.md#memory-remember-and-memory-60) note, which always
   shows in full;
-- reading or editing his user notes, `~/.agents/AGENTS.md`;
+- reading or editing his notes: `~/.agents/AGENTS.md`, and any `AGENTS.md` or
+  `CLAUDE.md` in the workspace;
 - reading or editing `~/.mrpip/config` or the repo's `.mrpip/config`. Your key
   is hidden from the model and can't be written back (#151). An edit that
   changes `api`, `base_url`, `api_key` or `api_key_env` still asks, since it
   could send your key somewhere else.
 
 Each shows as `auto-approved (own files):`, and its `approval` line has
-`"by": "own files"`. Editing the repo's `AGENTS.md` is an ordinary edit. The
-rule is `own_files` in `src/workspace.rs`.
+`"by": "own files"`. The rule is `own_files` in `src/workspace.rs`.
 
 ### Home files that may hold credentials (#150)
 

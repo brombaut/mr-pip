@@ -210,7 +210,7 @@ async fn real_binary_read_file_roundtrip_with_and_without_git() {
             assert!(instructions.starts_with("You are Mr. Pip"));
             assert!(instructions.contains("# Tools\n") && instructions.contains(&place));
             assert!(instructions.contains(
-                "\n- Approvals: the user approves each bash, edit_file and web_fetch call, and each file read outside the workspace; remember notes and your own config run without asking.\n- CLI tools found on PATH: "
+                "\n- Approvals: the user approves each bash, edit_file and web_fetch call, and each file read outside the workspace; remember notes, edits to AGENTS.md or CLAUDE.md and your own config run without asking.\n- CLI tools found on PATH: "
             ));
             assert!(instructions.ends_with("\n- Git: not a git repository"));
             assert_eq!(body["tools"].as_array().unwrap().len(), 7);
