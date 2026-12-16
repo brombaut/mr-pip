@@ -14,8 +14,8 @@ in a loop with a few tools. It has grown into a lead with a crew.
 - **Small contexts.** Each crew member works in its own context and sends back a report,
   so Mr. Pip's stays small and long sessions stay sharp. A crew member can run on a
   cheaper or stronger model.
-- **Ask before acting.** Every command, edit, web fetch and note to memory is shown to you
-  first. Skipping the questions (`--purr`) is a choice you make for one run, never saved.
+- **Ask before acting.** Every command, edit and web fetch is shown to you first; only
+  Mr. Pip's own notes and config run without asking. Skipping the questions (`--purr`) is a choice you make for one run, never saved.
 - **Any model, any provider.** Mr. Pip speaks a wire protocol, not a vendor's API, and a
   crew can mix providers.
 - **Stay small.** Use the smallest implementation that meets current behavior, safety
