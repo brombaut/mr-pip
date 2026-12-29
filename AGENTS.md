@@ -30,4 +30,5 @@ Offline tests are the default. The live smoke scripts (`scripts/smoke_chat.py`, 
 - No backward compatibility before beta: change session, config and log formats freely.
 - Versions and releases: [CHANGELOG.md](CHANGELOG.md) has the scheme and the steps. Never bump the version or push a tag unless asked.
 - A new slash command or setting goes in `/help`, the README table and its page under `docs/reference/` in the same commit.
+- A diagram that shows Mr. Pip uses his existing picture, never a newly drawn cat (Ben, 2026-12-29). An SVG has to embed it: copy the `<image id="cat">` line from `book/src/images/agent-loop.svg`.
 - Read a GitHub issue in full on the first call: `gh issue view <n> --json title,body,comments`, or `gh-axi issue view <n> --full`.
