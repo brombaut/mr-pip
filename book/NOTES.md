@@ -10,6 +10,8 @@ docs pages or commits (#117).
   separate `make-it-sound-human` pass. `write-document` wins where they differ.
 - The four sections in each stub (the problem, the first attempt, what changed and why, how it
   works now) are what to cover, not fixed headings. Name each heading for what it holds.
+- Keep it short: about 800 words a chapter, and one or two paragraphs for each lesson. Leave
+  out the blow-by-blow of how a decision was reached.
 - Pip's humor belongs only on the cover and in the quote that opens each chapter.
 - Check every date, number and quote against the issues and commits. Never invent Ben's
   reasons or opinions: if the sources don't give one, ask him.
