@@ -7,13 +7,13 @@
 ## The problem
 
 I thought building a coding agent would be a cool project. I also wanted one that was
-built for me, that I could change, update and mold into what I want from an agent harness
-(the program around the model).
+built for me. An agent harness is the program around the model, and I wanted one I could
+change, update and mold into what I like.
 
 Building your own coding agent is doable, and you get one that fits how you work. I
 committed the first code for mine on October 29, 2026. By November 1 it could read, list,
 search and edit files and run shell commands, and I made the first public release on
-December 8. Coding agents wrote most of the code. I decided what it should do.
+December 8. Coding agents wrote most of the code, and I decided what it should do.
 
 I started from Geoffrey Huntley's free workshop,
 [how to build a coding agent](https://ghuntley.com/agent/). He describes a coding agent as
@@ -24,11 +24,10 @@ asks for, and sends the results back.
 He was right that the loop is small. Most of the work went into the code around it, which
 is the part you can shape to suit yourself.
 
-What I wanted was closer to a team than a single agent. Within a week of starting the
-project I found [Firstmate](https://github.com/kunchenguid/firstmate), where a lead agent
+I wanted more than a single agent. Within a week of starting the project I found [Firstmate](https://github.com/kunchenguid/firstmate), where a lead agent
 hands work to other agents. I wrote in my README that it was "closer to what I'd actually
-like this harness to look like than a single agent". I wanted the lead to pick a model to
-suit each task, too. That was too advanced to start with, so I put it off until a single
+like this harness to look like than a single agent". I wanted the lead to pick a model for
+each task, too. All of that was too advanced to start with, so I put it off until a single
 agent worked.
 
 ## The first attempt
@@ -46,23 +45,23 @@ Anthropic's SDK, and it would keep all of its state in four things:
   again on every call
 
 Within a week I switched to Rust. It seemed like a good language to try, and I had read
-that agents use it very well. It has strong types and clear contracts between pieces of
-code, and I thought its level of verbosity and abstraction suited agents. Go is a bit
+that agents use it very well. It has good typing and clear contracts between pieces of
+code, and its level of verbosity and abstraction seemed right for agents. Go is a bit
 simplistic, and I felt like agents might get bogged down in how verbose some things are.
-The workshop's Go code still showed me the overall shape. I dropped the SDK at the same
-time and planned to call the API directly over HTTP.
+I kept the workshop's Go code as a reference for the overall shape. I dropped the SDK at
+the same time, because the agent could call the API directly over HTTP.
 
 Two more projects went into the plan as references.
 [pi](https://github.com/earendil-works/pi) has a terminal interface and a single API for
-many model providers, and I noted that copying that much too early would make the project
-grow too fast. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) gets good
+many model providers. That's a lot to copy, and my notes warned that trying to would make
+the project grow too fast. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) gets good
 benchmark results from a very small loop.
 
 Then a review of the plan found a gap. I had put off permission prompts and tests until
 later, even though the agent would be able to run shell commands and edit files. Both
-affect how you build the loop, so the review said to settle them before adding the more
-powerful tools. It suggested a smaller first milestone with tests and no tools: send the
-conversation, get a structured reply, and update the conversation.
+affect how you build the loop, so the review said to settle them before adding those
+tools. It suggested a smaller first milestone. The agent would send the conversation, get
+a structured reply and update the conversation, with tests but no tools.
 
 ## What changed and why
 
@@ -70,8 +69,7 @@ conversation, get a structured reply, and update the conversation.
 
 My plan said that a coding agent is about 300 lines of code, with no framework and nothing
 clever. The agents writing the code worked from that plan and a list of issues, and they
-kept adding to both the plan and the code. Each addition looked reasonable when you
-considered it alone.
+kept adding to both the plan and the code. Each addition looked reasonable by itself.
 
 In three days at the end of October, the plan grew from 166 lines to 288. One edit
 replaced the sentence about 300 lines with "The workshop shows a small implementation, not
@@ -80,8 +78,8 @@ chat. One setting, for the maximum length of a reply, took about 190 lines, most
 tests.
 
 I had another agent watching the build, and it noticed. It said most of the new safety
-detail was legitimate, but that the project's main design constraint had changed without
-anyone asking me. I could accept the new wording, or restore the principle and trim the
+detail was legitimate. But the agents had changed the project's main design constraint
+without asking me. I could accept the new wording, or restore the principle and trim the
 plan.
 
 I didn't make that choice myself. I had told the agents to make decisions and keep
@@ -118,7 +116,7 @@ The loop is still the one from the workshop:
 
 The whole program is now close to 20,000 lines of Rust, including tests. The code outside
 the loop handles approvals, the terminal interface, memory, model providers and the crew.
-The size rule doesn't limit that total. It applies to each change, and I still use it.
+The size rule doesn't limit that total, because it applies to one change at a time.
 
 Mr. Pip is now the lead agent I wanted. He keeps track of your goals and hands the work to
 a crew of other agents. Each one has its own conversation, and each can run on a different
