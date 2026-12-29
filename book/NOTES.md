@@ -8,6 +8,8 @@ docs pages or commits (#117).
 
 - Follow the `write-document` skill as a signed piece: first person ("I"), as Ben. Then do a
   separate `make-it-sound-human` pass. `write-document` wins where they differ.
+- The four sections in each stub (the problem, the first attempt, what changed and why, how it
+  works now) are what to cover, not fixed headings. Name each heading for what it holds.
 - Pip's humor belongs only on the cover and in the quote that opens each chapter.
 - Check every date, number and quote against the issues and commits. Never invent Ben's
   reasons or opinions: if the sources don't give one, ask him.

@@ -4,7 +4,7 @@
 
 *Why I built my own coding agent, and how it started.*
 
-## The problem
+## Why I built it
 
 I thought building a coding agent would be a cool project. I also wanted one that was
 built for me. An agent harness is the program around the model, and I wanted one I could
@@ -30,7 +30,7 @@ like this harness to look like than a single agent". I wanted the lead to pick a
 each task, too. All of that was too advanced to start with, so I put it off until a single
 agent worked.
 
-## The first attempt
+## The first plan
 
 The first commit was a five-line README, in mid-October, for a project called *hey-ben*.
 It said "My own coding agent" and linked to the workshop.
