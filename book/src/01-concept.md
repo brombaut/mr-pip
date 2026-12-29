@@ -2,95 +2,114 @@
 
 <p class="epigraph">You wanted three hundred lines. I wanted a nap. We both got bigger than planned.</p>
 
-*Why build another coding agent, and the rule that kept it small.*
+*Why I built a coding agent, and the rule I use to decide what goes into it.*
 
 ## The problem
 
-Coding agents look like magic from the outside. You describe a change, and a while
-later the tests pass. Geoffrey Huntley's workshop on building one makes a blunt
-claim: a coding agent is *an LLM in a loop with a few tools*. In his words, it's about
-three hundred lines of code, with no framework and nothing clever. The model decides
-what to do, and the program carries out the tool calls it asks for.
+I wanted my own coding agent, and I started from Geoffrey Huntley's free workshop,
+[how to build a coding agent](https://ghuntley.com/agent/). He describes a coding agent as "300
+lines of code running in a loop with LLM tokens", and says the model does the heavy
+lifting. The program sends the conversation to the model, runs whatever tools the model
+asks for, and sends the results back.
 
-That claim was the reason to start. The quickest way to find out whether it holds is
-to build one, and the quickest way to understand the agents we already used was to
-see which parts of them are the loop and which parts are everything else.
+The loop did turn out to be small. Most of the work in Mr. Pip has gone into the code
+around it, and that code grows easily, because each addition looks reasonable when you
+consider it alone. I needed a rule that could be checked against one change at a time.
 
-There was a second, vaguer reason. The single agent in a terminal felt like the
-wrong end state. The more interesting shape was a lead agent that hands work to
-others: a first mate running a crew, each on a model that suits the task. Nobody
-knew yet whether that shape was worth its cost, so it became the destination, not
-the starting point.
+I also had a different end point in mind than a single agent. A few days in, I found
+[Firstmate](https://github.com/kunchenguid/firstmate), where a lead agent hands work to
+other agents. I wrote in the README that it was "closer to what I'd actually like this
+harness to look like than a single agent". I also wanted the lead to choose a model to
+suit each task. That was too advanced to start with, so I put it off until a single agent
+worked.
 
 ## The first attempt
 
-The project began in mid-October 2026 as a five-line README, under the name
-*hey-ben*: "My own coding agent", and a link to the workshop. The first plan copied
-the workshop's shape almost exactly. It would be written in Go, like the workshop,
-so its code could be compared when stuck. It would use the vendor's SDK, sit in a
-single package, and hold its whole state in four things: an API client, a way to read
-a line from the terminal, a list of tools, and the conversation. The conversation is
-the agent's only memory: every message, reply and tool result is appended to it and
-sent again on every call.
+The first commit, in October 2026, was a five-line README for a project called
+*hey-ben*. It said "My own coding agent" and linked to the workshop.
 
-Within a week the plan changed in two ways. First, the language moved to Rust. The
-workshop became a reference for the shape, and the API would be called directly over
-HTTP, since a few JSON types don't need an SDK. Second, the plan picked its
-influences on purpose. One project showed the long-term shape of a lead coordinating
-workers. Another showed a broad, polished harness, and a warning about how much
-scope a broad harness invites. A third showed that a deliberately tiny loop can score
-well on real benchmarks. The rule for all three was the same: take ideas, not
-blueprints.
+The first plan followed the workshop closely. The agent would be written in Go, use
+Anthropic's SDK, and keep all of its state in four things:
 
-A review of that plan found the gap that mattered most. Safety and tests were treated
-as later concerns, but both shape the architecture. An agent that can run shell
-commands and edit files needs its approval boundary designed before those tools
-exist, and a loop that can fail halfway through a reply needs tests that prove the
-conversation survives. So the first milestone became the smallest one that could be
-tested end to end: send the conversation, get a structured reply back, and update
-the conversation, with no tools at all.
+- a client for the model's API
+- a function that reads a line from the terminal
+- a list of tools
+- the conversation, which was the agent's only memory and would be sent again in full on
+  every call
+
+Within a week I had changed the language to Rust and dropped the SDK, so the agent would
+call the API directly over HTTP. The workshop's Go code was still useful as a reference
+for the overall shape.
+
+I also added two more projects to learn from.
+[pi](https://github.com/earendil-works/pi) has a terminal interface and a single API for
+many model providers. The plan warned that copying that breadth too early would make the
+project grow too fast. [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) gets
+good benchmark results from a very small loop.
+
+A review of the plan then found a gap. The plan listed permission prompts as something to
+add later, even though the agent would be able to run shell commands and edit files.
+Testing had been left for later too. Both affect how the loop is built, so the review
+recommended settling them before adding the more powerful tools. It also suggested a
+smaller first milestone, which was to send the conversation, get a structured reply and
+update the conversation, with tests and no tools.
 
 ## What changed and why
 
-Most of the code was written by coding agents, working from the plan and from
-issues. That is fast, and it has a predictable failure: each change is reasonable on
-its own, and the sum drifts. Within two weeks the plan had grown from about 160 lines
-into a 300-line specification. Its guiding sentence had been rewritten to say the
-workshop "shows a small implementation, not a line-count target." The code had
-followed the plan: about 1,800 lines for a text-only chat with no tools yet, and
-nearly two hundred lines, tests included, for a single environment variable.
+### The size rule
 
-None of it was wrong, and most of the safety work was real. But "small and nothing
-clever" was the project's main design constraint, and it had been edited away by the
-builder rather than decided by the owner. A monitoring agent noticed and asked for a
-decision. The answer kept both halves. The original principle came back, but not as a
-line count. The rule became: use the smallest implementation that meets the approved
-behavior, the safety requirements and the tests. Never delete a tested safety
-guarantee to save lines. A new abstraction, setting or piece of machinery needs a
-concrete need now, not a guess about later. The plan shrank by a third the same day.
+The original plan said that a coding agent is about 300 lines of code, with no framework
+and nothing clever. Coding agents did most of the building, working from that plan and a
+list of issues.
 
-The lesson is about how a principle should be written. "About three hundred lines"
-can't be checked against a single change, so a builder optimising each change on its
-own will reason past it. "The smallest implementation that meets these three things"
-can be checked, one change at a time.
+In three days at the end of October, the plan grew from 166 lines to 288. One of those
+edits replaced the sentence about 300 lines with "The workshop shows a small
+implementation, not a line-count target." The code had grown as well. It was about 1,800
+lines, and all it could do was chat, because it had no tools yet. A single setting for
+the maximum length of a reply had taken about 190 lines, most of them tests.
 
-The project got its real name a week later. Pip is a ginger cat: plump, indifferent
-and set in his ways, so the backronym wrote itself: *Plump, Indifferent Programmer*.
-Bare `pip` was impossible, because Python's package installer already owns the
-command, its environment variables and its config folder on almost every machine. So
-the agent became Mr. Pip, and the command `mrpip`.
+A second agent was monitoring the build, and it reported the change. Most of the added
+safety detail was legitimate, it said, but the agent doing the building had changed the
+project's main design constraint without asking me. It gave me two options: accept the
+new wording, or restore the principle and trim the plan.
+
+I had already delegated decisions like this one to the agent running the session, and it
+chose to restore the principle. The plan had reached 328 lines by then, and the agent cut
+it to 194. It also reworded the principle as a rule:
+
+- Use the smallest implementation that meets the approved behavior, the safety
+  requirements and the tests.
+- Don't remove a tested safety guarantee to save lines.
+- Add an abstraction, a setting or a dependency only when the current work needs it.
+
+The new wording is easier to apply. "About 300 lines" describes the whole program, so it
+says nothing about whether one more setting belongs in it. The new rule can be applied to
+that setting directly, by asking what needs it now.
+
+### The name
+
+In November I renamed the project after my cat, Pip, who does what he wants, doesn't care
+and is a bit fat. The name also stands for "Plump, Indifferent Programmer".
+
+I couldn't use `pip` as the command, because Python's package installer already has that
+name on almost every machine. It also reads environment variables that start with `PIP_`,
+so the two programs could have picked up each other's settings. The agent became Mr. Pip,
+and the command is `mrpip`.
 
 ## How it works now
 
-The loop at the centre would still be familiar to anyone who read the workshop. A
-message goes in, the model replies with text or tool calls, the tools run, their
-results go back, and the loop repeats until the model has nothing left to ask for.
-The rest of the code, nearly twenty thousand lines of Rust with its tests, is
-everything around that loop: approvals, the terminal, memory, providers, and the
-crew.
+The loop is still the one from the workshop:
 
-The destination arrived too. Mr. Pip leads and coordinates, and a crew of named
-members does the reading, writing and checking, each in a context of its own. The
-principles have been rewritten as the project grew, but the last one hasn't moved
-since that early decision: stay small. Every chapter that follows adds one part, and
-each part had to earn its place against that rule.
+1. You send a message.
+2. The model replies with text, or asks for one or more tools.
+3. Mr. Pip runs the tools and sends the results back to the model.
+4. Steps 2 and 3 repeat until the model replies without asking for a tool.
+
+The whole program is now close to 20,000 lines of Rust, including tests. The rest of it
+handles approvals, the terminal interface, memory, model providers and the crew. The size
+rule never set a limit on the total. It is applied to each change, and it is still one of
+the project's written principles.
+
+Mr. Pip also became the lead agent I had wanted. He keeps track of your goals and hands
+the work to a crew of other agents. Each one has its own conversation, and each can run
+on a different model.

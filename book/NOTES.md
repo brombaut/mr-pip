@@ -4,6 +4,14 @@ This file sits outside `src/`, so mdBook never builds it. It maps each chapter t
 issues to research. The book text itself must never mention issue numbers, repo files,
 docs pages or commits (#117).
 
+## How to write a chapter
+
+- Follow the `write-document` skill as a signed piece: first person ("I"), as Ben. Then do a
+  separate `make-it-sound-human` pass. `write-document` wins where they differ.
+- Pip's humor belongs only on the cover and in the quote that opens each chapter.
+- Check every date, number and quote against the issues and commits. Never invent Ben's
+  reasons or opinions: if the sources don't give one, ask him.
+
 Build locally with `mdbook build book` (output in `book/book/`, ignored by git).
 
 | Chapter | Research |

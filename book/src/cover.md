@@ -9,7 +9,7 @@
 <p class="cover-hook">
 A coding agent is an LLM in a loop with a few tools. This is the story of building one,
 from a first chat loop to a crew of agents that writes, runs and checks code while you stay
-at the level of intent. Each chapter adds one part, explains how it works, and says what we
+at the level of intent. Each chapter adds one part, explains how it works, and says what I
 would do differently. The real Pip is a ginger cat with one eye, firm opinions, and no
 interest in your deadlines. He has not read it.
 </p>
