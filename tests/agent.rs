@@ -304,7 +304,7 @@ async fn dropping_an_in_flight_send_preserves_history_and_next_request() {
     let before = agent.history().to_vec();
 
     {
-        let mut in_flight = Box::pin(agent.send_message("cancelled question"));
+        let mut in_flight = std::pin::pin!(agent.send_message("cancelled question"));
         let mut context = Context::from_waker(Waker::noop());
         assert!(matches!(
             in_flight.as_mut().poll(&mut context),
