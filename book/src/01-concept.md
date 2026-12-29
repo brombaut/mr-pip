@@ -2,7 +2,7 @@
 
 <p class="epigraph">You wanted three hundred lines. I wanted a nap. We both got bigger than planned.</p>
 
-*Why I built a coding agent, and the rule I use to decide what goes into it.*
+*Building your own coding agent is doable, and you get one that fits how you work.*
 
 ## The problem
 
@@ -10,17 +10,21 @@ I thought building a coding agent would be a cool project. I also wanted one tha
 built for me personally, that I could change, update and mold into what I want from an
 agent harness, which is the program around the model.
 
+Building your own coding agent is doable, and you get one that fits how you work. I
+committed the first code for mine on October 29, 2026. By November 1 it could read, list,
+search and edit files and run shell commands. The first public release was on December 8.
+Coding agents wrote most of the code, and I decided what it should do.
+
 I started from Geoffrey Huntley's free workshop,
 [how to build a coding agent](https://ghuntley.com/agent/). He describes a coding agent as "300
 lines of code running in a loop with LLM tokens", and says the model does the heavy
 lifting. The program sends the conversation to the model, runs whatever tools the model
 asks for, and sends the results back.
 
-The loop did turn out to be small. Most of the work in Mr. Pip has gone into the code
-around it, and that code grows easily, because each addition looks reasonable when you
-consider it alone. I needed a rule that could be checked against one change at a time.
+The loop did turn out to be small. Most of the work has gone into the code around it, and
+that is also the part you can shape to suit yourself.
 
-I also had a different end point in mind than a single agent. A few days in, I found
+For me, that meant more than a single agent. A few days in, I found
 [Firstmate](https://github.com/kunchenguid/firstmate), where a lead agent hands work to
 other agents. I wrote in the README that it was "closer to what I'd actually like this
 harness to look like than a single agent". I also wanted the lead to choose a model to
@@ -68,8 +72,8 @@ update the conversation, with tests and no tools.
 ### The size rule
 
 The original plan said that a coding agent is about 300 lines of code, with no framework
-and nothing clever. Coding agents did most of the building, working from that plan and a
-list of issues.
+and nothing clever. The coding agents worked from that plan and a list of issues. Their
+code grew easily, because each addition looked reasonable when considered alone.
 
 In three days at the end of October, the plan grew from 166 lines to 288. One of those
 edits replaced the sentence about 300 lines with "The workshop shows a small
@@ -122,3 +126,9 @@ the project's written principles.
 Mr. Pip also became the lead agent I had wanted. He keeps track of your goals and hands
 the work to a crew of other agents. Each one has its own conversation, and each can run
 on a different model.
+
+Changing him to suit me is still a normal part of using him. A few days after the first
+release, I was tired of approving every edit he made to his own notes and settings. I
+asked for that to stop, and now he makes those edits without asking. He still asks before
+a change to the API address or key settings, because a bad edit there could send my key to
+someone else's server.
