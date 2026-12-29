@@ -6,7 +6,11 @@
 
 ## The problem
 
-I wanted my own coding agent, and I started from Geoffrey Huntley's free workshop,
+I thought building a coding agent would be a cool project. I also wanted one that was
+built for me personally, that I could change, update and mold into what I want from an
+agent harness, which is the program around the model.
+
+I started from Geoffrey Huntley's free workshop,
 [how to build a coding agent](https://ghuntley.com/agent/). He describes a coding agent as "300
 lines of code running in a loop with LLM tokens", and says the model does the heavy
 lifting. The program sends the conversation to the model, runs whatever tools the model
@@ -37,9 +41,14 @@ Anthropic's SDK, and keep all of its state in four things:
 - the conversation, which was the agent's only memory and would be sent again in full on
   every call
 
-Within a week I had changed the language to Rust and dropped the SDK, so the agent would
-call the API directly over HTTP. The workshop's Go code was still useful as a reference
-for the overall shape.
+Within a week I had changed the language to Rust. It seemed like a good language to try,
+and I had read that agents use it very well. Its types and coding contracts seemed to be
+at a good level for agents, and so did its verbosity and abstraction. Go is a bit
+simplistic by comparison, and I felt that agents might get bogged down in how verbose some
+things are in it. The workshop's Go code was still useful as a reference for the overall
+shape.
+
+I dropped the SDK at the same time, so the agent would call the API directly over HTTP.
 
 I also added two more projects to learn from.
 [pi](https://github.com/earendil-works/pi) has a terminal interface and a single API for
