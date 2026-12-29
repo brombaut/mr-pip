@@ -1,8 +1,6 @@
 # The system prompt
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*What other harnesses taught us about talking to a model.*
+*What I learned from how other coding agents prompt their models.*
 
 ## The problem
 

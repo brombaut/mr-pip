@@ -1,7 +1,5 @@
 # Safety under autonomy
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
 *Running without approvals, and the few things that still always ask.*
 
 ## The problem

@@ -15,7 +15,8 @@ docs pages or commits (#117).
   what it shows. Put an example right next to the claim it supports.
 - Keep it short: about 800 words a chapter, and one or two paragraphs for each lesson. Leave
   out the blow-by-blow of how a decision was reached.
-- Pip's humor belongs only on the cover and in the quote that opens each chapter.
+- No jokes, slogans or lines in Pip's voice anywhere, including the cover and the line under each
+  chapter title. That line says what the chapter covers. No opening quotes (Ben, 2026-12-29).
 - Check every date, number and quote against the issues and commits. Never invent Ben's
   reasons or opinions: if the sources don't give one, ask him.
 

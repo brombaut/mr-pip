@@ -1,7 +1,5 @@
 # Concept
 
-<p class="epigraph">You wanted three hundred lines. I wanted a nap. We both got bigger than planned.</p>
-
 *Why I built my own coding agent, and how it started.*
 
 ## Why I built it

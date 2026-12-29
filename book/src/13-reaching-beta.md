@@ -1,8 +1,6 @@
 # Reaching beta
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*Install, release, measure, and decide what beta means.*
+*Installing, releasing and benchmarking Mr. Pip, and what beta means here.*
 
 ## The problem
 

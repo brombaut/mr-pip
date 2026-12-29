@@ -4,14 +4,13 @@
 
 <h1 class="cover-title">Building Mr. Pip</h1>
 
-<p class="cover-subtitle">How a one-eyed cat became a coding agent: lessons from concept to beta</p>
+<p class="cover-subtitle">How I built my own coding agent, from concept to beta</p>
 
 <p class="cover-hook">
-A coding agent is an LLM in a loop with a few tools. This is the story of building one,
-from a first chat loop to a crew of agents that writes, runs and checks code while you stay
-at the level of intent. Each chapter adds one part, explains how it works, and says what I
-would do differently. The real Pip is a ginger cat with one eye, firm opinions, and no
-interest in your deadlines. He has not read it.
+A coding agent is an LLM in a loop with a few tools. This book covers how I built one, from
+the first chat loop to a lead agent with a crew that writes, runs and checks the code. Each
+chapter adds one part, explains how it works, and says what I would do differently. Mr. Pip
+is named after my cat, who is ginger and has one eye.
 </p>
 
 <p class="cover-start"><a href="01-concept.html">Start reading →</a></p>

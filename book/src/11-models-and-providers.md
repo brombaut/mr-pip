@@ -1,8 +1,6 @@
 # Models and providers
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*Any provider, any model, and the router we built and threw away.*
+*Supporting different providers and models, and the model router I built and later removed.*
 
 ## The problem
 

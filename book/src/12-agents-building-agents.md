@@ -1,8 +1,6 @@
 # Working with coding agents on a coding agent
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*A coding agent built, mostly, by coding agents.*
+*What it was like to have coding agents write most of the code.*
 
 ## The problem
 

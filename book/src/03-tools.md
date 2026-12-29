@@ -1,8 +1,6 @@
 # Tools and approvals
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*Reading is free. Anything with claws asks first.*
+*The tools the agent can use, and which ones ask for approval first.*
 
 ## The problem
 

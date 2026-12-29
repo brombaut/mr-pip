@@ -1,8 +1,6 @@
 # Running a crew
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*Mr. Pip holds the goals; the crew handles the code.*
+*How Mr. Pip keeps track of goals and hands the work to the crew.*
 
 ## The problem
 

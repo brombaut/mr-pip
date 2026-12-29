@@ -1,8 +1,6 @@
 # The API client and the chat loop
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*An LLM in a loop starts with the loop.*
+*Calling the model's API, streaming its replies, and cancelling one partway through.*
 
 ## The problem
 

@@ -1,8 +1,6 @@
 # Memory and context
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*What to remember, what to forget, and how to fit the rest.*
+*Saved notes, skills and sessions, and keeping a long conversation within the model's limit.*
 
 ## The problem
 

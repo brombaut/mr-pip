@@ -1,8 +1,6 @@
 # The TUI
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*From a busy log of every tool call to a quiet view of the work.*
+*How the terminal interface went from logging every tool call to showing only the main steps.*
 
 ## The problem
 

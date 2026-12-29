@@ -1,8 +1,6 @@
 # Search, diagnostics and the first release checks
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*Finding things in a codebase, and knowing when it works.*
+*Searching code and the web, and the checks I ran before the first release.*
 
 ## The problem
 

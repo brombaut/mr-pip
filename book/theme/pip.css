@@ -61,13 +61,6 @@
   color: #e6e8ee;
 }
 
-.epigraph {
-  font-style: italic;
-  opacity: 0.8;
-  border-left: 3px solid var(--pip-ginger);
-  padding-left: 0.8em;
-}
-
 /* Cover page. */
 .cover {
   text-align: center;

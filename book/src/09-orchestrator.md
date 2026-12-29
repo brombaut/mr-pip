@@ -1,8 +1,6 @@
 # From agent to orchestrator
 
-<p class="epigraph">Epigraph in Pip's voice: to come.</p>
-
-*One agent becomes a crew.*
+*How a single agent became a lead agent with a crew.*
 
 ## The problem
 
