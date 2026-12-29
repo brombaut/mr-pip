@@ -9,10 +9,12 @@
 I thought building a coding agent would be a cool project. I also wanted one that was
 built for me, that I could change, update and mold into what I like.
 
-Building your own coding agent is doable, and you get one that fits how you work. I
-committed the first code for mine on October 29, 2026. By November 1 it could read, list,
-search and edit files and run shell commands, and I made the first public release on
-December 8. Coding agents wrote most of the code, and I decided what it should do.
+Building your own coding agent is doable, and you get one that fits how you work. For
+example, when I got tired of approving every edit mine made to its own notes, I had that
+changed. I committed the first code on October 29, 2026. By November 1 the agent could
+read, list, search and edit files and run shell commands, and I made the first public
+release on December 8. Coding agents wrote most of the code, and I decided what it should
+do.
 
 I started from Geoffrey Huntley's free workshop,
 [how to build a coding agent](https://ghuntley.com/agent/). He describes a coding agent as
@@ -65,20 +67,10 @@ Mr. Pip, and you run him with `mrpip`.
 
 ## How it works now
 
-The loop is still the one from the workshop:
-
-1. You send a message.
-2. The model replies with text, or asks for one or more tools.
-3. Mr. Pip runs the tools and sends the results back to the model.
-4. Steps 2 and 3 repeat until the model replies without asking for a tool.
-
-The whole program is now close to 20,000 lines of Rust, including tests. The code outside
-the loop handles approvals, the terminal interface, memory, model providers and the crew.
+The loop is still the one from the workshop, but the whole program is now close to 20,000
+lines of Rust, including tests. The code outside the loop handles approvals, the terminal
+interface, memory, model providers and the crew.
 
 Mr. Pip is now the lead agent I wanted. He keeps track of your goals and hands the work to
 a crew of other agents. Each one has its own conversation, and each can run on a different
 model.
-
-I still change him when something doesn't suit me. A few days after the first release, I
-was tired of approving every edit he made to his own notes and settings. I asked for that
-to stop, and now he makes nearly all of those edits without asking.
