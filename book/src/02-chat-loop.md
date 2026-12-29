@@ -25,8 +25,11 @@ doesn't know which API is behind it.
 
 The simplest way to write the loop is to add your message to the conversation and then send
 it. But if the request fails, that message stays in the list with no answer, and it gets sent
-again along with whatever you type next. Mr. Pip works on a copy instead. This is the idea,
-with the details left out:
+again along with whatever you type next. Mr. Pip works on a copy instead:
+
+![How a message is saved. The program copies the conversation and adds your message to the copy, then sends the copy to the model. If a reply arrives, it is added and the copy becomes the conversation. If the request fails, the copy is thrown away and the conversation is unchanged.](images/staged-copy.svg)
+
+In code, with the details left out, it looks like this:
 
 ```rust
 let mut pending = conversation.clone();
@@ -59,14 +62,19 @@ so it can be formatted once and never has to be redrawn.
 
 In the first version, the only way to stop a reply was Ctrl-C, which also quit the program. I
 wanted Esc to take a message back, like it does in other coding agents. It stops the request
-and, unless you've already typed something else, puts the message back in the input box so you
-can edit it and send it again. Nothing has been saved at that point, so there's nothing to undo.
+and puts the message back in the input box, so you can edit it and send it again. Nothing has
+been saved at that point, so there's nothing to undo.
 
 It's harder when a tool has already run. If Mr. Pip has edited a file and I press Esc, removing
 that turn would leave the model not knowing that the file changed. So I decided that the turn
 stays in the conversation if a tool that can change something, such as a command or an edit, has
-run. The unfinished parts are marked as interrupted. If a command is still running, Mr. Pip
-stops it and waits for it to end, so that he can record what happened.
+run. If a command is still running, Mr. Pip stops it and waits for it to end, so that he can
+record what happened.
+
+![What pressing Esc does. If no tool has changed anything, the turn is removed from the conversation and your message goes back in the input box. If a tool has already changed something, the turn is kept, with the unfinished parts marked as interrupted, so the model knows what changed.](images/esc.svg)
+
+The turn also stays if you've already typed your next message, because that message may be a
+correction to what Mr. Pip was doing.
 
 ## Retrying a failed request
 

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 400" width="750" height="400" role="img">
+<title>The agent loop. You send the program a message. The program sends the whole conversation to the model. The model sends back an answer or asks for a tool. If it asks for a tool, the program runs it and sends the conversation to the model again with the result. If it answers, the program shows you the answer.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="cat"><path d="M-30-10L-29-42L-8-28zM30-10L29-42L8-28z" fill="#e39347" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><ellipse cy="0" rx="34" ry="30" fill="#e39347" stroke="#2f3443" stroke-width="2.5"/><path d="M-13 14a13 10 0 0 1 26 0a13 11 0 0 1-26 0z" fill="#fff4e6"/><path d="M-32-10L22-27" stroke="#2f3443" stroke-width="3"/><ellipse cx="-13" cy="-7" rx="10" ry="9" fill="#2f3443"/><ellipse cx="13" cy="-6" rx="5.5" ry="6.5" fill="#fff"/><circle cx="13" cy="-5" r="3.5" fill="#2f3443"/><path d="M-4 7h8l-4 5z" fill="#a33a25"/><path d="M0 12q-5 6-9 2M0 12q5 6 9 2M-20 9l-20-3M-20 14l-19 4M20 9l20-3M20 14l19 4" fill="none" stroke="#2f3443" stroke-width="1.8" stroke-linecap="round"/><path d="M-27 24Q0 38 27 24L0 52z" fill="#2f3443"/><text x="0" y="41" text-anchor="middle" style="font:700 12px monospace;fill:#fff">&gt;_</text></g>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="748" height="398" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<use href="#you" transform="translate(85 120) scale(1)" />
+<text x="85" y="190" class="t c">You</text>
+<use href="#cat" transform="translate(375 112) scale(1.15)" />
+<text x="375" y="198" class="t c">The program</text>
+<use href="#cloud" transform="translate(655 122) scale(1.15)" />
+<text x="655" y="127" class="t c">Model</text>
+<path d="M130 95H318" class="a" marker-end="url(#ar)"/>
+<circle cx="150" cy="72" r="11" fill="#9a4f12"/><text x="150" y="77" class="c w" style="font-weight:700;font-size:13px">1</text>
+<text x="168" y="77" class="">your message</text>
+<path d="M318 145H130" class="a" marker-end="url(#ar)"/>
+<circle cx="150" cy="170" r="11" fill="#9a4f12"/><text x="150" y="175" class="c w" style="font-weight:700;font-size:13px">5</text>
+<text x="168" y="175" class="">the answer</text>
+<path d="M430 95H576" class="a" marker-end="url(#ar)"/>
+<circle cx="446" cy="60" r="11" fill="#9a4f12"/><text x="446" y="65" class="c w" style="font-weight:700;font-size:13px">2</text>
+<text x="464" y="65" class="">the whole</text>
+<text x="464" y="82" class="">conversation</text>
+<path d="M576 145H430" class="a" marker-end="url(#ar)"/>
+<circle cx="446" cy="170" r="11" fill="#9a4f12"/><text x="446" y="175" class="c w" style="font-weight:700;font-size:13px">3</text>
+<text x="464" y="175" class="">an answer, or a</text>
+<text x="464" y="192" class="">request for a tool</text>
+<rect x="265" y="300" width="220" height="74" rx="10" class="box" />
+<path d="M286 322h34v26h-34z" fill="#2f3443"/><path d="M292 329l6 5l-6 5M301 340h9" stroke="#e8b07a" stroke-width="2" fill="none" stroke-linecap="round"/><text x="334" y="331" class="t">Tools</text>
+<text x="334" y="351" class="">read, edit, run</text>
+<path d="M355 216V292" class="a" marker-end="url(#ar)"/>
+<path d="M395 292V216" class="a" marker-end="url(#ar)"/>
+<circle cx="327" cy="252" r="11" fill="#9a4f12"/><text x="327" y="257" class="c w" style="font-weight:700;font-size:13px">4</text>
+<text x="312" y="257" text-anchor="end">runs the tool</text>
+<text x="410" y="249" class="">the result, which goes</text>
+<text x="410" y="267" class="">back to step 2</text>
+
+</svg>

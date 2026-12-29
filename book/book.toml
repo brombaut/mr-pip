@@ -12,3 +12,7 @@ no-section-label = true
 
 [output.html.search]
 enable = true
+
+# Snippets are shortened to show an idea, so they don't compile on their own.
+[output.html.playground]
+runnable = false

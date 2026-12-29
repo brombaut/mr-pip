@@ -61,6 +61,16 @@
   color: #e6e8ee;
 }
 
+/* mdBook's light syntax colors are too dark on navy. */
+.light pre .hljs-keyword,
+.light pre .hljs-type,
+.light pre .hljs-built_in,
+.light pre .hljs-title { color: var(--pip-ginger); }
+.light pre .hljs-string,
+.light pre .hljs-number,
+.light pre .hljs-literal { color: #b5d6a7; }
+.light pre .hljs-comment { color: #a3a8b6; }
+
 /* Cover page. */
 .cover {
   text-align: center;

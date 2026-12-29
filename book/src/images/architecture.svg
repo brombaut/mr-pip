@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 764 600" width="764" height="600" role="img">
+<title>The parts of Mr. Pip. You talk to the terminal interface, which passes messages to Mr. Pip, the lead agent. He runs the loop, keeps track of your goals and uses memory: notes, skills and saved sessions. He hands work to six crew members, who each have their own conversation and send reports back. The crew uses tools to read and search files, run commands, edit and fetch web pages. Tools that need approval ask you through the terminal. Mr. Pip and each crew member can use a different model.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="cat"><path d="M-30-10L-29-42L-8-28zM30-10L29-42L8-28z" fill="#e39347" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><ellipse cy="0" rx="34" ry="30" fill="#e39347" stroke="#2f3443" stroke-width="2.5"/><path d="M-13 14a13 10 0 0 1 26 0a13 11 0 0 1-26 0z" fill="#fff4e6"/><path d="M-32-10L22-27" stroke="#2f3443" stroke-width="3"/><ellipse cx="-13" cy="-7" rx="10" ry="9" fill="#2f3443"/><ellipse cx="13" cy="-6" rx="5.5" ry="6.5" fill="#fff"/><circle cx="13" cy="-5" r="3.5" fill="#2f3443"/><path d="M-4 7h8l-4 5z" fill="#a33a25"/><path d="M0 12q-5 6-9 2M0 12q5 6 9 2M-20 9l-20-3M-20 14l-19 4M20 9l20-3M20 14l19 4" fill="none" stroke="#2f3443" stroke-width="1.8" stroke-linecap="round"/><path d="M-27 24Q0 38 27 24L0 52z" fill="#2f3443"/><text x="0" y="41" text-anchor="middle" style="font:700 12px monospace;fill:#fff">&gt;_</text></g>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="762" height="598" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<use href="#you" transform="translate(75 72) scale(0.95)" />
+<text x="75" y="136" class="t c">You</text>
+<rect x="190" y="36" width="370" height="72" rx="10" class="box" />
+<text x="375" y="66" class="t c">Terminal interface</text>
+<text x="375" y="88" class="m c">shows the work and asks for your approval</text>
+<path d="M118 72H180" class="a" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<rect x="190" y="160" width="370" height="108" rx="10" class="box" />
+<use href="#cat" transform="translate(246 208) scale(0.95)" />
+<text x="304" y="196" class="t">Mr. Pip, the lead agent</text>
+<text x="304" y="218" class="m">runs the loop</text>
+<text x="304" y="237" class="m">keeps track of your goals</text>
+<path d="M375 116V152" class="a" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<rect x="24" y="160" width="120" height="108" rx="10" class="soft" />
+<text x="84" y="188" class="t c">Memory</text>
+<text x="84" y="210" class="m c">notes</text>
+<text x="84" y="229" class="m c">skills</text>
+<text x="84" y="248" class="m c">saved sessions</text>
+<path d="M152 214H182" class="a" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<rect x="24" y="320" width="536" height="140" rx="10" class="box" />
+<text x="292" y="346" class="t c">The crew: each has its own conversation</text>
+<use href="#kit" transform="translate(69.0 390) scale(1)" fill="#fff"/>
+<text x="69.0" y="428" class="c">Socks</text>
+<text x="69.0" y="446" class="m c">scout</text>
+<use href="#kit" transform="translate(158.2 390) scale(1)" fill="#c9c4bd"/>
+<text x="158.2" y="428" class="c">Mittens</text>
+<text x="158.2" y="446" class="m c">worker</text>
+<use href="#kit" transform="translate(247.4 390) scale(1)" fill="#e39347"/>
+<text x="247.4" y="428" class="c">Garfield</text>
+<text x="247.4" y="446" class="m c">critic</text>
+<use href="#kit" transform="translate(336.6 390) scale(1)" fill="#c3a4cf"/>
+<text x="336.6" y="428" class="c">Cheshire</text>
+<text x="336.6" y="446" class="m c">advisor</text>
+<use href="#kit" transform="translate(425.8 390) scale(1)" fill="#a9b7c9"/>
+<text x="425.8" y="428" class="c">Stan</text>
+<text x="425.8" y="446" class="m c">checks goals</text>
+<use href="#kit" transform="translate(515.0 390) scale(1)" fill="#d9b98c"/>
+<text x="515.0" y="428" class="c">Chester</text>
+<text x="515.0" y="446" class="m c">settings</text>
+<path d="M375 276V312" class="a" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<text x="390" y="299" class="m">hands out work, gets reports back</text>
+<rect x="624" y="160" width="102" height="300" rx="10" class="soft" />
+<use href="#cloud" transform="translate(675 232) scale(0.62)" />
+<text x="675" y="284" class="t c">Model</text>
+<text x="675" y="303" class="t c">providers</text>
+<text x="675" y="334" class="m c">Each agent</text>
+<text x="675" y="352" class="m c">can use a</text>
+<text x="675" y="370" class="m c">different</text>
+<text x="675" y="388" class="m c">model</text>
+<path d="M568 214H616" class="a" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<path d="M568 390H616" class="a" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<rect x="24" y="512" width="536" height="64" rx="10" class="box" />
+<text x="292" y="539" class="t c">Tools</text>
+<text x="292" y="560" class="m c">read and search files, run commands, edit, fetch web pages</text>
+<path d="M292 468V504" class="a" marker-end="url(#ar)" marker-start="url(#ar)"/>
+<rect x="624" y="512" width="102" height="64" rx="10" class="box" style="fill:#f9e3c8;stroke:#9a4f12"/>
+<text x="675" y="539" class="t c">Approvals</text>
+<text x="675" y="560" class="m c">yes or no</text>
+<path d="M568 544H616" class="a" marker-end="url(#ao)" marker-start="url(#ao)" style="stroke:#9a4f12;stroke-dasharray:6 6;"/>
+<path d="M734 544H748V72H568" class="a" marker-end="url(#ao)" marker-start="url(#ao)" style="stroke:#9a4f12;stroke-dasharray:6 6;"/>
+
+</svg>

@@ -16,9 +16,11 @@ do.
 
 I started from Geoffrey Huntley's free workshop,
 [how to build a coding agent](https://ghuntley.com/agent/). He describes a coding agent as
-"300 lines of code running in a loop with LLM tokens". The program sends the conversation
-to the model, runs whatever tools the model asks for, and sends the results back. He was
-right that the loop is small. Most of the work went into the code around it, which is the
+"300 lines of code running in a loop with LLM tokens". The loop works like this:
+
+![The agent loop. You send the program a message. The program sends the whole conversation to the model. The model sends back an answer or asks for a tool. If it asks for a tool, the program runs it and sends the conversation to the model again with the result. If it answers, the program shows you the answer.](images/agent-loop.svg)
+
+He was right that the loop is small. Most of the work went into the code around it, which is the
 part you can shape to suit yourself.
 
 I wanted more than a single agent. Early on I found
@@ -66,9 +68,9 @@ Mr. Pip, and you run him with `mrpip`.
 ## How it works now
 
 The loop is still the one from the workshop, but the whole program is now close to 20,000
-lines of Rust, including tests. The code outside the loop handles approvals, the terminal
-interface, memory, model providers and the crew.
+lines of Rust, including tests. Most of that code is in the parts around the loop:
+
+![The parts of Mr. Pip. You talk to the terminal interface, which passes messages to Mr. Pip, the lead agent. He runs the loop, keeps track of your goals and uses memory: notes, skills and saved sessions. He hands work to six crew members, who each have their own conversation and send reports back. The crew uses tools to read and search files, run commands, edit and fetch web pages. Tools that need approval ask you through the terminal. Mr. Pip and each crew member can use a different model.](images/architecture.svg)
 
 Mr. Pip is now the lead agent I wanted. He keeps track of your goals and hands the work to
-a crew of other agents. Each one has its own conversation, and each can run on a different
-model.
+a crew of other agents.
