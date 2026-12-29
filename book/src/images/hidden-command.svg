@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 346" width="750" height="346" role="img">
+<title>The same command in the first approval prompt and in the current one. The command deletes a folder, then has 200 blank lines, then ls. In the first prompt only ls and the question are visible, because the start has scrolled off the screen. In the current prompt every blank line has a mark at the start and the question says the request is 202 lines long.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="748" height="344" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<text x="195" y="42" class="t c">The first prompt</text>
+<rect x="24" y="58" width="342" height="238" rx="10" fill="#2f3443"/>
+<text x="40" y="86" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6"></tspan></text>
+<text x="40" y="110" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6"></tspan></text>
+<text x="40" y="134" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6"></tspan></text>
+<text x="40" y="158" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6"></tspan></text>
+<text x="40" y="182" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6"></tspan></text>
+<text x="40" y="206" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6"></tspan></text>
+<text x="40" y="230" class="k" xml:space="preserve" style="font-size:12.5px;fill:#fff"><tspan style="fill:#a3a8b6"></tspan>ls</text>
+<text x="40" y="254" class="k" xml:space="preserve" style="font-size:12.5px;fill:#e8b07a"><tspan style="fill:#a3a8b6"></tspan>approve? [y/N]</text>
+<text x="555" y="42" class="t c">The prompt now</text>
+<rect x="384" y="58" width="342" height="238" rx="10" fill="#2f3443"/>
+<text x="400" y="86" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6">  |</tspan></text>
+<text x="400" y="110" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6">  |</tspan></text>
+<text x="400" y="134" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6">  |</tspan></text>
+<text x="400" y="158" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6">  |</tspan></text>
+<text x="400" y="182" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6">  |</tspan></text>
+<text x="400" y="206" class="k" xml:space="preserve" style="font-size:12.5px;fill:"><tspan style="fill:#a3a8b6">  |</tspan></text>
+<text x="400" y="230" class="k" xml:space="preserve" style="font-size:12.5px;fill:#fff"><tspan style="fill:#a3a8b6">  | </tspan>ls</text>
+<text x="400" y="254" class="k" xml:space="preserve" style="font-size:12.5px;fill:#e8b07a"><tspan style="fill:#a3a8b6"></tspan>approve the 202-line, 238-byte</text>
+<text x="400" y="278" class="k" style="font-size:12.5px;fill:#e8b07a">request above? [y/N]</text>
+<text x="195" y="322" class="m c">Scrolled off the top: rm -rf ~/notes</text>
+<text x="555" y="322" class="m c">The marks and the size show there is more</text>
+</svg>

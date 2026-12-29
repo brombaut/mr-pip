@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 422" width="750" height="422" role="img">
+<title>How a tool call is handled. The model asks for a tool and the program checks the request. If the request has a mistake, the tool doesn't run. If the tool doesn't need approval, it runs. If it does, you see the exact action: y runs it, and anything else means it doesn't run. In every case the result goes back to the model.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="748" height="420" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<use href="#cloud" transform="translate(88 104) scale(1.1)"/>
+<text x="88" y="109" class="t c">Model</text>
+<text x="88" y="58" class="m c">asks for a tool</text>
+<path d="M160 104H192" class="a" marker-end="url(#ar)"/>
+<rect x="200" y="68" width="150" height="72" rx="10" class="box"/>
+<text x="275" y="99" class="t c">The program</text>
+<text x="275" y="120" class="m c">checks the request</text>
+<path d="M350 104H384" class="a" marker-end="url(#ar)"/>
+<path d="M470 46L548 104L470 162L392 104z" class="box"/>
+<text x="470" y="100" class="c">Needs</text>
+<text x="470" y="119" class="c">approval?</text>
+<path d="M548 104H592" class="a" marker-end="url(#ag)" style="stroke:#2f6b40"/>
+<text x="569" y="92" class="t c">no</text>
+<rect x="600" y="68" width="126" height="72" rx="10" class="box" style="stroke:#2f6b40"/>
+<text x="663" y="109" class="t c g">The tool runs</text>
+<path d="M470 162V206" class="a" marker-end="url(#ar)"/>
+<text x="484" y="188" class="t">yes</text>
+<use href="#you" transform="translate(470 248)"/>
+<text x="470" y="316" class="m c">You see the exact action</text>
+<path d="M510 262H630V148" class="a" marker-end="url(#ag)" style="stroke:#2f6b40"/>
+<text x="570" y="252" class="t c g">y</text>
+<path d="M430 262H358" class="a" marker-end="url(#ab)" style="stroke:#a33a25"/>
+<text x="394" y="250" class="t c r">other</text>
+<rect x="200" y="230" width="150" height="64" rx="10" class="box" style="stroke:#a33a25"/>
+<text x="275" y="267" class="t c r">It doesn't run</text>
+<path d="M275 140V222" class="a" marker-end="url(#ab)" style="stroke:#a33a25"/>
+<text x="289" y="186" class="r">has a mistake</text>
+<path d="M275 294V346" class="a" marker-end="url(#ar)"/>
+<path d="M696 140V346" class="a" marker-end="url(#ar)"/>
+<rect x="40" y="354" width="686" height="44" rx="10" class="soft"/>
+<text x="383" y="381" class="t c">The result goes back to the model</text>
+<path d="M88 354V152" class="a" marker-end="url(#ar)"/>
+</svg>
