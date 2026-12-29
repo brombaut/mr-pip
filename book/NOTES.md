@@ -17,6 +17,15 @@ docs pages or commits (#117).
   out the blow-by-blow of how a decision was reached.
 - No jokes, slogans or lines in Pip's voice anywhere, including the cover and the line under each
   chapter title. That line says what the chapter covers. No opening quotes (Ben, 2026-12-29).
+- Use a diagram wherever one can show the idea (Ben, 2026-12-29). Decide this before writing the
+  prose: go through the sections and ask what each could show. Two kinds:
+  - simple, cartoon-style workflows for what happens step by step
+  - more detailed system architecture diagrams for how the parts fit together
+
+  Put each diagram next to the text it explains, and cut the prose it replaces. A diagram has to
+  earn its place like a paragraph does. Cartoon style is for the drawing: labels and captions
+  stay plain. Use the book's colors, keep the text readable at the page's width, and give every
+  image alt text. The SVGs in `docs/img/` can be adapted, without their references to the repo.
 - Check every date, number and quote against the issues and commits. Never invent Ben's
   reasons or opinions: if the sources don't give one, ask him.
 
