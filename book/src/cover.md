@@ -9,8 +9,8 @@
 <p class="cover-hook">
 A coding agent is an LLM in a loop with a few tools. This book covers how I built one, from
 the first chat loop to a lead agent with a crew that writes, runs and checks the code. Each
-chapter adds one part, explains how it works, and says what I would do differently. Mr. Pip
-is named after my cat, who is ginger and has one eye.
+chapter adds one part and explains how it works. Mr. Pip is named after my cat, who is ginger
+and has one eye.
 </p>
 
 <p class="cover-start"><a href="01-concept.html">Start reading →</a></p>

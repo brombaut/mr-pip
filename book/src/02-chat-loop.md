@@ -65,8 +65,8 @@ can edit it and send it again. Nothing has been saved at that point, so there's 
 It's harder when a tool has already run. If Mr. Pip has edited a file and I press Esc, removing
 that turn would leave the model not knowing that the file changed. So I decided that the turn
 stays in the conversation if a tool that can change something, such as a command or an edit, has
-run. The unfinished parts are marked as interrupted. If a command is still running, Mr. Pip stops it and waits for it to end, so that
-he can record what happened.
+run. The unfinished parts are marked as interrupted. If a command is still running, Mr. Pip
+stops it and waits for it to end, so that he can record what happened.
 
 ## Retrying a failed request
 
