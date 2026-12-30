@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 512" width="750" height="512" role="img">
+<title>What goes in the system prompt. The first part is the same in every session: who Mr. Pip is, how to write replies and how to use the tools. The second part is read once when a session starts: the folder, date and system, the git state, the project's instructions and the list of skills. Both parts go to the model with the conversation on every request.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="748" height="510" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<text x="190" y="40" class="t c">The same in every session</text>
+<rect x="24" y="54" width="332" height="150" rx="10" class="box"/>
+<rect x="40" y="70" width="300" height="34" rx="10" class="" style="fill:#dfe6f2;stroke:#b9b3a8"/>
+<text x="190" y="92" class="c">Who Mr. Pip is</text>
+<rect x="40" y="112" width="300" height="34" rx="10" class="" style="fill:#dfe6f2;stroke:#b9b3a8"/>
+<text x="190" y="134" class="c">How to write replies</text>
+<rect x="40" y="154" width="300" height="34" rx="10" class="" style="fill:#dfe6f2;stroke:#b9b3a8"/>
+<text x="190" y="176" class="c">How to use the tools</text>
+<text x="190" y="240" class="t c">Read once when a session starts</text>
+<rect x="24" y="254" width="332" height="234" rx="10" class="box"/>
+<rect x="40" y="270" width="300" height="34" rx="10" class="" style="fill:#f9e3c8;stroke:#b9b3a8"/>
+<text x="190" y="292" class="c">Folder, date and system</text>
+<rect x="40" y="312" width="300" height="34" rx="10" class="" style="fill:#f9e3c8;stroke:#b9b3a8"/>
+<text x="190" y="334" class="c">What asks and what is installed</text>
+<rect x="40" y="354" width="300" height="34" rx="10" class="" style="fill:#f9e3c8;stroke:#b9b3a8"/>
+<text x="190" y="376" class="c">Branch and recent commits</text>
+<rect x="40" y="396" width="300" height="34" rx="10" class="" style="fill:#f9e3c8;stroke:#b9b3a8"/>
+<text x="190" y="418" class="c">Project instructions</text>
+<rect x="40" y="438" width="300" height="34" rx="10" class="" style="fill:#f9e3c8;stroke:#b9b3a8"/>
+<text x="190" y="460" class="c">List of skills</text>
+<path d="M364 129H396" class="a" marker-end="url(#ar)"/>
+<path d="M364 371H396" class="a" marker-end="url(#ar)"/>
+<rect x="404" y="54" width="132" height="434" rx="10" class="soft"/>
+<text x="470" y="250" class="t c">Sent with</text>
+<text x="470" y="270" class="t c">every request</text>
+<text x="470" y="300" class="m c">the prompt first,</text>
+<text x="470" y="318" class="m c">then the</text>
+<text x="470" y="336" class="m c">conversation</text>
+<path d="M544 271H578" class="a" marker-end="url(#ar)"/>
+<use href="#cloud" transform="translate(660 274) scale(1.15)"/>
+<text x="660" y="279" class="t c">Model</text>
+</svg>

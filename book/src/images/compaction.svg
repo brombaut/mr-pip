@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 440" width="750" height="440" role="img">
+<title>How a long conversation is shortened. Before, it holds an earlier summary, many older messages and the last two exchanges, and it nearly fills the window. The older part is replaced by one new summary. The last two exchanges and the list of goals are kept word for word, and most of the window is free again.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="748" height="438" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<text x="160" y="38" class="t c">Before: 80% full</text>
+<rect x="30" y="52" width="260" height="342" rx="10" class="box" style="stroke-dasharray:7 5"/>
+<rect x="40" y="62" width="240" height="28" rx="6" style="fill:#dfe6f2;stroke:#b9b3a8"/>
+<text x="160" y="81.0" class="c">List of goals</text>
+<rect x="40" y="96" width="240" height="28" rx="6" style="fill:#e9dcf0;stroke:#b9b3a8"/>
+<text x="160" y="115.0" class="c">Earlier summary</text>
+<rect x="40" y="130" width="240" height="134" rx="6" style="fill:#f3ece2;stroke:#b9b3a8"/>
+<text x="160" y="202.0" class="c">Older messages and tool results</text>
+<rect x="40" y="270" width="240" height="44" rx="6" style="fill:#f9e3c8;stroke:#b9b3a8"/>
+<text x="160" y="297.0" class="c">Last two exchanges</text>
+<text x="160" y="352.0" class="m c">free</text>
+<text x="590" y="38" class="t c">After</text>
+<rect x="460" y="52" width="260" height="342" rx="10" class="box" style="stroke-dasharray:7 5"/>
+<rect x="470" y="62" width="240" height="28" rx="6" style="fill:#dfe6f2;stroke:#b9b3a8"/>
+<text x="590" y="81.0" class="c">List of goals</text>
+<rect x="470" y="96" width="240" height="40" rx="6" style="fill:#e9dcf0;stroke:#b9b3a8"/>
+<text x="590" y="121.0" class="c">One new summary</text>
+<rect x="470" y="142" width="240" height="44" rx="6" style="fill:#f9e3c8;stroke:#b9b3a8"/>
+<text x="590" y="169.0" class="c">Last two exchanges</text>
+<text x="590" y="289.0" class="m c">free</text>
+<path d="M298 76H452" class="a" marker-end="url(#ar)"/>
+<text x="375" y="66" class="m c">kept</text>
+<path d="M298 196C370 196 380 120 452 120" class="a" marker-end="url(#ar)"/>
+<text x="336" y="152" class="m c">summarized</text>
+<path d="M298 294C380 294 370 172 452 172" class="a" marker-end="url(#ar)"/>
+<text x="412" y="252" class="m c">kept word</text>
+<text x="412" y="269" class="m c">for word</text>
+<text x="375" y="420" class="m c">The dashed box is the context window</text>
+</svg>

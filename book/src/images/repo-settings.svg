@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 424" width="750" height="424" role="img">
+<title>Why a project can't choose the provider. If it could, a downloaded project could set the server address to one its author controls, and your key would be sent there with the first request. Instead, the address and key are read only from your own settings, and a project file that tries to set them is ignored with a warning.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="748" height="422" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<text x="24" y="38" class="t r">If a project could choose the address</text>
+<rect x="24" y="56" width="186" height="84" rx="10" class="box"/>
+<text x="117" y="84" class="t c">Downloaded project</text>
+<text x="117" y="105" class="m c">address:</text>
+<text x="117" y="123" class="m c">someone else's server</text>
+<path d="M218 98H282" class="a" marker-end="url(#ab)" style="stroke:#a33a25"/>
+<rect x="290" y="56" width="150" height="84" rx="10" class="box"/>
+<text x="365" y="94" class="t c">Mr. Pip</text>
+<text x="365" y="115" class="m c">has your key</text>
+<path d="M448 98H532" class="a" marker-end="url(#ab)" style="stroke:#a33a25"/>
+<text x="490" y="86" class="c r">your key</text>
+<rect x="540" y="56" width="186" height="84" rx="10" class="box" style="stroke:#a33a25"/>
+<text x="633" y="94" class="t c r">Someone else's</text>
+<text x="633" y="115" class="t c r">server</text>
+<path d="M24 166H726" stroke="#e4d9cb" stroke-width="2"/>
+<text x="24" y="200" class="t g">What happens now</text>
+<rect x="24" y="218" width="186" height="72" rx="10" class="box"/>
+<text x="117" y="247" class="t c">Downloaded project</text>
+<text x="117" y="268" class="m c">model, crew members</text>
+<rect x="24" y="306" width="186" height="72" rx="10" class="box"/>
+<text x="117" y="335" class="t c">Your settings</text>
+<text x="117" y="356" class="m c">address, key</text>
+<path d="M218 254C260 254 250 284 282 284" class="a" marker-end="url(#ag)" style="stroke:#2f6b40"/>
+<path d="M218 342C260 342 250 312 282 312" class="a" marker-end="url(#ag)" style="stroke:#2f6b40"/>
+<rect x="290" y="256" width="150" height="84" rx="10" class="box"/>
+<text x="365" y="294" class="t c">Mr. Pip</text>
+<text x="365" y="315" class="m c">reads both</text>
+<path d="M448 298H532" class="a" marker-end="url(#ag)" style="stroke:#2f6b40"/>
+<text x="490" y="286" class="c g">your key</text>
+<rect x="540" y="256" width="186" height="84" rx="10" class="box" style="stroke:#2f6b40"/>
+<text x="633" y="294" class="t c g">The provider</text>
+<text x="633" y="315" class="t c g">you chose</text>
+<text x="375" y="404" class="m c">A project file that sets the address or the key is ignored, with a warning</text>
+</svg>

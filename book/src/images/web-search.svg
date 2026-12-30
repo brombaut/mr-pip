@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 368" width="750" height="368" role="img">
+<title>Two ways to search the web. With the provider's search, the program sends the question and asks for a search tool. My provider drops the tool, and the model answers from memory with no error. With Mr. Pip's own search, the model asks the program to search, the program calls a search service, and the results go back to the model.</title>
+<style>
+text{font-family:"Open Sans","Segoe UI",Helvetica,Arial,sans-serif;font-size:14px;fill:#2a2723}
+.t{font-weight:700;font-size:15px}.m{fill:#5f5a53;font-size:13px}.c{text-anchor:middle}
+.k{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.w{fill:#fff}.g{fill:#2f6b40}.r{fill:#a33a25}
+.box{fill:#fff;stroke:#2f3443;stroke-width:2}.soft{fill:#f3ece2;stroke:#cdbfac;stroke-width:1.5}
+.a{fill:none;stroke:#2f3443;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f3443"/></marker><marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6b40"/></marker><marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33a25"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a4f12"/></marker>
+<g id="kit"><path d="M-15-5L-15-21L-4-14zM15-5L15-21L4-14z" stroke="#2f3443" stroke-width="2" stroke-linejoin="round"/><ellipse rx="17" ry="15" stroke="#2f3443" stroke-width="2"/><circle cx="-6" cy="-2" r="2" fill="#2f3443"/><circle cx="6" cy="-2" r="2" fill="#2f3443"/><path d="M0 3q-3 4-6 1M0 3q3 4 6 1" fill="none" stroke="#2f3443" stroke-width="1.5" stroke-linecap="round"/></g>
+<g id="you"><path d="M-30 46q0-34 30-34t30 34z" fill="#7c94b8" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/><circle cy="-8" r="21" fill="#f6d9bd" stroke="#2f3443" stroke-width="2.5"/><path d="M-21-10q2-22 22-21q19 1 20 20q-12-2-18-10q-8 10-24 11z" fill="#5b4636" stroke="#2f3443" stroke-width="2"/><circle cx="-7" cy="-4" r="2.2" fill="#2f3443"/><circle cx="8" cy="-4" r="2.2" fill="#2f3443"/><path d="M-5 4q5 5 11 0" fill="none" stroke="#2f3443" stroke-width="2" stroke-linecap="round"/></g>
+<g id="cloud"><path d="M-40 28a21 21 0 0 1-4-41a27 27 0 0 1 48-14a23 23 0 0 1 36 17a19 19 0 0 1 0 38z" fill="#dfe6f2" stroke="#2f3443" stroke-width="2.5" stroke-linejoin="round"/></g>
+</defs>
+<rect x="1" y="1" width="748" height="366" rx="14" fill="#fffdf9" stroke="#e4d9cb" stroke-width="2"/>
+<text x="24" y="38" class="t">The provider's search</text>
+<rect x="24" y="56" width="150" height="70" rx="10" class="box"/>
+<text x="99" y="86" class="t c">Mr. Pip</text>
+<text x="99" y="107" class="m c">question + search tool</text>
+<path d="M182 91H262" class="a" marker-end="url(#ar)"/>
+<rect x="270" y="56" width="170" height="70" rx="10" class="box" style="stroke:#a33a25"/>
+<text x="355" y="86" class="t c">My provider</text>
+<text x="355" y="107" class="c r" style="font-size:13px">drops the search tool</text>
+<path d="M448 91H506" class="a" marker-end="url(#ar)"/>
+<text x="479" y="80" class="m c">question</text>
+<use href="#cloud" transform="translate(575 96) scale(1)"/>
+<text x="575" y="101" class="t c">Model</text>
+<text x="680" y="82" class="m c">never searches,</text>
+<text x="680" y="100" class="m c">answers from</text>
+<text x="680" y="118" class="m c">memory</text>
+<path d="M575 134V160H99V134" class="a" marker-end="url(#ar)"/>
+<text x="337" y="180" class="c r">an answer from memory, with no error</text>
+<path d="M24 204H726" stroke="#e4d9cb" stroke-width="2"/>
+<text x="24" y="238" class="t">Mr. Pip's own search</text>
+<use href="#cloud" transform="translate(99 304) scale(1)"/>
+<text x="99" y="309" class="t c">Model</text>
+<path d="M168 288H262" class="a" marker-end="url(#ar)"/>
+<text x="214" y="277" class="m c">asks to search</text>
+<path d="M262 322H168" class="a" marker-end="url(#ag)" style="stroke:#2f6b40"/>
+<text x="214" y="345" class="c g">results</text>
+<rect x="270" y="268" width="170" height="72" rx="10" class="box"/>
+<text x="355" y="299" class="t c">Mr. Pip</text>
+<text x="355" y="320" class="m c">runs the search</text>
+<path d="M448 288H548" class="a" marker-end="url(#ar)"/>
+<text x="498" y="277" class="m c">query</text>
+<path d="M548 322H448" class="a" marker-end="url(#ag)" style="stroke:#2f6b40"/>
+<text x="498" y="345" class="c g">results</text>
+<rect x="556" y="268" width="170" height="72" rx="10" class="soft"/>
+<text x="641" y="299" class="t c">Search service</text>
+<text x="641" y="320" class="m c">Exa</text>
+</svg>

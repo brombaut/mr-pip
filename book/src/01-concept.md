@@ -67,8 +67,8 @@ Mr. Pip, and you run him with `mrpip`.
 
 ## How it works now
 
-The loop is still the one from the workshop, but the whole program is now close to 20,000
-lines of Rust, including tests. Most of that code is in the parts around the loop:
+The loop is still the one from the workshop, but the whole program is now about
+27,000 lines of Rust, including tests. Most of that code is in the parts around the loop:
 
 ![The parts of Mr. Pip. You talk to the terminal interface, which passes messages to Mr. Pip, the lead agent. He runs the loop, keeps track of your goals and uses memory: notes, skills and saved sessions. He hands work to six crew members, who each have their own conversation and send reports back. The crew uses tools to read and search files, run commands, edit and fetch web pages. Tools that need approval ask you through the terminal. Mr. Pip and each crew member can use a different model.](images/architecture.svg)
 
